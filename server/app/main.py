@@ -1,0 +1,165 @@
+"""Ingestion and timeline API for the OnlyGuarder server."""
+
+import hmac
+import json
+import os
+import re
+import shutil
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator, Optional
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS segments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guard_id TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    ended_at REAL NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    uploaded_at REAL NOT NULL,
+    UNIQUE (guard_id, started_at)
+);
+CREATE TABLE IF NOT EXISTS heartbeats (
+    guard_id TEXT PRIMARY KEY,
+    last_seen REAL NOT NULL,
+    battery INTEGER NOT NULL,
+    queue_size INTEGER NOT NULL
+);
+"""
+
+
+class Heartbeat(BaseModel):
+    battery: int = Field(ge=0, le=100)
+    queue_size: int = Field(ge=0)
+
+
+def create_app(data_dir: Optional[Path] = None, guard_tokens: Optional[dict] = None) -> FastAPI:
+    """Builds the app. Tests pass their own data directory and tokens."""
+    data_dir = Path(data_dir or os.environ.get("ONLYGUARDER_DATA_DIR", "./data"))
+    if guard_tokens is None:
+        # Device tokens keyed by guard id. Pairing replaces this in a later slice.
+        guard_tokens = json.loads(os.environ.get("ONLYGUARDER_GUARD_TOKENS", "{}"))
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    db_path = data_dir / "onlyguarder.sqlite3"
+    setup = sqlite3.connect(db_path)
+    setup.executescript(SCHEMA)
+    setup.close()
+
+    @contextmanager
+    def connect() -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(db_path)
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def validate_guard_id(guard_id: str) -> None:
+        if not GUARD_ID_PATTERN.match(guard_id):
+            raise HTTPException(status_code=400, detail="invalid guard id")
+
+    def check_guard(guard_id: str, token: Optional[str]) -> None:
+        validate_guard_id(guard_id)
+        expected = guard_tokens.get(guard_id)
+        if expected is None or token is None or not hmac.compare_digest(expected, token):
+            raise HTTPException(status_code=401, detail="invalid device token")
+
+    app = FastAPI(title="OnlyGuarder server")
+
+    @app.post("/guards/{guard_id}/segments")
+    def upload_segment(
+        guard_id: str,
+        started_at: float = Form(...),
+        ended_at: float = Form(...),
+        file: UploadFile = File(...),
+        x_guard_token: Optional[str] = Header(default=None),
+    ):
+        check_guard(guard_id, x_guard_token)
+        if ended_at <= started_at:
+            raise HTTPException(status_code=422, detail="ended_at must be after started_at")
+
+        with connect() as db:
+            row = db.execute(
+                "SELECT id FROM segments WHERE guard_id = ? AND started_at = ?",
+                (guard_id, started_at),
+            ).fetchone()
+        if row is not None:
+            # A retried upload of a stored segment is accepted without a second copy
+            return {"id": row[0], "duplicate": True}
+
+        target_dir = data_dir / "guards" / guard_id
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"{started_at:.3f}.mp4"
+        partial = target.with_name(target.name + ".part")
+        with partial.open("wb") as out:
+            shutil.copyfileobj(file.file, out)
+        partial.replace(target)  # rename is atomic, so a half-written file is never listed
+
+        with connect() as db:
+            cursor = db.execute(
+                "INSERT INTO segments (guard_id, started_at, ended_at, size_bytes, path, uploaded_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (guard_id, started_at, ended_at, target.stat().st_size, str(target), time.time()),
+            )
+        return {"id": cursor.lastrowid, "duplicate": False}
+
+    @app.post("/guards/{guard_id}/heartbeat")
+    def heartbeat(
+        guard_id: str,
+        body: Heartbeat,
+        x_guard_token: Optional[str] = Header(default=None),
+    ):
+        check_guard(guard_id, x_guard_token)
+        with connect() as db:
+            db.execute(
+                "INSERT INTO heartbeats (guard_id, last_seen, battery, queue_size) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(guard_id) DO UPDATE SET "
+                "last_seen = excluded.last_seen, battery = excluded.battery, queue_size = excluded.queue_size",
+                (guard_id, time.time(), body.battery, body.queue_size),
+            )
+        return {"ok": True}
+
+    # Read endpoints have no authentication yet. They are reachable only on the home LAN
+    # until the viewer login is added with the pairing slice.
+    @app.get("/guards/{guard_id}/segments")
+    def list_segments(guard_id: str):
+        validate_guard_id(guard_id)
+        with connect() as db:
+            rows = db.execute(
+                "SELECT id, started_at, ended_at, size_bytes FROM segments "
+                "WHERE guard_id = ? ORDER BY started_at",
+                (guard_id,),
+            ).fetchall()
+        return [
+            {"id": r[0], "started_at": r[1], "ended_at": r[2], "size_bytes": r[3]}
+            for r in rows
+        ]
+
+    @app.get("/guards/{guard_id}/segments/{segment_id}/video")
+    def get_video(guard_id: str, segment_id: int):
+        validate_guard_id(guard_id)
+        with connect() as db:
+            row = db.execute(
+                "SELECT path FROM segments WHERE id = ? AND guard_id = ?",
+                (segment_id, guard_id),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="segment not found")
+        return FileResponse(row[0], media_type="video/mp4")
+
+    if VIEWER_DIR.exists():
+        app.mount("/", StaticFiles(directory=VIEWER_DIR, html=True), name="viewer")
+
+    return app

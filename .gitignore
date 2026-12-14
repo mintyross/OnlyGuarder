@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Server runtime data: footage, database, partial uploads
+data/
+*.mp4
+*.part
+*.sqlite3
+
+# Android
+.gradle/
+build/
+local.properties
+.idea/
+*.apk
+*.keystore
+*.jks

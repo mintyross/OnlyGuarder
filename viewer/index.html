@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OnlyGuarder Viewer</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; }
+  h1 { font-size: 1.2rem; }
+  .segment { margin: 12px 0; }
+  video { width: 100%; max-width: 640px; display: block; }
+  .meta { font-size: 0.85rem; color: #aaa; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<h1>OnlyGuarder timeline</h1>
+<label>Guard id <input id="guard" value="guard-1"></label>
+<button id="load">Load</button>
+<div id="timeline"></div>
+<script>
+const timeline = document.getElementById("timeline");
+
+async function load() {
+  const guard = encodeURIComponent(document.getElementById("guard").value.trim());
+  timeline.textContent = "";
+  const response = await fetch(`/guards/${guard}/segments`);
+  if (!response.ok) {
+    timeline.textContent = `Could not load the timeline (${response.status}).`;
+    return;
+  }
+  const segments = await response.json();
+  if (segments.length === 0) {
+    timeline.textContent = "No segments yet.";
+    return;
+  }
+  for (const s of segments) {
+    const box = document.createElement("div");
+    box.className = "segment";
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `${new Date(s.started_at * 1000).toLocaleString()} · ${(s.size_bytes / 1024).toFixed(0)} KB`;
+    const video = document.createElement("video");
+    video.controls = true;
+    video.preload = "none";
+    video.src = `/guards/${guard}/segments/${s.id}/video`;
+    box.append(meta, video);
+    timeline.append(box);
+  }
+}
+
+document.getElementById("load").addEventListener("click", load);
+load();
+</script>
+</body>
+</html>
