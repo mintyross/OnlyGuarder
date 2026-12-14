@@ -1,0 +1,67 @@
+package dev.onlyguarder.guard
+
+import java.io.DataOutputStream
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import java.util.UUID
+
+/** Sends segments and heartbeats to the server with the device token. */
+class ServerClient(private val config: GuardConfig) {
+
+    /**
+     * Returns true when the server accepted the segment, including a retry it already stored.
+     * Throws IOException when the server is unreachable, so the caller keeps the segment queued.
+     */
+    fun uploadSegment(file: File, startedAtMs: Long, endedAtMs: Long): Boolean {
+        val boundary = "OnlyGuarder-${UUID.randomUUID()}"
+        return send("/guards/${config.guardId}/segments", "multipart/form-data; boundary=$boundary") { out ->
+            writeField(out, boundary, "started_at", seconds(startedAtMs))
+            writeField(out, boundary, "ended_at", seconds(endedAtMs))
+            writeFile(out, boundary, file)
+            out.writeBytes("--$boundary--\r\n")
+        }
+    }
+
+    fun sendHeartbeat(battery: Int, queueSize: Int): Boolean {
+        val body = """{"battery": $battery, "queue_size": $queueSize}"""
+        return send("/guards/${config.guardId}/heartbeat", "application/json") { out ->
+            out.writeBytes(body)
+        }
+    }
+
+    private fun send(path: String, contentType: String, writeBody: (DataOutputStream) -> Unit): Boolean {
+        val connection = URL(config.serverUrl + path).openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 60_000
+        connection.setRequestProperty("X-Guard-Token", config.deviceToken)
+        connection.setRequestProperty("Content-Type", contentType)
+        try {
+            DataOutputStream(connection.outputStream).use(writeBody)
+            return connection.responseCode in 200..299
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    // The server reads times in seconds. Locale.US keeps the decimal point on every phone.
+    private fun seconds(ms: Long): String = String.format(Locale.US, "%.3f", ms / 1000.0)
+
+    private fun writeField(out: DataOutputStream, boundary: String, name: String, value: String) {
+        out.writeBytes("--$boundary\r\n")
+        out.writeBytes("Content-Disposition: form-data; name=\"$name\"\r\n\r\n")
+        out.writeBytes("$value\r\n")
+    }
+
+    private fun writeFile(out: DataOutputStream, boundary: String, file: File) {
+        out.writeBytes("--$boundary\r\n")
+        out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"${file.name}\"\r\n")
+        out.writeBytes("Content-Type: video/mp4\r\n\r\n")
+        file.inputStream().use { input -> input.copyTo(out) }
+        out.writeBytes("\r\n")
+    }
+}
