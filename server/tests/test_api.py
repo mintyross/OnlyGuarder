@@ -233,3 +233,72 @@ def test_failed_alert_does_not_reject_the_event(tmp_path):
     response = post_event(client, score=0.8)
     assert response.status_code == 200
     assert len(client.get("/guards/guard-1/events").json()) == 1
+
+
+def pairing_client(tmp_path, ttl=600):
+    app = create_app(data_dir=tmp_path, owner_token=OWNER, pairing_ttl_s=ttl)
+    return TestClient(app)
+
+
+def create_code(client, guard="guard-1", token=OWNER):
+    return client.post("/pairing/codes", json={"guard_id": guard}, headers={"X-Owner-Token": token})
+
+
+def complete(client, code, guard="guard-1"):
+    return client.post("/pairing/complete", json={"guard_id": guard, "code": code})
+
+
+def test_paired_device_can_upload_with_its_new_token(tmp_path):
+    client = pairing_client(tmp_path)
+    code = create_code(client).json()["code"]
+    token = complete(client, code).json()["device_token"]
+    response = upload(client, token=token)
+    assert response.status_code == 200
+
+
+def test_pairing_code_is_six_digits(tmp_path):
+    client = pairing_client(tmp_path)
+    code = create_code(client).json()["code"]
+    assert len(code) == 6 and code.isdigit()
+
+
+def test_pairing_code_works_only_once(tmp_path):
+    client = pairing_client(tmp_path)
+    code = create_code(client).json()["code"]
+    assert complete(client, code).status_code == 200
+    assert complete(client, code).status_code == 401
+
+
+def test_expired_pairing_code_is_refused(tmp_path):
+    client = pairing_client(tmp_path, ttl=0)
+    code = create_code(client).json()["code"]
+    assert complete(client, code).status_code == 401
+
+
+def test_creating_a_code_requires_owner_token(tmp_path):
+    client = pairing_client(tmp_path)
+    assert create_code(client, token="wrong").status_code == 401
+
+
+def test_wrong_code_is_refused(tmp_path):
+    client = pairing_client(tmp_path)
+    code = create_code(client).json()["code"]
+    wrong = "000000" if code != "000000" else "111111"
+    assert complete(client, wrong).status_code == 401
+
+
+def test_repeated_wrong_codes_lock_pairing(tmp_path):
+    client = pairing_client(tmp_path)
+    code = create_code(client).json()["code"]
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(5):
+        assert complete(client, wrong).status_code == 401
+    assert complete(client, code).status_code == 429
+
+
+def test_pairing_does_not_reveal_a_stored_token(tmp_path):
+    client = pairing_client(tmp_path)
+    code = create_code(client).json()["code"]
+    token = complete(client, code).json()["device_token"]
+    assert upload(client, token="not-the-token").status_code == 401
+    assert upload(client, token=token).status_code == 200
