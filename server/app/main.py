@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS events (
     score REAL NOT NULL,
     UNIQUE (guard_id, started_at)
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS heartbeats (
     guard_id TEXT PRIMARY KEY,
     last_seen REAL NOT NULL,
@@ -52,18 +56,29 @@ class Heartbeat(BaseModel):
     queue_size: int = Field(ge=0)
 
 
+class StorageSettings(BaseModel):
+    quota_bytes: int = Field(ge=0)
+
+
 class MotionEvent(BaseModel):
     started_at: float
     ended_at: float
     score: float = Field(ge=0, le=1)
 
 
-def create_app(data_dir: Optional[Path] = None, guard_tokens: Optional[dict] = None) -> FastAPI:
+def create_app(
+    data_dir: Optional[Path] = None,
+    guard_tokens: Optional[dict] = None,
+    owner_token: Optional[str] = None,
+) -> FastAPI:
     """Builds the app. Tests pass their own data directory and tokens."""
     data_dir = Path(data_dir or os.environ.get("ONLYGUARDER_DATA_DIR", "./data"))
     if guard_tokens is None:
         # Device tokens keyed by guard id. Pairing replaces this in a later slice.
         guard_tokens = json.loads(os.environ.get("ONLYGUARDER_GUARD_TOKENS", "{}"))
+    if owner_token is None:
+        # With no owner token configured, settings changes are refused entirely
+        owner_token = os.environ.get("ONLYGUARDER_OWNER_TOKEN") or None
 
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "onlyguarder.sqlite3"
@@ -89,6 +104,29 @@ def create_app(data_dir: Optional[Path] = None, guard_tokens: Optional[dict] = N
         expected = guard_tokens.get(guard_id)
         if expected is None or token is None or not hmac.compare_digest(expected, token):
             raise HTTPException(status_code=401, detail="invalid device token")
+
+    def check_owner(token: Optional[str]) -> None:
+        if owner_token is None or token is None or not hmac.compare_digest(owner_token, token):
+            raise HTTPException(status_code=401, detail="invalid owner token")
+
+    def get_quota(db: sqlite3.Connection) -> Optional[int]:
+        row = db.execute("SELECT value FROM settings WHERE key = 'storage_quota_bytes'").fetchone()
+        return int(row[0]) if row else None
+
+    def enforce_quota() -> None:
+        """Deletes the oldest segments until the footage fits the quota."""
+        with connect() as db:
+            quota = get_quota(db)
+            if quota is None:
+                return
+            total = db.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM segments").fetchone()[0]
+            rows = db.execute("SELECT id, path, size_bytes FROM segments ORDER BY started_at").fetchall()
+            for segment_id, path, size in rows:
+                if total <= quota:
+                    break
+                db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
+                Path(path).unlink(missing_ok=True)
+                total -= size
 
     app = FastAPI(title="OnlyGuarder server")
 
@@ -127,7 +165,9 @@ def create_app(data_dir: Optional[Path] = None, guard_tokens: Optional[dict] = N
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (guard_id, started_at, ended_at, target.stat().st_size, str(target), time.time()),
             )
-        return {"id": cursor.lastrowid, "duplicate": False}
+        segment_id = cursor.lastrowid
+        enforce_quota()
+        return {"id": segment_id, "duplicate": False}
 
     @app.post("/guards/{guard_id}/events")
     def upload_event(
@@ -202,6 +242,25 @@ def create_app(data_dir: Optional[Path] = None, guard_tokens: Optional[dict] = N
                 (guard_id,),
             ).fetchall()
         return [{"id": r[0], "started_at": r[1], "ended_at": r[2], "score": r[3]} for r in rows]
+
+    @app.get("/settings/storage")
+    def get_storage():
+        with connect() as db:
+            quota = get_quota(db)
+            used = db.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM segments").fetchone()[0]
+        return {"quota_bytes": quota, "used_bytes": used}
+
+    @app.put("/settings/storage")
+    def put_storage(body: StorageSettings, x_owner_token: Optional[str] = Header(default=None)):
+        check_owner(x_owner_token)
+        with connect() as db:
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES ('storage_quota_bytes', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(body.quota_bytes),),
+            )
+        enforce_quota()
+        return get_storage()
 
     @app.get("/guards/{guard_id}/segments/{segment_id}/video")
     def get_video(guard_id: str, segment_id: int):

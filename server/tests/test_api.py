@@ -132,3 +132,53 @@ def test_event_end_before_start_is_rejected(client):
 
 def test_event_requires_device_token(client):
     assert post_event(client, token="wrong").status_code == 401
+
+
+OWNER = "owner-token"
+
+
+@pytest.fixture
+def owner_client(tmp_path):
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, owner_token=OWNER)
+    return TestClient(app)
+
+
+def put_quota(client, quota_bytes, token=OWNER):
+    return client.put("/settings/storage", json={"quota_bytes": quota_bytes}, headers={"X-Owner-Token": token})
+
+
+def test_storage_is_unlimited_until_a_quota_is_set(owner_client):
+    upload(owner_client, payload=b"x" * 100)
+    settings = owner_client.get("/settings/storage").json()
+    assert settings == {"quota_bytes": None, "used_bytes": 100}
+
+
+def test_setting_a_quota_deletes_the_oldest_footage(owner_client):
+    upload(owner_client, started_at=1000.0, ended_at=1060.0, payload=b"x" * 100)
+    upload(owner_client, started_at=2000.0, ended_at=2060.0, payload=b"x" * 100)
+    upload(owner_client, started_at=3000.0, ended_at=3060.0, payload=b"x" * 100)
+    response = put_quota(owner_client, 250)
+    assert response.json() == {"quota_bytes": 250, "used_bytes": 200}
+    starts = [s["started_at"] for s in owner_client.get("/guards/guard-1/segments").json()]
+    assert starts == [2000.0, 3000.0]
+
+
+def test_upload_over_quota_removes_oldest_file_from_disk(owner_client, tmp_path):
+    put_quota(owner_client, 250)
+    upload(owner_client, started_at=1000.0, ended_at=1060.0, payload=b"x" * 100)
+    upload(owner_client, started_at=2000.0, ended_at=2060.0, payload=b"x" * 100)
+    upload(owner_client, started_at=3000.0, ended_at=3060.0, payload=b"x" * 100)
+    assert not (tmp_path / "guards" / "guard-1" / "1000.000.mp4").exists()
+    assert (tmp_path / "guards" / "guard-1" / "3000.000.mp4").exists()
+
+
+def test_quota_change_requires_owner_token(owner_client):
+    assert put_quota(owner_client, 250, token="wrong").status_code == 401
+
+
+def test_quota_is_refused_when_no_owner_token_is_configured(client):
+    assert put_quota(client, 250, token=OWNER).status_code == 401
+
+
+def test_negative_quota_is_rejected(owner_client):
+    assert put_quota(owner_client, -1).status_code == 422
