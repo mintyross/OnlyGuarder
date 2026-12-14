@@ -89,3 +89,46 @@ def test_heartbeat_rejects_impossible_battery(client):
         headers={"X-Guard-Token": TOKEN},
     )
     assert response.status_code == 422
+
+
+def post_event(client, started_at=1010.0, ended_at=1020.0, score=0.8, token=TOKEN, guard="guard-1"):
+    return client.post(
+        f"/guards/{guard}/events",
+        json={"started_at": started_at, "ended_at": ended_at, "score": score},
+        headers={"X-Guard-Token": token},
+    )
+
+
+def test_motion_event_marks_the_overlapping_segment(client):
+    upload(client, started_at=1000.0, ended_at=1060.0)
+    upload(client, started_at=2000.0, ended_at=2060.0)
+    assert post_event(client, started_at=1010.0, ended_at=1020.0).status_code == 200
+    counts = {s["started_at"]: s["motion_events"] for s in client.get("/guards/guard-1/segments").json()}
+    assert counts == {1000.0: 1, 2000.0: 0}
+
+
+def test_event_spanning_two_segments_counts_for_both(client):
+    upload(client, started_at=1000.0, ended_at=1060.0)
+    upload(client, started_at=1060.0, ended_at=1120.0)
+    post_event(client, started_at=1050.0, ended_at=1070.0)
+    counts = [s["motion_events"] for s in client.get("/guards/guard-1/segments").json()]
+    assert counts == [1, 1]
+
+
+def test_retried_event_is_not_stored_twice(client):
+    first = post_event(client).json()
+    second = post_event(client).json()
+    assert second == {"id": first["id"], "duplicate": True}
+    assert len(client.get("/guards/guard-1/events").json()) == 1
+
+
+def test_event_with_score_above_one_is_rejected(client):
+    assert post_event(client, score=1.5).status_code == 422
+
+
+def test_event_end_before_start_is_rejected(client):
+    assert post_event(client, started_at=1020.0, ended_at=1010.0).status_code == 422
+
+
+def test_event_requires_device_token(client):
+    assert post_event(client, token="wrong").status_code == 401

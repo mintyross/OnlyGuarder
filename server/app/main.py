@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS segments (
     uploaded_at REAL NOT NULL,
     UNIQUE (guard_id, started_at)
 );
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guard_id TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    ended_at REAL NOT NULL,
+    score REAL NOT NULL,
+    UNIQUE (guard_id, started_at)
+);
 CREATE TABLE IF NOT EXISTS heartbeats (
     guard_id TEXT PRIMARY KEY,
     last_seen REAL NOT NULL,
@@ -42,6 +50,12 @@ CREATE TABLE IF NOT EXISTS heartbeats (
 class Heartbeat(BaseModel):
     battery: int = Field(ge=0, le=100)
     queue_size: int = Field(ge=0)
+
+
+class MotionEvent(BaseModel):
+    started_at: float
+    ended_at: float
+    score: float = Field(ge=0, le=1)
 
 
 def create_app(data_dir: Optional[Path] = None, guard_tokens: Optional[dict] = None) -> FastAPI:
@@ -115,6 +129,30 @@ def create_app(data_dir: Optional[Path] = None, guard_tokens: Optional[dict] = N
             )
         return {"id": cursor.lastrowid, "duplicate": False}
 
+    @app.post("/guards/{guard_id}/events")
+    def upload_event(
+        guard_id: str,
+        body: MotionEvent,
+        x_guard_token: Optional[str] = Header(default=None),
+    ):
+        check_guard(guard_id, x_guard_token)
+        if body.ended_at <= body.started_at:
+            raise HTTPException(status_code=422, detail="ended_at must be after started_at")
+        with connect() as db:
+            try:
+                cursor = db.execute(
+                    "INSERT INTO events (guard_id, started_at, ended_at, score) VALUES (?, ?, ?, ?)",
+                    (guard_id, body.started_at, body.ended_at, body.score),
+                )
+                return {"id": cursor.lastrowid, "duplicate": False}
+            except sqlite3.IntegrityError:
+                # The same event sent again after a lost response is not stored twice
+                row = db.execute(
+                    "SELECT id FROM events WHERE guard_id = ? AND started_at = ?",
+                    (guard_id, body.started_at),
+                ).fetchone()
+                return {"id": row[0], "duplicate": True}
+
     @app.post("/guards/{guard_id}/heartbeat")
     def heartbeat(
         guard_id: str,
@@ -138,14 +176,32 @@ def create_app(data_dir: Optional[Path] = None, guard_tokens: Optional[dict] = N
         validate_guard_id(guard_id)
         with connect() as db:
             rows = db.execute(
-                "SELECT id, started_at, ended_at, size_bytes FROM segments "
-                "WHERE guard_id = ? ORDER BY started_at",
+                "SELECT s.id, s.started_at, s.ended_at, s.size_bytes, "
+                "(SELECT COUNT(*) FROM events e WHERE e.guard_id = s.guard_id "
+                " AND e.started_at < s.ended_at AND e.ended_at > s.started_at) AS motion_events "
+                "FROM segments s WHERE s.guard_id = ? ORDER BY s.started_at",
                 (guard_id,),
             ).fetchall()
         return [
-            {"id": r[0], "started_at": r[1], "ended_at": r[2], "size_bytes": r[3]}
+            {
+                "id": r[0],
+                "started_at": r[1],
+                "ended_at": r[2],
+                "size_bytes": r[3],
+                "motion_events": r[4],
+            }
             for r in rows
         ]
+
+    @app.get("/guards/{guard_id}/events")
+    def list_events(guard_id: str):
+        validate_guard_id(guard_id)
+        with connect() as db:
+            rows = db.execute(
+                "SELECT id, started_at, ended_at, score FROM events WHERE guard_id = ? ORDER BY started_at",
+                (guard_id,),
+            ).fetchall()
+        return [{"id": r[0], "started_at": r[1], "ended_at": r[2], "score": r[3]} for r in rows]
 
     @app.get("/guards/{guard_id}/segments/{segment_id}/video")
     def get_video(guard_id: str, segment_id: int):

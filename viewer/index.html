@@ -7,9 +7,11 @@
 <style>
   body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; }
   h1 { font-size: 1.2rem; }
-  .segment { margin: 12px 0; }
+  .segment { margin: 12px 0; padding-left: 8px; border-left: 4px solid transparent; }
+  .segment.motion { border-left-color: #e53935; }
   video { width: 100%; max-width: 640px; display: block; }
   .meta { font-size: 0.85rem; color: #aaa; margin-bottom: 4px; }
+  .motion-label { color: #ff8a80; }
 </style>
 </head>
 <body>
@@ -35,15 +37,25 @@ async function load() {
   }
   for (const s of segments) {
     const box = document.createElement("div");
-    box.className = "segment";
+    box.className = s.motion_events > 0 ? "segment motion" : "segment";
+
     const meta = document.createElement("div");
     meta.className = "meta";
     meta.textContent = `${new Date(s.started_at * 1000).toLocaleString()} · ${(s.size_bytes / 1024).toFixed(0)} KB`;
+    box.append(meta);
+
+    if (s.motion_events > 0) {
+      const label = document.createElement("div");
+      label.className = "meta motion-label";
+      label.textContent = `Motion: ${s.motion_events} event${s.motion_events === 1 ? "" : "s"}`;
+      box.append(label);
+    }
+
     const video = document.createElement("video");
     video.controls = true;
     video.preload = "none";
     video.src = `/guards/${guard}/segments/${s.id}/video`;
-    box.append(meta, video);
+    box.append(video);
     timeline.append(box);
   }
 }
