@@ -182,3 +182,54 @@ def test_quota_is_refused_when_no_owner_token_is_configured(client):
 
 def test_negative_quota_is_rejected(owner_client):
     assert put_quota(owner_client, -1).status_code == 422
+
+
+class RecordingNotifier:
+    def __init__(self):
+        self.alerts = []
+
+    def __call__(self, title, message):
+        self.alerts.append((title, message))
+
+
+def notifying_client(tmp_path, notifier, failing=False):
+    if failing:
+        def notifier(title, message):
+            raise OSError("ntfy is down")
+    app = create_app(
+        data_dir=tmp_path,
+        guard_tokens={"guard-1": TOKEN},
+        notify=notifier,
+        alert_min_score=0.5,
+    )
+    return TestClient(app)
+
+
+def test_strong_motion_sends_an_alert(tmp_path):
+    notifier = RecordingNotifier()
+    client = notifying_client(tmp_path, notifier)
+    post_event(client, score=0.8)
+    assert len(notifier.alerts) == 1
+    assert notifier.alerts[0][0] == "Motion: guard-1"
+
+
+def test_weak_motion_does_not_send_an_alert(tmp_path):
+    notifier = RecordingNotifier()
+    client = notifying_client(tmp_path, notifier)
+    post_event(client, score=0.2)
+    assert notifier.alerts == []
+
+
+def test_retried_event_does_not_alert_twice(tmp_path):
+    notifier = RecordingNotifier()
+    client = notifying_client(tmp_path, notifier)
+    post_event(client, score=0.8)
+    post_event(client, score=0.8)
+    assert len(notifier.alerts) == 1
+
+
+def test_failed_alert_does_not_reject_the_event(tmp_path):
+    client = notifying_client(tmp_path, None, failing=True)
+    response = post_event(client, score=0.8)
+    assert response.status_code == 200
+    assert len(client.get("/guards/guard-1/events").json()) == 1

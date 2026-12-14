@@ -2,20 +2,23 @@
 
 import hmac
 import json
+import logging
 import os
 import re
 import shutil
 import sqlite3
 import time
+import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
 
@@ -66,12 +69,30 @@ class MotionEvent(BaseModel):
     score: float = Field(ge=0, le=1)
 
 
+def ntfy_sender(topic_url: str) -> Callable[[str, str], None]:
+    """Posts an alert to a self-hosted ntfy topic."""
+
+    def send(title: str, message: str) -> None:
+        request = urllib.request.Request(
+            topic_url,
+            data=message.encode("utf-8"),
+            headers={"Title": title},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=10):
+            pass
+
+    return send
+
+
 def create_app(
     data_dir: Optional[Path] = None,
     guard_tokens: Optional[dict] = None,
     owner_token: Optional[str] = None,
+    notify: Optional[Callable[[str, str], None]] = None,
+    alert_min_score: Optional[float] = None,
 ) -> FastAPI:
-    """Builds the app. Tests pass their own data directory and tokens."""
+    """Builds the app. Tests pass their own data directory, tokens and notifier."""
     data_dir = Path(data_dir or os.environ.get("ONLYGUARDER_DATA_DIR", "./data"))
     if guard_tokens is None:
         # Device tokens keyed by guard id. Pairing replaces this in a later slice.
@@ -79,6 +100,10 @@ def create_app(
     if owner_token is None:
         # With no owner token configured, settings changes are refused entirely
         owner_token = os.environ.get("ONLYGUARDER_OWNER_TOKEN") or None
+    if notify is None and os.environ.get("ONLYGUARDER_NTFY_URL"):
+        notify = ntfy_sender(os.environ["ONLYGUARDER_NTFY_URL"])
+    if alert_min_score is None:
+        alert_min_score = float(os.environ.get("ONLYGUARDER_ALERT_SCORE", "0.5"))
 
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "onlyguarder.sqlite3"
@@ -184,7 +209,7 @@ def create_app(
                     "INSERT INTO events (guard_id, started_at, ended_at, score) VALUES (?, ?, ?, ?)",
                     (guard_id, body.started_at, body.ended_at, body.score),
                 )
-                return {"id": cursor.lastrowid, "duplicate": False}
+                event_id = cursor.lastrowid
             except sqlite3.IntegrityError:
                 # The same event sent again after a lost response is not stored twice
                 row = db.execute(
@@ -192,6 +217,15 @@ def create_app(
                     (guard_id, body.started_at),
                 ).fetchone()
                 return {"id": row[0], "duplicate": True}
+
+        if notify is not None and body.score >= alert_min_score:
+            try:
+                when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
+                notify(f"Motion: {guard_id}", f"Motion at {when}, score {body.score:.2f}")
+            except Exception:
+                # A failed alert must not reject the event, which is already stored
+                log.exception("Could not send the motion alert")
+        return {"id": event_id, "duplicate": False}
 
     @app.post("/guards/{guard_id}/heartbeat")
     def heartbeat(
