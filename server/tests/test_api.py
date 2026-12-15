@@ -1,4 +1,5 @@
 import io
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -6,12 +7,20 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 
 TOKEN = "test-token"
+ADMIN = "correct-horse-battery"
+
+
+def logged_in(app):
+    client = TestClient(app)
+    response = client.post("/admin/login", json={"password": ADMIN})
+    assert response.status_code == 200
+    return client
 
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN})
-    return TestClient(app)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    return logged_in(app)
 
 
 def upload(client, started_at=1000.0, ended_at=1060.0, token=TOKEN, guard="guard-1", payload=b"fake-mp4"):
@@ -91,6 +100,18 @@ def test_heartbeat_rejects_impossible_battery(client):
     assert response.status_code == 422
 
 
+def test_heartbeat_appears_in_the_admin_guard_list(client):
+    client.post(
+        "/guards/guard-1/heartbeat",
+        json={"battery": 87, "queue_size": 3},
+        headers={"X-Guard-Token": TOKEN},
+    )
+    guards = client.get("/admin/guards").json()
+    assert guards[0]["guard_id"] == "guard-1"
+    assert guards[0]["battery"] == 87
+    assert guards[0]["queue_size"] == 3
+
+
 def post_event(client, started_at=1010.0, ended_at=1020.0, score=0.8, token=TOKEN, guard="guard-1"):
     return client.post(
         f"/guards/{guard}/events",
@@ -134,54 +155,159 @@ def test_event_requires_device_token(client):
     assert post_event(client, token="wrong").status_code == 401
 
 
-OWNER = "owner-token"
+# Admin panel: login, setup and settings
+
+@pytest.fixture
+def anonymous(tmp_path):
+    return TestClient(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN))
+
+
+def test_footage_needs_a_login(tmp_path, anonymous, client):
+    upload(client)
+    assert anonymous.get("/guards/guard-1/segments").status_code == 401
+    assert anonymous.get("/guards/guard-1/events").status_code == 401
+    assert anonymous.get("/guards/guard-1/segments/1/video").status_code == 401
+
+
+def test_admin_settings_need_a_login(anonymous):
+    assert anonymous.get("/admin/settings").status_code == 401
+    assert anonymous.get("/admin/guards").status_code == 401
+    assert anonymous.post("/admin/pairing-codes", json={"guard_id": "guard-1"}).status_code == 401
+
+
+def test_wrong_password_is_refused(anonymous):
+    assert anonymous.post("/admin/login", json={"password": "nope"}).status_code == 401
+
+
+def test_repeated_wrong_passwords_lock_login(anonymous):
+    for _ in range(5):
+        assert anonymous.post("/admin/login", json={"password": "nope"}).status_code == 401
+    assert anonymous.post("/admin/login", json={"password": ADMIN}).status_code == 429
+
+
+def test_logout_ends_the_session(client):
+    assert client.post("/admin/logout").status_code == 200
+    assert client.get("/guards/guard-1/segments").status_code == 401
+
+
+def test_admin_page_is_served(anonymous):
+    response = anonymous.get("/admin")
+    assert response.status_code == 200
+    assert "OnlyGuarder admin" in response.text
+
+
+def test_password_is_stored_as_a_hash(tmp_path):
+    logged_in(create_app(data_dir=tmp_path, admin_password=ADMIN))
+    db = sqlite3.connect(tmp_path / "onlyguarder.sqlite3")
+    stored = db.execute("SELECT value FROM settings WHERE key = 'admin_password_hash'").fetchone()[0]
+    db.close()
+    assert stored.startswith("pbkdf2_sha256$")
+    assert ADMIN not in stored
+
+
+def test_first_start_asks_for_a_setup_code(tmp_path):
+    app = create_app(data_dir=tmp_path)
+    client = TestClient(app)
+    assert app.state.setup_code is not None
+    assert client.get("/admin/status").json() == {"configured": False, "logged_in": False}
+
+
+def test_setup_with_the_code_sets_the_password(tmp_path):
+    app = create_app(data_dir=tmp_path)
+    client = TestClient(app)
+    response = client.post(
+        "/admin/setup",
+        json={"setup_code": app.state.setup_code, "password": "new-password-123"},
+    )
+    assert response.status_code == 200
+    assert client.get("/admin/status").json() == {"configured": True, "logged_in": True}
+    assert app.state.setup_code is None
+
+
+def test_setup_refuses_a_wrong_code(tmp_path):
+    client = TestClient(create_app(data_dir=tmp_path))
+    response = client.post("/admin/setup", json={"setup_code": "wrong", "password": "new-password-123"})
+    assert response.status_code == 401
+
+
+def test_setup_refuses_a_short_password(tmp_path):
+    app = create_app(data_dir=tmp_path)
+    client = TestClient(app)
+    response = client.post("/admin/setup", json={"setup_code": app.state.setup_code, "password": "short"})
+    assert response.status_code == 422
+
+
+def test_setup_cannot_run_twice(tmp_path):
+    app = create_app(data_dir=tmp_path)
+    client = TestClient(app)
+    code = app.state.setup_code
+    client.post("/admin/setup", json={"setup_code": code, "password": "new-password-123"})
+    assert client.post("/admin/setup", json={"setup_code": code, "password": "other-password-1"}).status_code == 409
+
+
+def settings_body(quota_bytes, ntfy_url="", alert_min_score=0.5):
+    return {"quota_bytes": quota_bytes, "ntfy_url": ntfy_url, "alert_min_score": alert_min_score}
 
 
 @pytest.fixture
-def owner_client(tmp_path):
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, owner_token=OWNER)
-    return TestClient(app)
+def admin_client(tmp_path):
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    return logged_in(app)
 
 
-def put_quota(client, quota_bytes, token=OWNER):
-    return client.put("/settings/storage", json={"quota_bytes": quota_bytes}, headers={"X-Owner-Token": token})
+def put_settings(client, quota_bytes):
+    return client.put("/admin/settings", json=settings_body(quota_bytes))
 
 
-def test_storage_is_unlimited_until_a_quota_is_set(owner_client):
-    upload(owner_client, payload=b"x" * 100)
-    settings = owner_client.get("/settings/storage").json()
-    assert settings == {"quota_bytes": None, "used_bytes": 100}
+def test_storage_is_unlimited_until_a_quota_is_set(admin_client):
+    upload(admin_client, payload=b"x" * 100)
+    settings = admin_client.get("/admin/settings").json()
+    assert settings["quota_bytes"] is None
+    assert settings["used_bytes"] == 100
 
 
-def test_setting_a_quota_deletes_the_oldest_footage(owner_client):
-    upload(owner_client, started_at=1000.0, ended_at=1060.0, payload=b"x" * 100)
-    upload(owner_client, started_at=2000.0, ended_at=2060.0, payload=b"x" * 100)
-    upload(owner_client, started_at=3000.0, ended_at=3060.0, payload=b"x" * 100)
-    response = put_quota(owner_client, 250)
-    assert response.json() == {"quota_bytes": 250, "used_bytes": 200}
-    starts = [s["started_at"] for s in owner_client.get("/guards/guard-1/segments").json()]
+def test_setting_a_quota_deletes_the_oldest_footage(admin_client):
+    upload(admin_client, started_at=1000.0, ended_at=1060.0, payload=b"x" * 100)
+    upload(admin_client, started_at=2000.0, ended_at=2060.0, payload=b"x" * 100)
+    upload(admin_client, started_at=3000.0, ended_at=3060.0, payload=b"x" * 100)
+    response = put_settings(admin_client, 250)
+    assert response.json()["quota_bytes"] == 250
+    assert response.json()["used_bytes"] == 200
+    starts = [s["started_at"] for s in admin_client.get("/guards/guard-1/segments").json()]
     assert starts == [2000.0, 3000.0]
 
 
-def test_upload_over_quota_removes_oldest_file_from_disk(owner_client, tmp_path):
-    put_quota(owner_client, 250)
-    upload(owner_client, started_at=1000.0, ended_at=1060.0, payload=b"x" * 100)
-    upload(owner_client, started_at=2000.0, ended_at=2060.0, payload=b"x" * 100)
-    upload(owner_client, started_at=3000.0, ended_at=3060.0, payload=b"x" * 100)
+def test_upload_over_quota_removes_oldest_file_from_disk(admin_client, tmp_path):
+    put_settings(admin_client, 250)
+    upload(admin_client, started_at=1000.0, ended_at=1060.0, payload=b"x" * 100)
+    upload(admin_client, started_at=2000.0, ended_at=2060.0, payload=b"x" * 100)
+    upload(admin_client, started_at=3000.0, ended_at=3060.0, payload=b"x" * 100)
     assert not (tmp_path / "guards" / "guard-1" / "1000.000.mp4").exists()
     assert (tmp_path / "guards" / "guard-1" / "3000.000.mp4").exists()
 
 
-def test_quota_change_requires_owner_token(owner_client):
-    assert put_quota(owner_client, 250, token="wrong").status_code == 401
+def test_settings_change_needs_a_login(tmp_path):
+    app = create_app(data_dir=tmp_path, admin_password=ADMIN)
+    assert put_settings(TestClient(app), 250).status_code == 401
 
 
-def test_quota_is_refused_when_no_owner_token_is_configured(client):
-    assert put_quota(client, 250, token=OWNER).status_code == 401
+def test_negative_quota_is_rejected(admin_client):
+    assert put_settings(admin_client, -1).status_code == 422
 
 
-def test_negative_quota_is_rejected(owner_client):
-    assert put_quota(owner_client, -1).status_code == 422
+def test_ntfy_address_must_be_http(admin_client):
+    response = admin_client.put("/admin/settings", json=settings_body(None, ntfy_url="ftp://example.net/x"))
+    assert response.status_code == 422
+
+
+def test_alert_settings_are_saved_and_returned(admin_client):
+    admin_client.put(
+        "/admin/settings",
+        json=settings_body(None, ntfy_url="https://ntfy.example.net/onlyguarder", alert_min_score=0.7),
+    )
+    saved = admin_client.get("/admin/settings").json()
+    assert saved["ntfy_url"] == "https://ntfy.example.net/onlyguarder"
+    assert saved["alert_min_score"] == 0.7
 
 
 class RecordingNotifier:
@@ -199,10 +325,10 @@ def notifying_client(tmp_path, notifier, failing=False):
     app = create_app(
         data_dir=tmp_path,
         guard_tokens={"guard-1": TOKEN},
+        admin_password=ADMIN,
         notify=notifier,
-        alert_min_score=0.5,
     )
-    return TestClient(app)
+    return logged_in(app)
 
 
 def test_strong_motion_sends_an_alert(tmp_path):
@@ -235,13 +361,15 @@ def test_failed_alert_does_not_reject_the_event(tmp_path):
     assert len(client.get("/guards/guard-1/events").json()) == 1
 
 
+# Device pairing with codes created in the admin panel
+
 def pairing_client(tmp_path, ttl=600):
-    app = create_app(data_dir=tmp_path, owner_token=OWNER, pairing_ttl_s=ttl)
-    return TestClient(app)
+    app = create_app(data_dir=tmp_path, admin_password=ADMIN, pairing_ttl_s=ttl)
+    return logged_in(app)
 
 
-def create_code(client, guard="guard-1", token=OWNER):
-    return client.post("/pairing/codes", json={"guard_id": guard}, headers={"X-Owner-Token": token})
+def create_code(client, guard="guard-1"):
+    return client.post("/admin/pairing-codes", json={"guard_id": guard})
 
 
 def complete(client, code, guard="guard-1"):
@@ -275,9 +403,9 @@ def test_expired_pairing_code_is_refused(tmp_path):
     assert complete(client, code).status_code == 401
 
 
-def test_creating_a_code_requires_owner_token(tmp_path):
-    client = pairing_client(tmp_path)
-    assert create_code(client, token="wrong").status_code == 401
+def test_creating_a_code_requires_a_login(tmp_path):
+    anonymous = TestClient(create_app(data_dir=tmp_path, admin_password=ADMIN))
+    assert create_code(anonymous).status_code == 401
 
 
 def test_wrong_code_is_refused(tmp_path):

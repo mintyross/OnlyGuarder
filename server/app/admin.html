@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OnlyGuarder admin</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; }
+  h1 { font-size: 1.3rem; margin: 0 0 12px; }
+  h2 { font-size: 1.05rem; margin: 24px 0 8px; border-bottom: 1px solid #333; padding-bottom: 4px; }
+  label { display: block; margin: 10px 0 4px; font-size: 0.9rem; color: #bbb; }
+  input { width: 100%; max-width: 420px; box-sizing: border-box; padding: 8px; font-size: 1rem;
+          background: #1c1c1c; color: #eee; border: 1px solid #444; border-radius: 4px; }
+  button { margin-top: 12px; padding: 8px 14px; font-size: 1rem; background: #2e6fd8; color: #fff;
+           border: 0; border-radius: 4px; cursor: pointer; }
+  button.secondary { background: #444; }
+  .message { margin: 10px 0; min-height: 1.2em; color: #ff8a80; }
+  .ok { color: #8bc34a; }
+  .muted { color: #999; font-size: 0.85rem; }
+  table { border-collapse: collapse; width: 100%; max-width: 640px; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a2a2a; }
+  .code { font-size: 1.6rem; letter-spacing: 0.2em; font-family: monospace; margin: 8px 0; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<h1>OnlyGuarder admin</h1>
+
+<section id="setup" class="hidden">
+  <p>Set the admin password. The setup code is printed in the server log when the server starts.</p>
+  <label for="setup-code">Setup code</label>
+  <input id="setup-code" autocomplete="off">
+  <label for="setup-password">New password (at least 8 characters)</label>
+  <input id="setup-password" type="password" autocomplete="new-password">
+  <label for="setup-repeat">Repeat password</label>
+  <input id="setup-repeat" type="password" autocomplete="new-password">
+  <button id="setup-button">Set password</button>
+  <div id="setup-message" class="message"></div>
+</section>
+
+<section id="login" class="hidden">
+  <label for="login-password">Password</label>
+  <input id="login-password" type="password" autocomplete="current-password">
+  <button id="login-button">Log in</button>
+  <div id="login-message" class="message"></div>
+</section>
+
+<section id="panel" class="hidden">
+  <h2>Storage and alerts</h2>
+  <label for="quota">Storage limit in GB (empty means no limit)</label>
+  <input id="quota" type="number" min="0" step="0.1">
+  <div id="used" class="muted"></div>
+  <label for="ntfy-url">Push alerts: ntfy topic address (empty turns alerts off)</label>
+  <input id="ntfy-url" type="url" placeholder="https://ntfy.example.net/onlyguarder">
+  <label for="alert-score">Alert from motion score (0 to 1)</label>
+  <input id="alert-score" type="number" min="0" max="1" step="0.05">
+  <button id="save-settings">Save</button>
+  <div id="settings-message" class="message"></div>
+
+  <h2>Guards</h2>
+  <table>
+    <thead><tr><th>Guard</th><th>Last seen</th><th>Battery</th><th>Queued</th></tr></thead>
+    <tbody id="guards"></tbody>
+  </table>
+
+  <h2>Pair a phone</h2>
+  <label for="pair-guard">Guard id, as typed on the phone</label>
+  <input id="pair-guard" value="guard-1">
+  <button id="pair-button">Create pairing code</button>
+  <div id="pair-result"></div>
+  <div id="pair-message" class="message"></div>
+
+  <h2>Session</h2>
+  <button id="logout-button" class="secondary">Log out</button>
+</section>
+
+<script>
+const show = (id) => {
+  for (const name of ["setup", "login", "panel"]) {
+    document.getElementById(name).classList.toggle("hidden", name !== id);
+  }
+};
+const $ = (id) => document.getElementById(id);
+
+function setMessage(id, text, ok = false) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = ok ? "message ok" : "message";
+}
+
+async function call(method, path, body) {
+  const options = { method, headers: {} };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  let data = {};
+  try { data = await response.json(); } catch (e) { /* empty reply */ }
+  if (!response.ok) {
+    const error = new Error(typeof data.detail === "string" ? data.detail : `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function formatTime(epochSeconds) {
+  return epochSeconds ? new Date(epochSeconds * 1000).toLocaleString() : "never";
+}
+
+async function loadPanel() {
+  const settings = await call("GET", "/admin/settings");
+  $("quota").value = settings.quota_bytes === null ? "" : (settings.quota_bytes / 1e9).toString();
+  $("used").textContent = `Used: ${(settings.used_bytes / 1e9).toFixed(2)} GB`;
+  $("ntfy-url").value = settings.ntfy_url;
+  $("alert-score").value = settings.alert_min_score;
+
+  const guards = await call("GET", "/admin/guards");
+  const body = $("guards");
+  body.textContent = "";
+  for (const g of guards) {
+    const row = document.createElement("tr");
+    const cells = [
+      g.guard_id,
+      formatTime(g.last_seen),
+      g.battery === null ? "-" : `${g.battery}%`,
+      g.queue_size === null ? "-" : String(g.queue_size),
+    ];
+    for (const text of cells) {
+      const cell = document.createElement("td");
+      cell.textContent = text;
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  if (guards.length === 0) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.textContent = "No phones paired yet.";
+    row.append(cell);
+    body.append(row);
+  }
+}
+
+async function start() {
+  const status = await call("GET", "/admin/status");
+  if (status.logged_in) {
+    show("panel");
+    await loadPanel();
+  } else if (status.configured) {
+    show("login");
+  } else {
+    show("setup");
+  }
+}
+
+$("setup-button").addEventListener("click", async () => {
+  const password = $("setup-password").value;
+  if (password !== $("setup-repeat").value) {
+    setMessage("setup-message", "The two passwords do not match.");
+    return;
+  }
+  try {
+    await call("POST", "/admin/setup", { setup_code: $("setup-code").value.trim(), password });
+    show("panel");
+    await loadPanel();
+  } catch (error) {
+    setMessage("setup-message", error.message);
+  }
+});
+
+$("login-button").addEventListener("click", async () => {
+  try {
+    await call("POST", "/admin/login", { password: $("login-password").value });
+    $("login-password").value = "";
+    show("panel");
+    await loadPanel();
+  } catch (error) {
+    setMessage("login-message", error.message);
+  }
+});
+
+$("login-password").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") $("login-button").click();
+});
+
+$("save-settings").addEventListener("click", async () => {
+  const quotaText = $("quota").value.trim();
+  const quotaGb = quotaText === "" ? null : Number(quotaText);
+  try {
+    await call("PUT", "/admin/settings", {
+      quota_bytes: quotaGb === null ? null : Math.round(quotaGb * 1e9),
+      ntfy_url: $("ntfy-url").value.trim(),
+      alert_min_score: Number($("alert-score").value),
+    });
+    setMessage("settings-message", "Saved.", true);
+    await loadPanel();
+  } catch (error) {
+    setMessage("settings-message", error.message);
+  }
+});
+
+$("pair-button").addEventListener("click", async () => {
+  const guardId = $("pair-guard").value.trim();
+  try {
+    const result = await call("POST", "/admin/pairing-codes", { guard_id: guardId });
+    const box = $("pair-result");
+    box.textContent = "";
+    const label = document.createElement("div");
+    label.textContent = `Enter this code on the phone for ${guardId}:`;
+    const code = document.createElement("div");
+    code.className = "code";
+    code.textContent = result.code;
+    const expiry = document.createElement("div");
+    expiry.className = "muted";
+    expiry.textContent = `Valid for ${Math.round(result.expires_in_seconds / 60)} minutes, and only once.`;
+    box.append(label, code, expiry);
+    setMessage("pair-message", "");
+  } catch (error) {
+    setMessage("pair-message", error.message);
+  }
+});
+
+$("logout-button").addEventListener("click", async () => {
+  await call("POST", "/admin/logout");
+  show("login");
+});
+
+start().catch((error) => {
+  setMessage("login-message", error.message);
+  show("login");
+});
+</script>
+</body>
+</html>

@@ -1,10 +1,8 @@
-"""Ingestion and timeline API for the OnlyGuarder server."""
+"""Ingestion, timeline and admin API for the OnlyGuarder server."""
 
 import hashlib
 import hmac
-import json
 import logging
-import os
 import re
 import secrets
 import shutil
@@ -15,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -23,9 +21,17 @@ from pydantic import BaseModel, Field
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 PAIRING_TTL_S = 600
-MAX_FAILED_PAIRINGS = 5
+MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_WINDOW_S = 600
-VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
+SESSION_COOKIE = "onlyguarder_session"
+SESSION_TTL_S = 12 * 3600
+MIN_PASSWORD_LENGTH = 8
+PBKDF2_ITERATIONS = 200_000
+DEFAULT_ALERT_SCORE = 0.5
+DEFAULT_DATA_DIR = Path("./data")
+ROOT_DIR = Path(__file__).resolve().parents[2]
+VIEWER_DIR = ROOT_DIR / "viewer"
+ADMIN_PAGE = Path(__file__).with_name("admin.html")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS segments (
@@ -60,6 +66,10 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    expires_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS heartbeats (
     guard_id TEXT PRIMARY KEY,
     last_seen REAL NOT NULL,
@@ -83,8 +93,20 @@ class PairingCompletion(BaseModel):
     code: str = Field(min_length=6, max_length=6)
 
 
-class StorageSettings(BaseModel):
-    quota_bytes: int = Field(ge=0)
+class AdminSettings(BaseModel):
+    # None means no storage limit
+    quota_bytes: Optional[int] = Field(default=None, ge=0)
+    ntfy_url: str = Field(default="", max_length=300, pattern=r"^(https?://\S+)?$")
+    alert_min_score: float = Field(default=DEFAULT_ALERT_SCORE, ge=0, le=1)
+
+
+class LoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+class SetupRequest(BaseModel):
+    setup_code: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
 
 
 class MotionEvent(BaseModel):
@@ -94,8 +116,25 @@ class MotionEvent(BaseModel):
 
 
 def hash_token(token: str) -> str:
-    """Devices are stored by token hash, so a leaked database does not reveal working tokens."""
+    """Devices and sessions are stored by token hash, so a leaked database does not reveal working tokens."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        _, iterations, salt_hex, digest_hex = stored.split("$")
+    except ValueError:
+        return False
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(iterations)
+    )
+    return hmac.compare_digest(digest.hex(), digest_hex)
 
 
 def ntfy_sender(topic_url: str) -> Callable[[str, str], None]:
@@ -117,23 +156,15 @@ def ntfy_sender(topic_url: str) -> Callable[[str, str], None]:
 def create_app(
     data_dir: Optional[Path] = None,
     guard_tokens: Optional[dict] = None,
-    owner_token: Optional[str] = None,
+    admin_password: Optional[str] = None,
     notify: Optional[Callable[[str, str], None]] = None,
-    alert_min_score: Optional[float] = None,
     pairing_ttl_s: int = PAIRING_TTL_S,
 ) -> FastAPI:
-    """Builds the app. Tests pass their own data directory, tokens and notifier."""
-    data_dir = Path(data_dir or os.environ.get("ONLYGUARDER_DATA_DIR", "./data"))
-    if guard_tokens is None:
-        # Device tokens keyed by guard id. Pairing replaces this in a later slice.
-        guard_tokens = json.loads(os.environ.get("ONLYGUARDER_GUARD_TOKENS", "{}"))
-    if owner_token is None:
-        # With no owner token configured, settings changes are refused entirely
-        owner_token = os.environ.get("ONLYGUARDER_OWNER_TOKEN") or None
-    if notify is None and os.environ.get("ONLYGUARDER_NTFY_URL"):
-        notify = ntfy_sender(os.environ["ONLYGUARDER_NTFY_URL"])
-    if alert_min_score is None:
-        alert_min_score = float(os.environ.get("ONLYGUARDER_ALERT_SCORE", "0.5"))
+    """
+    Builds the app. Everything the owner changes is stored in the database and set from the admin panel.
+    The parameters guard_tokens, admin_password and notify exist for tests only.
+    """
+    data_dir = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
 
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "onlyguarder.sqlite3"
@@ -150,6 +181,16 @@ def create_app(
         finally:
             conn.close()
 
+    def get_setting(db: sqlite3.Connection, key: str) -> Optional[str]:
+        row = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_setting(db: sqlite3.Connection, key: str, value: str) -> None:
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
     def validate_guard_id(guard_id: str) -> None:
         if not GUARD_ID_PATTERN.match(guard_id):
             raise HTTPException(status_code=400, detail="invalid guard id")
@@ -163,13 +204,39 @@ def create_app(
         if row is None or not hmac.compare_digest(row[0], hash_token(token)):
             raise HTTPException(status_code=401, detail="invalid device token")
 
-    def check_owner(token: Optional[str]) -> None:
-        if owner_token is None or token is None or not hmac.compare_digest(owner_token, token):
-            raise HTTPException(status_code=401, detail="invalid owner token")
+    def is_logged_in(request: Request) -> bool:
+        token = request.cookies.get(SESSION_COOKIE)
+        if not token:
+            return False
+        with connect() as db:
+            row = db.execute(
+                "SELECT expires_at FROM sessions WHERE token_hash = ?", (hash_token(token),)
+            ).fetchone()
+        return row is not None and row[0] > time.time()
+
+    def require_session(request: Request) -> None:
+        if not is_logged_in(request):
+            raise HTTPException(status_code=401, detail="log in to the admin panel")
+
+    def start_session(response: Response, db: sqlite3.Connection) -> None:
+        token = secrets.token_urlsafe(32)
+        db.execute(
+            "INSERT INTO sessions (token_hash, expires_at) VALUES (?, ?)",
+            (hash_token(token), time.time() + SESSION_TTL_S),
+        )
+        # No Secure flag, because the home LAN is served over plain HTTP.
+        response.set_cookie(
+            SESSION_COOKIE,
+            token,
+            max_age=SESSION_TTL_S,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
 
     def get_quota(db: sqlite3.Connection) -> Optional[int]:
-        row = db.execute("SELECT value FROM settings WHERE key = 'storage_quota_bytes'").fetchone()
-        return int(row[0]) if row else None
+        value = get_setting(db, "storage_quota_bytes")
+        return int(value) if value else None
 
     def enforce_quota() -> None:
         """Deletes the oldest segments until the footage fits the quota."""
@@ -186,21 +253,123 @@ def create_app(
                 Path(path).unlink(missing_ok=True)
                 total -= size
 
-    # Tokens given in configuration are seeded as paired devices, for tests and manual setup
+    def read_settings(db: sqlite3.Connection) -> dict:
+        used = db.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM segments").fetchone()[0]
+        return {
+            "quota_bytes": get_quota(db),
+            "used_bytes": used,
+            "ntfy_url": get_setting(db, "ntfy_url") or "",
+            "alert_min_score": float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE),
+        }
+
     with connect() as db:
-        for seeded_id, seeded_token in guard_tokens.items():
+        # Tests can set the password directly. In a real install the owner sets it with the setup code.
+        if admin_password is not None and get_setting(db, "admin_password_hash") is None:
+            set_setting(db, "admin_password_hash", hash_password(admin_password))
+        # Devices given in tests are paired without a code
+        for seeded_id, seeded_token in (guard_tokens or {}).items():
             db.execute(
                 "INSERT OR REPLACE INTO devices (guard_id, token_hash, created_at) VALUES (?, ?, ?)",
                 (seeded_id, hash_token(seeded_token), time.time()),
             )
+        needs_setup = get_setting(db, "admin_password_hash") is None
+
+    # The setup code is printed at each start until the password is set, so only someone
+    # with access to the server's log can take the first setup.
+    setup_state = {"code": None}
+    if needs_setup:
+        setup_state["code"] = secrets.token_urlsafe(9)
+        log.warning(
+            "No admin password is set yet. Open /admin and enter this setup code: %s",
+            setup_state["code"],
+        )
 
     failed_pairings: list = []
+    failed_logins: list = []
 
     app = FastAPI(title="OnlyGuarder server")
+    app.state.setup_code = setup_state["code"]
 
-    @app.post("/pairing/codes")
-    def create_pairing_code(body: PairingRequest, x_owner_token: Optional[str] = Header(default=None)):
-        check_owner(x_owner_token)
+    # Admin panel and login
+
+    @app.get("/admin")
+    def admin_page():
+        return FileResponse(ADMIN_PAGE, media_type="text/html")
+
+    @app.get("/admin/status")
+    def admin_status(request: Request):
+        with connect() as db:
+            configured = get_setting(db, "admin_password_hash") is not None
+        return {"configured": configured, "logged_in": is_logged_in(request)}
+
+    @app.post("/admin/setup")
+    def admin_setup(body: SetupRequest, response: Response):
+        with connect() as db:
+            if get_setting(db, "admin_password_hash") is not None:
+                raise HTTPException(status_code=409, detail="the admin password is already set")
+        expected = setup_state["code"]
+        if expected is None or not hmac.compare_digest(expected, body.setup_code):
+            raise HTTPException(status_code=401, detail="wrong setup code")
+        with connect() as db:
+            set_setting(db, "admin_password_hash", hash_password(body.password))
+            start_session(response, db)
+        setup_state["code"] = None
+        app.state.setup_code = None
+        return {"ok": True}
+
+    @app.post("/admin/login")
+    def admin_login(body: LoginRequest, response: Response):
+        now = time.time()
+        # Repeated wrong passwords lock logins for a while, so the password cannot be guessed
+        failed_logins[:] = [t for t in failed_logins if now - t < LOCKOUT_WINDOW_S]
+        if len(failed_logins) >= MAX_FAILED_ATTEMPTS:
+            raise HTTPException(status_code=429, detail="too many failed attempts, try later")
+        with connect() as db:
+            stored = get_setting(db, "admin_password_hash")
+            if stored is None or not verify_password(body.password, stored):
+                failed_logins.append(now)
+                raise HTTPException(status_code=401, detail="wrong password")
+            start_session(response, db)
+        return {"ok": True}
+
+    @app.post("/admin/logout")
+    def admin_logout(request: Request, response: Response):
+        token = request.cookies.get(SESSION_COOKIE)
+        if token:
+            with connect() as db:
+                db.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(token),))
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return {"ok": True}
+
+    @app.get("/admin/settings", dependencies=[Depends(require_session)])
+    def get_admin_settings():
+        with connect() as db:
+            return read_settings(db)
+
+    @app.put("/admin/settings", dependencies=[Depends(require_session)])
+    def put_admin_settings(body: AdminSettings):
+        with connect() as db:
+            set_setting(db, "storage_quota_bytes", "" if body.quota_bytes is None else str(body.quota_bytes))
+            set_setting(db, "ntfy_url", body.ntfy_url.strip())
+            set_setting(db, "alert_min_score", str(body.alert_min_score))
+        enforce_quota()
+        with connect() as db:
+            return read_settings(db)
+
+    @app.get("/admin/guards", dependencies=[Depends(require_session)])
+    def list_guards():
+        with connect() as db:
+            rows = db.execute(
+                "SELECT d.guard_id, h.last_seen, h.battery, h.queue_size "
+                "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
+            ).fetchall()
+        return [
+            {"guard_id": r[0], "last_seen": r[1], "battery": r[2], "queue_size": r[3]}
+            for r in rows
+        ]
+
+    @app.post("/admin/pairing-codes", dependencies=[Depends(require_session)])
+    def create_pairing_code(body: PairingRequest):
         validate_guard_id(body.guard_id)
         code = f"{secrets.randbelow(1_000_000):06d}"
         with connect() as db:
@@ -211,13 +380,14 @@ def create_app(
             )
         return {"code": code, "expires_in_seconds": pairing_ttl_s}
 
+    # Device pairing and ingestion
+
     @app.post("/pairing/complete")
     def complete_pairing(body: PairingCompletion):
         validate_guard_id(body.guard_id)
         now = time.time()
-        # Too many wrong codes in a row locks pairing for a while, so six digits cannot be guessed
         failed_pairings[:] = [t for t in failed_pairings if now - t < LOCKOUT_WINDOW_S]
-        if len(failed_pairings) >= MAX_FAILED_PAIRINGS:
+        if len(failed_pairings) >= MAX_FAILED_ATTEMPTS:
             raise HTTPException(status_code=429, detail="too many failed attempts, try later")
         with connect() as db:
             row = db.execute(
@@ -298,11 +468,14 @@ def create_app(
                     (guard_id, body.started_at),
                 ).fetchone()
                 return {"id": row[0], "duplicate": True}
+            ntfy_url = get_setting(db, "ntfy_url") or ""
+            min_score = float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE)
 
-        if notify is not None and body.score >= alert_min_score:
+        sender = notify or (ntfy_sender(ntfy_url) if ntfy_url else None)
+        if sender is not None and body.score >= min_score:
             try:
                 when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
-                notify(f"Motion: {guard_id}", f"Motion at {when}, score {body.score:.2f}")
+                sender(f"Motion: {guard_id}", f"Motion at {when}, score {body.score:.2f}")
             except Exception:
                 # A failed alert must not reject the event, which is already stored
                 log.exception("Could not send the motion alert")
@@ -324,9 +497,9 @@ def create_app(
             )
         return {"ok": True}
 
-    # Read endpoints have no authentication yet. They are reachable only on the home LAN
-    # until the viewer login is added with the pairing slice.
-    @app.get("/guards/{guard_id}/segments")
+    # Viewer read endpoints. These need the admin login, so footage is not open to the whole LAN.
+
+    @app.get("/guards/{guard_id}/segments", dependencies=[Depends(require_session)])
     def list_segments(guard_id: str):
         validate_guard_id(guard_id)
         with connect() as db:
@@ -348,7 +521,7 @@ def create_app(
             for r in rows
         ]
 
-    @app.get("/guards/{guard_id}/events")
+    @app.get("/guards/{guard_id}/events", dependencies=[Depends(require_session)])
     def list_events(guard_id: str):
         validate_guard_id(guard_id)
         with connect() as db:
@@ -358,26 +531,7 @@ def create_app(
             ).fetchall()
         return [{"id": r[0], "started_at": r[1], "ended_at": r[2], "score": r[3]} for r in rows]
 
-    @app.get("/settings/storage")
-    def get_storage():
-        with connect() as db:
-            quota = get_quota(db)
-            used = db.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM segments").fetchone()[0]
-        return {"quota_bytes": quota, "used_bytes": used}
-
-    @app.put("/settings/storage")
-    def put_storage(body: StorageSettings, x_owner_token: Optional[str] = Header(default=None)):
-        check_owner(x_owner_token)
-        with connect() as db:
-            db.execute(
-                "INSERT INTO settings (key, value) VALUES ('storage_quota_bytes', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (str(body.quota_bytes),),
-            )
-        enforce_quota()
-        return get_storage()
-
-    @app.get("/guards/{guard_id}/segments/{segment_id}/video")
+    @app.get("/guards/{guard_id}/segments/{segment_id}/video", dependencies=[Depends(require_session)])
     def get_video(guard_id: str, segment_id: int):
         validate_guard_id(guard_id)
         with connect() as db:

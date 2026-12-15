@@ -26,6 +26,14 @@ async function load() {
   const guard = encodeURIComponent(document.getElementById("guard").value.trim());
   timeline.textContent = "";
   const response = await fetch(`/guards/${guard}/segments`);
+  if (response.status === 401) {
+    timeline.textContent = "Log in to the admin panel to see the timeline. ";
+    const link = document.createElement("a");
+    link.href = "/admin";
+    link.textContent = "Open the admin panel";
+    timeline.append(link);
+    return;
+  }
   if (!response.ok) {
     timeline.textContent = `Could not load the timeline (${response.status}).`;
     return;
