@@ -2,11 +2,12 @@ package dev.onlyguarder.guard
 
 import android.content.Context
 
-/** Settings saved on the phone: server address, guard id and device token. */
+/** Settings saved on the phone: server address, guard id, device token and motion sensitivity. */
 data class GuardConfig(
     val serverUrl: String,
     val guardId: String,
     val deviceToken: String,
+    val motionSensitivity: MotionSensitivity = MotionSensitivity.DEFAULT,
 ) {
     val isComplete: Boolean
         get() = serverUrl.isNotBlank() && guardId.isNotBlank() && deviceToken.isNotBlank()
@@ -21,6 +22,7 @@ data class GuardConfig(
                 serverUrl = prefs.getString("server_url", "") ?: "",
                 guardId = prefs.getString("guard_id", "") ?: "",
                 deviceToken = prefs.getString("device_token", "") ?: "",
+                motionSensitivity = MotionSensitivity.fromName(prefs.getString("motion_sensitivity", null)),
             )
         }
 
@@ -29,6 +31,7 @@ data class GuardConfig(
                 .putString("server_url", config.serverUrl.trimEnd('/'))
                 .putString("guard_id", config.guardId)
                 .putString("device_token", config.deviceToken)
+                .putString("motion_sensitivity", config.motionSensitivity.name)
                 .apply()
         }
     }

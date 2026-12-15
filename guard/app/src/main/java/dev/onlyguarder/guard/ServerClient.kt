@@ -32,6 +32,17 @@ class ServerClient(private val config: GuardConfig) {
         }
     }
 
+    /**
+     * Returns true when the server accepted the event. Throws IOException when the server is unreachable.
+     */
+    fun sendMotionEvent(event: MotionEventRecord): Boolean {
+        val score = String.format(Locale.US, "%.4f", event.score)
+        val body = """{"started_at": ${seconds(event.startedAtMs)}, "ended_at": ${seconds(event.endedAtMs)}, "score": $score}"""
+        return send("/guards/${config.guardId}/events", "application/json") { out ->
+            out.writeBytes(body)
+        }
+    }
+
     private fun send(path: String, contentType: String, writeBody: (DataOutputStream) -> Unit): Boolean {
         val connection = URL(config.serverUrl + path).openConnection() as HttpURLConnection
         connection.requestMethod = "POST"

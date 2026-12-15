@@ -6,6 +6,8 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.graphics.ImageFormat
+import android.media.ImageReader
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.HandlerThread
@@ -16,10 +18,13 @@ import java.io.File
  * Records camera and microphone as one-minute MP4 segments in the output directory.
  * A finished segment is renamed to "<startMs>_<endMs>.mp4". The in-progress file is "recording.tmp".
  * Recording restarts at each boundary, so a fraction of a second is lost there.
+ * Frames also go to an analysis reader, which reports motion events through [onMotion].
  */
 class SegmentRecorder(
     private val context: Context,
     private val outputDir: File,
+    sensitivity: MotionSensitivity,
+    private val onMotion: (MotionEventRecord) -> Unit,
     private val segmentMs: Long = SEGMENT_MS,
 ) {
     private val thread = HandlerThread("segment-recorder").apply { start() }
@@ -31,6 +36,12 @@ class SegmentRecorder(
     private var recorder: MediaRecorder? = null
     private var segmentStartMs = 0L
     private var running = false
+
+    // Read on the recorder thread for every frame, so a change applies without restarting the segment
+    @Volatile private var motionSensitivity = sensitivity
+    private val scorer = MotionScorer()
+    private val tracker = MotionEventTracker(onMotion)
+    private var analysisReader: ImageReader? = null
 
     private val rotate = Runnable { rotateSegment() }
 
@@ -46,6 +57,10 @@ class SegmentRecorder(
             if (cameraId == null) {
                 Log.e(TAG, "No camera found")
                 return@post
+            }
+            if (analysisReader == null) {
+                analysisReader = ImageReader.newInstance(VIDEO_WIDTH, VIDEO_HEIGHT, ImageFormat.YUV_420_888, 2)
+                    .also { reader -> reader.setOnImageAvailableListener({ onAnalysisFrame(it) }, handler) }
             }
             running = true
             File(outputDir, TEMP_NAME).delete()
@@ -73,6 +88,29 @@ class SegmentRecorder(
             running = false
             stopCurrentSegment()
             closeCamera()
+            tracker.flush()
+            analysisReader?.close()
+            analysisReader = null
+        }
+    }
+
+    /** Applies a new sensitivity to the frames that arrive from now on. */
+    fun updateSensitivity(sensitivity: MotionSensitivity) {
+        motionSensitivity = sensitivity
+    }
+
+    private fun onAnalysisFrame(reader: ImageReader) {
+        val image = reader.acquireLatestImage() ?: return
+        try {
+            val plane = image.planes[0]
+            val sensitivity = motionSensitivity
+            val score = scorer.score(plane.buffer, image.width, image.height, plane.rowStride, sensitivity.pixelDelta)
+            tracker.onFrame(System.currentTimeMillis(), score, sensitivity.changedFraction)
+        } catch (e: RuntimeException) {
+            // A bad frame must not stop recording
+            Log.w(TAG, "Motion analysis skipped a frame", e)
+        } finally {
+            image.close()
         }
     }
 
@@ -81,6 +119,7 @@ class SegmentRecorder(
         val tmp = File(outputDir, TEMP_NAME)
         tmp.delete()
         try {
+            val reader = analysisReader ?: throw IllegalStateException("Analysis reader is not ready")
             val rec = MediaRecorder()
             rec.setAudioSource(MediaRecorder.AudioSource.MIC)
             rec.setVideoSource(MediaRecorder.VideoSource.SURFACE)
@@ -97,11 +136,14 @@ class SegmentRecorder(
             recorder = rec
             val surface = rec.surface
 
-            camera.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+            camera.createCaptureSession(listOf(surface, reader.surface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
                     captureSession = session
                     val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-                        .apply { addTarget(surface) }
+                        .apply {
+                            addTarget(surface)
+                            addTarget(reader.surface)
+                        }
                         .build()
                     session.setRepeatingRequest(request, null, handler)
                     rec.start()

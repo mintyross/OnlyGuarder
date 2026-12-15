@@ -22,6 +22,9 @@ class GuardService : Service() {
     private var queue: UploadQueue? = null
     private var client: ServerClient? = null
 
+    // Only touched on the worker thread
+    private val pendingEvents = ArrayDeque<MotionEventRecord>()
+
     private val workerThread = HandlerThread("guard-worker").apply { start() }
     private val workerHandler by lazy { Handler(workerThread.looper) }
 
@@ -30,6 +33,7 @@ class GuardService : Service() {
             val currentQueue = queue ?: return
             val currentClient = client ?: return
             currentQueue.drainAsync()
+            flushMotionEvents(currentClient)
             try {
                 currentClient.sendHeartbeat(batteryPercent(), currentQueue.pendingCount())
             } catch (e: IOException) {
@@ -51,9 +55,13 @@ class GuardService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildNotification())
-        if (recorder != null) return START_STICKY
 
         val config = GuardConfig.load(this)
+        recorder?.let { running ->
+            // Already recording, so only the sensitivity may have changed
+            running.updateSensitivity(config.motionSensitivity)
+            return START_STICKY
+        }
         if (!config.isComplete) {
             stopSelf()
             return START_NOT_STICKY
@@ -63,7 +71,8 @@ class GuardService : Service() {
         val serverClient = ServerClient(config)
         client = serverClient
         queue = UploadQueue(segmentDir, serverClient)
-        recorder = SegmentRecorder(this, segmentDir).also { it.start() }
+        recorder = SegmentRecorder(this, segmentDir, config.motionSensitivity, { event -> queueMotionEvent(event) })
+            .also { it.start() }
         workerHandler.post(tick)
         return START_STICKY
     }
@@ -77,6 +86,30 @@ class GuardService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /** Called on the camera thread. The event is sent from the worker thread. */
+    private fun queueMotionEvent(event: MotionEventRecord) {
+        workerHandler.post {
+            pendingEvents.addLast(event)
+            // Drop the oldest events if the server stays unreachable for a long time
+            while (pendingEvents.size > MAX_PENDING_EVENTS) pendingEvents.removeFirst()
+            client?.let { flushMotionEvents(it) }
+        }
+    }
+
+    private fun flushMotionEvents(serverClient: ServerClient) {
+        while (pendingEvents.isNotEmpty()) {
+            val event = pendingEvents.first()
+            try {
+                // A rejected event is dropped, so one bad event cannot block the rest
+                if (!serverClient.sendMotionEvent(event)) Log.w(TAG, "Server rejected a motion event")
+            } catch (e: IOException) {
+                Log.w(TAG, "Motion event kept, server unreachable")
+                return
+            }
+            pendingEvents.removeFirst()
+        }
+    }
 
     private fun batteryPercent(): Int {
         val manager = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
@@ -95,6 +128,7 @@ class GuardService : Service() {
         private const val CHANNEL_ID = "guard"
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 30_000L
+        private const val MAX_PENDING_EVENTS = 500
 
         /** Starts the service, using the call that matches the Android version. */
         fun start(context: Context) {

@@ -7,16 +7,19 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 
-/** Setup screen: enter the server address, guard id and device token, then start recording. */
+/** Setup screen: enter the server address, guard id, device token and motion sensitivity, then start recording. */
 class MainActivity : Activity() {
     private lateinit var serverUrl: EditText
     private lateinit var guardId: EditText
     private lateinit var deviceToken: EditText
+    private lateinit var sensitivity: Spinner
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,6 +39,15 @@ class MainActivity : Activity() {
             hint = "Device token"
             setText(config.deviceToken)
         }
+        val levels = MotionSensitivity.values()
+        sensitivity = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                levels.map { level -> level.name.lowercase().replaceFirstChar { it.uppercase() } },
+            )
+            setSelection(levels.indexOf(config.motionSensitivity))
+        }
         status = TextView(this).apply { text = "Not recording" }
 
         val startButton = Button(this).apply {
@@ -49,6 +61,8 @@ class MainActivity : Activity() {
             addView(serverUrl, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(guardId, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(deviceToken, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(TextView(this@MainActivity).apply { text = "Motion sensitivity" })
+            addView(sensitivity, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(startButton)
             addView(status)
         }
@@ -60,6 +74,7 @@ class MainActivity : Activity() {
             serverUrl = serverUrl.text.toString().trim(),
             guardId = guardId.text.toString().trim(),
             deviceToken = deviceToken.text.toString().trim(),
+            motionSensitivity = MotionSensitivity.values()[sensitivity.selectedItemPosition],
         )
         if (!config.isComplete) {
             status.text = "Fill in all three fields."
