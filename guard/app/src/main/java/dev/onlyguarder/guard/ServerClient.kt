@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
 
@@ -25,11 +26,18 @@ class ServerClient(private val config: GuardConfig) {
         }
     }
 
-    fun sendHeartbeat(battery: Int, queueSize: Int): Boolean {
-        val body = """{"battery": $battery, "queue_size": $queueSize}"""
-        return send("/guards/${config.guardId}/heartbeat", "application/json") { out ->
+    /**
+     * Sends the battery, queue and recording state. Returns the motion sensitivity the admin panel has set,
+     * or null when the server did not send one. Throws IOException when the server is unreachable.
+     */
+    fun sendHeartbeat(battery: Int, queueSize: Int, recording: Boolean): MotionSensitivity? {
+        val body = """{"battery": $battery, "queue_size": $queueSize, "recording": $recording}"""
+        val reply = post("/guards/${config.guardId}/heartbeat", "application/json") { out ->
             out.writeBytes(body)
         }
+        if (reply.code !in 200..299) return null
+        val name = JSONObject(reply.body).optString("motion_sensitivity", "")
+        return MotionSensitivity.values().firstOrNull { it.name.equals(name, ignoreCase = true) }
     }
 
     /**
@@ -43,7 +51,12 @@ class ServerClient(private val config: GuardConfig) {
         }
     }
 
-    private fun send(path: String, contentType: String, writeBody: (DataOutputStream) -> Unit): Boolean {
+    private class Reply(val code: Int, val body: String)
+
+    private fun send(path: String, contentType: String, writeBody: (DataOutputStream) -> Unit): Boolean =
+        post(path, contentType, writeBody).code in 200..299
+
+    private fun post(path: String, contentType: String, writeBody: (DataOutputStream) -> Unit): Reply {
         val connection = URL(config.serverUrl + path).openConnection() as HttpURLConnection
         connection.requestMethod = "POST"
         connection.doOutput = true
@@ -53,7 +66,11 @@ class ServerClient(private val config: GuardConfig) {
         connection.setRequestProperty("Content-Type", contentType)
         try {
             DataOutputStream(connection.outputStream).use(writeBody)
-            return connection.responseCode in 200..299
+            val code = connection.responseCode
+            // Error replies have no input stream, so the error stream is read for them
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            return Reply(code, body)
         } finally {
             connection.disconnect()
         }

@@ -8,11 +8,9 @@ import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.TextView
 import org.json.JSONException
 import java.io.IOException
@@ -20,12 +18,12 @@ import java.io.IOException
 /**
  * Setup screen: server address, guard id and a pairing code from the server owner.
  * The code is exchanged once for a device token, which is saved on the phone.
+ * Motion sensitivity is not set here. The admin panel on the server sets it, and the phone follows.
  */
 class MainActivity : Activity() {
     private lateinit var serverUrl: EditText
     private lateinit var guardId: EditText
     private lateinit var pairingCode: EditText
-    private lateinit var sensitivity: Spinner
     private lateinit var status: TextView
     private lateinit var startButton: Button
 
@@ -47,15 +45,6 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf<InputFilter>(InputFilter.LengthFilter(6))
         }
-        val levels = MotionSensitivity.values()
-        sensitivity = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                levels.map { level -> level.name.lowercase().replaceFirstChar { it.uppercase() } },
-            )
-            setSelection(levels.indexOf(config.motionSensitivity))
-        }
         status = TextView(this).apply {
             text = if (config.deviceToken.isNotBlank()) {
                 "Paired. Leave the code empty to start again with the saved pairing."
@@ -75,8 +64,6 @@ class MainActivity : Activity() {
             addView(serverUrl, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(guardId, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(pairingCode, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(TextView(this@MainActivity).apply { text = "Motion sensitivity" })
-            addView(sensitivity, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(startButton)
             addView(status)
         }
@@ -87,7 +74,6 @@ class MainActivity : Activity() {
         val url = serverUrl.text.toString().trim().trimEnd('/')
         val id = guardId.text.toString().trim()
         val code = pairingCode.text.toString().trim()
-        val level = MotionSensitivity.values()[sensitivity.selectedItemPosition]
         if (url.isBlank() || id.isBlank()) {
             status.text = "Enter the server address and guard id."
             return
@@ -98,7 +84,7 @@ class MainActivity : Activity() {
         val canReuse = code.isEmpty() && saved.deviceToken.isNotBlank() &&
             saved.serverUrl == url && saved.guardId == id
         if (canReuse) {
-            GuardConfig.save(this, GuardConfig(url, id, saved.deviceToken, level))
+            GuardConfig.save(this, GuardConfig(url, id, saved.deviceToken, saved.motionSensitivity))
             ensurePermissionsThenStart()
             return
         }
@@ -107,11 +93,11 @@ class MainActivity : Activity() {
             status.text = "Enter the six-digit pairing code from the server owner."
             return
         }
-        pair(url, id, code, level)
+        pair(url, id, code)
     }
 
     /** Exchanges the code on a background thread, because the network may not be used on the main thread. */
-    private fun pair(url: String, id: String, code: String, level: MotionSensitivity) {
+    private fun pair(url: String, id: String, code: String) {
         startButton.isEnabled = false
         status.text = "Pairing..."
         Thread {
@@ -130,7 +116,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 startButton.isEnabled = true
                 if (paired != null) {
-                    GuardConfig.save(this, GuardConfig(url, id, paired, level))
+                    // Keeps the sensitivity the server last sent, so re-pairing does not reset it
+                    val keep = GuardConfig.load(this).motionSensitivity
+                    GuardConfig.save(this, GuardConfig(url, id, paired, keep))
                     pairingCode.setText("")
                     ensurePermissionsThenStart()
                 } else {
@@ -163,7 +151,7 @@ class MainActivity : Activity() {
 
     private fun startRecording() {
         GuardService.start(this)
-        status.text = "Recording. The pairing is saved on this phone."
+        status.text = "Recording. The pairing is saved on this phone. Motion sensitivity is set in the admin panel."
     }
 
     private fun requiredPermissions(): List<String> {

@@ -11,7 +11,7 @@ import time
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import Callable, Iterator, Literal, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
@@ -28,6 +28,9 @@ SESSION_TTL_S = 12 * 3600
 MIN_PASSWORD_LENGTH = 8
 PBKDF2_ITERATIONS = 200_000
 DEFAULT_ALERT_SCORE = 0.5
+# Motion sensitivity positions the phones understand, set in the admin panel
+MotionSensitivityLevel = Literal["low", "medium", "high", "maximum"]
+DEFAULT_MOTION_SENSITIVITY = "medium"
 DEFAULT_DATA_DIR = Path("./data")
 ROOT_DIR = Path(__file__).resolve().parents[2]
 VIEWER_DIR = ROOT_DIR / "viewer"
@@ -74,7 +77,8 @@ CREATE TABLE IF NOT EXISTS heartbeats (
     guard_id TEXT PRIMARY KEY,
     last_seen REAL NOT NULL,
     battery INTEGER NOT NULL,
-    queue_size INTEGER NOT NULL
+    queue_size INTEGER NOT NULL,
+    recording INTEGER NOT NULL DEFAULT 1
 );
 """
 
@@ -82,6 +86,8 @@ CREATE TABLE IF NOT EXISTS heartbeats (
 class Heartbeat(BaseModel):
     battery: int = Field(ge=0, le=100)
     queue_size: int = Field(ge=0)
+    # Older phones do not send this, and they were always recording
+    recording: bool = True
 
 
 class PairingRequest(BaseModel):
@@ -98,6 +104,7 @@ class AdminSettings(BaseModel):
     quota_bytes: Optional[int] = Field(default=None, ge=0)
     ntfy_url: str = Field(default="", max_length=300, pattern=r"^(https?://\S+)?$")
     alert_min_score: float = Field(default=DEFAULT_ALERT_SCORE, ge=0, le=1)
+    motion_sensitivity: MotionSensitivityLevel = DEFAULT_MOTION_SENSITIVITY
 
 
 class LoginRequest(BaseModel):
@@ -170,6 +177,11 @@ def create_app(
     db_path = data_dir / "onlyguarder.sqlite3"
     setup = sqlite3.connect(db_path)
     setup.executescript(SCHEMA)
+    # Databases created before the recording flag existed get the column added
+    heartbeat_columns = {row[1] for row in setup.execute("PRAGMA table_info(heartbeats)")}
+    if "recording" not in heartbeat_columns:
+        setup.execute("ALTER TABLE heartbeats ADD COLUMN recording INTEGER NOT NULL DEFAULT 1")
+    setup.commit()
     setup.close()
 
     @contextmanager
@@ -260,6 +272,7 @@ def create_app(
             "used_bytes": used,
             "ntfy_url": get_setting(db, "ntfy_url") or "",
             "alert_min_score": float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE),
+            "motion_sensitivity": get_setting(db, "motion_sensitivity") or DEFAULT_MOTION_SENSITIVITY,
         }
 
     with connect() as db:
@@ -352,6 +365,7 @@ def create_app(
             set_setting(db, "storage_quota_bytes", "" if body.quota_bytes is None else str(body.quota_bytes))
             set_setting(db, "ntfy_url", body.ntfy_url.strip())
             set_setting(db, "alert_min_score", str(body.alert_min_score))
+            set_setting(db, "motion_sensitivity", body.motion_sensitivity)
         enforce_quota()
         with connect() as db:
             return read_settings(db)
@@ -360,11 +374,17 @@ def create_app(
     def list_guards():
         with connect() as db:
             rows = db.execute(
-                "SELECT d.guard_id, h.last_seen, h.battery, h.queue_size "
+                "SELECT d.guard_id, h.last_seen, h.battery, h.queue_size, h.recording "
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
             ).fetchall()
         return [
-            {"guard_id": r[0], "last_seen": r[1], "battery": r[2], "queue_size": r[3]}
+            {
+                "guard_id": r[0],
+                "last_seen": r[1],
+                "battery": r[2],
+                "queue_size": r[3],
+                "recording": None if r[4] is None else bool(r[4]),
+            }
             for r in rows
         ]
 
@@ -490,12 +510,15 @@ def create_app(
         check_guard(guard_id, x_guard_token)
         with connect() as db:
             db.execute(
-                "INSERT INTO heartbeats (guard_id, last_seen, battery, queue_size) VALUES (?, ?, ?, ?) "
+                "INSERT INTO heartbeats (guard_id, last_seen, battery, queue_size, recording) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(guard_id) DO UPDATE SET "
-                "last_seen = excluded.last_seen, battery = excluded.battery, queue_size = excluded.queue_size",
-                (guard_id, time.time(), body.battery, body.queue_size),
+                "last_seen = excluded.last_seen, battery = excluded.battery, "
+                "queue_size = excluded.queue_size, recording = excluded.recording",
+                (guard_id, time.time(), body.battery, body.queue_size, int(body.recording)),
             )
-        return {"ok": True}
+            # The phone applies this sensitivity, so the admin panel is the one place to change it
+            sensitivity = get_setting(db, "motion_sensitivity") or DEFAULT_MOTION_SENSITIVITY
+        return {"ok": True, "motion_sensitivity": sensitivity}
 
     # Viewer read endpoints. These need the admin login, so footage is not open to the whole LAN.
 

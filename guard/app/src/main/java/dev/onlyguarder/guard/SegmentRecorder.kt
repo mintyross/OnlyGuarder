@@ -13,6 +13,8 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Records camera and microphone as one-minute MP4 segments in the output directory.
@@ -84,14 +86,28 @@ class SegmentRecorder(
     }
 
     fun stop() {
+        handler.post { stopNow() }
+    }
+
+    /** Stops like [stop], but returns once the last segment and any final motion event are handed over. */
+    fun stopAndWait() {
+        val finished = CountDownLatch(1)
         handler.post {
-            running = false
-            stopCurrentSegment()
-            closeCamera()
-            tracker.flush()
-            analysisReader?.close()
-            analysisReader = null
+            stopNow()
+            finished.countDown()
         }
+        finished.await(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        // Nothing else runs on this thread after a final stop
+        thread.quitSafely()
+    }
+
+    private fun stopNow() {
+        running = false
+        stopCurrentSegment()
+        closeCamera()
+        tracker.flush()
+        analysisReader?.close()
+        analysisReader = null
     }
 
     /** Applies a new sensitivity to the frames that arrive from now on. */
@@ -224,6 +240,7 @@ class SegmentRecorder(
         private const val TEMP_NAME = "recording.tmp"
         private const val SEGMENT_MS = 60_000L
         private const val RETRY_MS = 5_000L
+        private const val STOP_TIMEOUT_MS = 3_000L
 
         // Low settings suit the test phone and keep the Dell's CPU load small
         private const val VIDEO_WIDTH = 640

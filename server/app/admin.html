@@ -10,7 +10,7 @@
   h1 { font-size: 1.3rem; margin: 0 0 12px; }
   h2 { font-size: 1.05rem; margin: 24px 0 8px; border-bottom: 1px solid #333; padding-bottom: 4px; }
   label { display: block; margin: 10px 0 4px; font-size: 0.9rem; color: #bbb; }
-  input { width: 100%; max-width: 420px; box-sizing: border-box; padding: 8px; font-size: 1rem;
+  input, select { width: 100%; max-width: 420px; box-sizing: border-box; padding: 8px; font-size: 1rem;
           background: #1c1c1c; color: #eee; border: 1px solid #444; border-radius: 4px; }
   button { margin-top: 12px; padding: 8px 14px; font-size: 1rem; background: #2e6fd8; color: #fff;
            border: 0; border-radius: 4px; cursor: pointer; }
@@ -55,12 +55,19 @@
   <input id="ntfy-url" type="url" placeholder="https://ntfy.example.net/onlyguarder">
   <label for="alert-score">Alert from motion score (0 to 1)</label>
   <input id="alert-score" type="number" min="0" max="1" step="0.05">
+  <label for="sensitivity">Motion sensitivity for all phones (applied within about 30 seconds)</label>
+  <select id="sensitivity">
+    <option value="low">Low: fewest events</option>
+    <option value="medium">Medium: recommended</option>
+    <option value="high">High</option>
+    <option value="maximum">Maximum: most events</option>
+  </select>
   <button id="save-settings">Save</button>
   <div id="settings-message" class="message"></div>
 
   <h2>Guards</h2>
   <table>
-    <thead><tr><th>Guard</th><th>Last seen</th><th>Battery</th><th>Queued</th></tr></thead>
+    <thead><tr><th>Guard</th><th>Last seen</th><th>Battery</th><th>Queued</th><th>Mode</th></tr></thead>
     <tbody id="guards"></tbody>
   </table>
 
@@ -116,6 +123,7 @@ async function loadPanel() {
   $("used").textContent = `Used: ${(settings.used_bytes / 1e9).toFixed(2)} GB`;
   $("ntfy-url").value = settings.ntfy_url;
   $("alert-score").value = settings.alert_min_score;
+  $("sensitivity").value = settings.motion_sensitivity;
 
   const guards = await call("GET", "/admin/guards");
   const body = $("guards");
@@ -127,6 +135,7 @@ async function loadPanel() {
       formatTime(g.last_seen),
       g.battery === null ? "-" : `${g.battery}%`,
       g.queue_size === null ? "-" : String(g.queue_size),
+      g.recording === null ? "-" : (g.recording ? "Recording" : "Paused"),
     ];
     for (const text of cells) {
       const cell = document.createElement("td");
@@ -138,7 +147,7 @@ async function loadPanel() {
   if (guards.length === 0) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 4;
+    cell.colSpan = 5;
     cell.textContent = "No phones paired yet.";
     row.append(cell);
     body.append(row);
@@ -195,6 +204,7 @@ $("save-settings").addEventListener("click", async () => {
       quota_bytes: quotaGb === null ? null : Math.round(quotaGb * 1e9),
       ntfy_url: $("ntfy-url").value.trim(),
       alert_min_score: Number($("alert-score").value),
+      motion_sensitivity: $("sensitivity").value,
     });
     setMessage("settings-message", "Saved.", true);
     await loadPanel();

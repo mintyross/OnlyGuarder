@@ -430,3 +430,56 @@ def test_pairing_does_not_reveal_a_stored_token(tmp_path):
     token = complete(client, code).json()["device_token"]
     assert upload(client, token="not-the-token").status_code == 401
     assert upload(client, token=token).status_code == 200
+
+
+def test_heartbeat_returns_the_motion_sensitivity_from_the_panel(admin_client):
+    headers = {"X-Guard-Token": TOKEN}
+    body = {"battery": 80, "queue_size": 0}
+    first = admin_client.post("/guards/guard-1/heartbeat", json=body, headers=headers)
+    assert first.json()["motion_sensitivity"] == "medium"
+
+    admin_client.put("/admin/settings", json={**settings_body(None), "motion_sensitivity": "high"})
+    second = admin_client.post("/guards/guard-1/heartbeat", json=body, headers=headers)
+    assert second.json()["motion_sensitivity"] == "high"
+
+
+def test_unknown_motion_sensitivity_is_rejected(admin_client):
+    response = admin_client.put(
+        "/admin/settings", json={**settings_body(None), "motion_sensitivity": "extreme"}
+    )
+    assert response.status_code == 422
+
+
+def test_paused_phone_is_shown_as_paused(admin_client):
+    admin_client.post(
+        "/guards/guard-1/heartbeat",
+        json={"battery": 15, "queue_size": 0, "recording": False},
+        headers={"X-Guard-Token": TOKEN},
+    )
+    assert admin_client.get("/admin/guards").json()[0]["recording"] is False
+
+
+def test_heartbeat_without_recording_flag_counts_as_recording(admin_client):
+    admin_client.post(
+        "/guards/guard-1/heartbeat",
+        json={"battery": 60, "queue_size": 1},
+        headers={"X-Guard-Token": TOKEN},
+    )
+    assert admin_client.get("/admin/guards").json()[0]["recording"] is True
+
+
+def test_old_database_gets_the_recording_column(tmp_path):
+    import sqlite3
+
+    old = sqlite3.connect(tmp_path / "onlyguarder.sqlite3")
+    old.executescript(
+        "CREATE TABLE heartbeats (guard_id TEXT PRIMARY KEY, last_seen REAL NOT NULL, "
+        "battery INTEGER NOT NULL, queue_size INTEGER NOT NULL);"
+        "INSERT INTO heartbeats VALUES ('guard-1', 1.0, 50, 2);"
+    )
+    old.close()
+
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    guards = logged_in(app).get("/admin/guards").json()
+    assert guards[0]["recording"] is True
+    assert guards[0]["battery"] == 50
