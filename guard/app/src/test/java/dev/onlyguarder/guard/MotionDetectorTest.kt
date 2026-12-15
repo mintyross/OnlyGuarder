@@ -51,13 +51,25 @@ class MotionScorerTest {
     }
 
     @Test
-    fun higherSensitivityCountsSmallerChanges() {
+    fun changeAtTheMediumPixelDeltaCounts() {
         val scorer = MotionScorer()
-        scorer.score(frame(100), width, height, width, 25)
-        // A change of 12 is below the Medium pixel delta but above the Maximum one
-        assertEquals(0.0, scorer.score(frame(112), width, height, width, MotionSensitivity.MEDIUM.pixelDelta), 0.0)
-        scorer.score(frame(100), width, height, width, 25)
-        assertEquals(1.0, scorer.score(frame(112), width, height, width, MotionSensitivity.MAXIMUM.pixelDelta), 0.0)
+        val delta = MotionSensitivity.MEDIUM.pixelDelta
+        scorer.score(frame(100), width, height, width, delta)
+        assertEquals(1.0, scorer.score(frame(100 + delta), width, height, width, delta), 0.0)
+    }
+
+    @Test
+    fun sensitivityPositionsGetMoreSensitiveInOrder() {
+        val levels = listOf(
+            MotionSensitivity.LOW,
+            MotionSensitivity.MEDIUM,
+            MotionSensitivity.HIGH,
+            MotionSensitivity.MAXIMUM,
+        )
+        for ((less, more) in levels.zipWithNext()) {
+            assertTrue(less.changedFraction > more.changedFraction)
+            assertTrue(less.pixelDelta >= more.pixelDelta)
+        }
     }
 }
 

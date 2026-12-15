@@ -10,10 +10,12 @@ enum class MotionSensitivity(
     /** Share of sampled pixels that must change before a frame counts as motion. */
     val changedFraction: Double,
 ) {
-    LOW(pixelDelta = 40, changedFraction = 0.06),
-    MEDIUM(pixelDelta = 25, changedFraction = 0.03),
-    HIGH(pixelDelta = 15, changedFraction = 0.015),
-    MAXIMUM(pixelDelta = 10, changedFraction = 0.006);
+    // 30 is the default luminance threshold in Frigate. Motion's default noise level is 32, so
+    // pixel deltas stay near that floor, and the higher positions change the area share instead.
+    LOW(pixelDelta = 40, changedFraction = 0.02),
+    MEDIUM(pixelDelta = 30, changedFraction = 0.005),
+    HIGH(pixelDelta = 30, changedFraction = 0.0025),
+    MAXIMUM(pixelDelta = 30, changedFraction = 0.001);
 
     companion object {
         val DEFAULT = MEDIUM
