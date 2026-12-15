@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.text.InputFilter
 import android.text.InputType
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
@@ -13,14 +14,20 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
+import org.json.JSONException
+import java.io.IOException
 
-/** Setup screen: enter the server address, guard id, device token and motion sensitivity, then start recording. */
+/**
+ * Setup screen: server address, guard id and a pairing code from the server owner.
+ * The code is exchanged once for a device token, which is saved on the phone.
+ */
 class MainActivity : Activity() {
     private lateinit var serverUrl: EditText
     private lateinit var guardId: EditText
-    private lateinit var deviceToken: EditText
+    private lateinit var pairingCode: EditText
     private lateinit var sensitivity: Spinner
     private lateinit var status: TextView
+    private lateinit var startButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,9 +42,10 @@ class MainActivity : Activity() {
             hint = "Guard id"
             setText(config.guardId)
         }
-        deviceToken = EditText(this).apply {
-            hint = "Device token"
-            setText(config.deviceToken)
+        pairingCode = EditText(this).apply {
+            hint = "Pairing code (6 digits)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf<InputFilter>(InputFilter.LengthFilter(6))
         }
         val levels = MotionSensitivity.values()
         sensitivity = Spinner(this).apply {
@@ -48,10 +56,16 @@ class MainActivity : Activity() {
             )
             setSelection(levels.indexOf(config.motionSensitivity))
         }
-        status = TextView(this).apply { text = "Not recording" }
+        status = TextView(this).apply {
+            text = if (config.deviceToken.isNotBlank()) {
+                "Paired. Leave the code empty to start again with the saved pairing."
+            } else {
+                "Not paired. Enter a pairing code from the server owner."
+            }
+        }
 
-        val startButton = Button(this).apply {
-            text = "Save and start"
+        startButton = Button(this).apply {
+            text = "Pair and start"
             setOnClickListener { onStartPressed() }
         }
 
@@ -60,7 +74,7 @@ class MainActivity : Activity() {
             setPadding(48, 48, 48, 48)
             addView(serverUrl, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(guardId, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(deviceToken, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(pairingCode, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(TextView(this@MainActivity).apply { text = "Motion sensitivity" })
             addView(sensitivity, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(startButton)
@@ -70,18 +84,63 @@ class MainActivity : Activity() {
     }
 
     private fun onStartPressed() {
-        val config = GuardConfig(
-            serverUrl = serverUrl.text.toString().trim(),
-            guardId = guardId.text.toString().trim(),
-            deviceToken = deviceToken.text.toString().trim(),
-            motionSensitivity = MotionSensitivity.values()[sensitivity.selectedItemPosition],
-        )
-        if (!config.isComplete) {
-            status.text = "Fill in all three fields."
+        val url = serverUrl.text.toString().trim().trimEnd('/')
+        val id = guardId.text.toString().trim()
+        val code = pairingCode.text.toString().trim()
+        val level = MotionSensitivity.values()[sensitivity.selectedItemPosition]
+        if (url.isBlank() || id.isBlank()) {
+            status.text = "Enter the server address and guard id."
             return
         }
-        GuardConfig.save(this, config)
 
+        // With no new code, the saved pairing is reused when it belongs to the same server and guard
+        val saved = GuardConfig.load(this)
+        val canReuse = code.isEmpty() && saved.deviceToken.isNotBlank() &&
+            saved.serverUrl == url && saved.guardId == id
+        if (canReuse) {
+            GuardConfig.save(this, GuardConfig(url, id, saved.deviceToken, level))
+            ensurePermissionsThenStart()
+            return
+        }
+
+        if (!Regex("\\d{6}").matches(code)) {
+            status.text = "Enter the six-digit pairing code from the server owner."
+            return
+        }
+        pair(url, id, code, level)
+    }
+
+    /** Exchanges the code on a background thread, because the network may not be used on the main thread. */
+    private fun pair(url: String, id: String, code: String, level: MotionSensitivity) {
+        startButton.isEnabled = false
+        status.text = "Pairing..."
+        Thread {
+            var token: String? = null
+            var error: String? = null
+            try {
+                token = Pairing.complete(url, id, code)
+            } catch (e: Pairing.Rejected) {
+                error = e.message
+            } catch (e: IOException) {
+                error = "The server cannot be reached. Check the address and the network."
+            } catch (e: JSONException) {
+                error = "The server sent an unexpected reply."
+            }
+            val paired = token
+            runOnUiThread {
+                startButton.isEnabled = true
+                if (paired != null) {
+                    GuardConfig.save(this, GuardConfig(url, id, paired, level))
+                    pairingCode.setText("")
+                    ensurePermissionsThenStart()
+                } else {
+                    status.text = error ?: "Pairing failed."
+                }
+            }
+        }.start()
+    }
+
+    private fun ensurePermissionsThenStart() {
         val missing = requiredPermissions().filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
@@ -104,7 +163,7 @@ class MainActivity : Activity() {
 
     private fun startRecording() {
         GuardService.start(this)
-        status.text = "Recording. The server address is saved."
+        status.text = "Recording. The pairing is saved on this phone."
     }
 
     private fun requiredPermissions(): List<String> {

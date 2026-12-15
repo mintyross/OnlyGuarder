@@ -21,6 +21,8 @@ class GuardService : Service() {
     private var recorder: SegmentRecorder? = null
     private var queue: UploadQueue? = null
     private var client: ServerClient? = null
+    // The settings the current recording was started with, to tell a changed pairing from a sensitivity change
+    private var activeConfig: GuardConfig? = null
 
     // Only touched on the worker thread
     private val pendingEvents = ArrayDeque<MotionEventRecord>()
@@ -57,10 +59,19 @@ class GuardService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
 
         val config = GuardConfig.load(this)
-        recorder?.let { running ->
-            // Already recording, so only the sensitivity may have changed
-            running.updateSensitivity(config.motionSensitivity)
-            return START_STICKY
+        val running = recorder
+        if (running != null) {
+            val previous = activeConfig
+            val sameConnection = previous != null &&
+                previous.serverUrl == config.serverUrl &&
+                previous.guardId == config.guardId &&
+                previous.deviceToken == config.deviceToken
+            if (sameConnection) {
+                running.updateSensitivity(config.motionSensitivity)
+                return START_STICKY
+            }
+            // A new pairing or server address means the old uploader must not be reused
+            stopRecording()
         }
         if (!config.isComplete) {
             stopSelf()
@@ -70,6 +81,7 @@ class GuardService : Service() {
         val segmentDir = File(filesDir, "segments")
         val serverClient = ServerClient(config)
         client = serverClient
+        activeConfig = config
         queue = UploadQueue(segmentDir, serverClient)
         recorder = SegmentRecorder(this, segmentDir, config.motionSensitivity, { event -> queueMotionEvent(event) })
             .also { it.start() }
@@ -78,11 +90,18 @@ class GuardService : Service() {
     }
 
     override fun onDestroy() {
+        stopRecording()
+        workerThread.quitSafely()
+        super.onDestroy()
+    }
+
+    private fun stopRecording() {
         workerHandler.removeCallbacks(tick)
         recorder?.stop()
         recorder = null
-        workerThread.quitSafely()
-        super.onDestroy()
+        queue = null
+        client = null
+        activeConfig = null
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
