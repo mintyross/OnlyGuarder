@@ -18,11 +18,15 @@ import java.io.IOException
 
 /** Runs recording, uploads and heartbeats in the background as a foreground service. */
 class GuardService : Service() {
-    private var recorder: SegmentRecorder? = null
-    private var queue: UploadQueue? = null
-    private var client: ServerClient? = null
-    // The settings the current recording was started with, to tell a changed pairing from a sensitivity change
-    private var activeConfig: GuardConfig? = null
+    // The recorder outlives pairing changes, so the camera is never reopened while the old session holds it
+    @Volatile private var recorder: SegmentRecorder? = null
+    @Volatile private var recording = false
+
+    // The uploader is replaced when the pairing changes
+    @Volatile private var queue: UploadQueue? = null
+    @Volatile private var client: ServerClient? = null
+    // The settings the current uploader was built from, to tell a changed pairing from a sensitivity change
+    @Volatile private var activeConfig: GuardConfig? = null
 
     // Only touched on the worker thread
     private val pendingEvents = ArrayDeque<MotionEventRecord>()
@@ -32,14 +36,17 @@ class GuardService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
-            val currentQueue = queue ?: return
-            val currentClient = client ?: return
-            currentQueue.drainAsync()
-            flushMotionEvents(currentClient)
-            try {
-                currentClient.sendHeartbeat(batteryPercent(), currentQueue.pendingCount())
-            } catch (e: IOException) {
-                Log.w(TAG, "Heartbeat failed, server unreachable")
+            applyPowerPolicy()
+            val currentQueue = queue
+            val currentClient = client
+            if (currentQueue != null && currentClient != null) {
+                currentQueue.drainAsync()
+                flushMotionEvents(currentClient)
+                try {
+                    currentClient.sendHeartbeat(batteryPercent(), currentQueue.pendingCount())
+                } catch (e: IOException) {
+                    Log.w(TAG, "Heartbeat failed, server unreachable")
+                }
             }
             workerHandler.postDelayed(this, TICK_MS)
         }
@@ -61,30 +68,23 @@ class GuardService : Service() {
         val config = GuardConfig.load(this)
         val running = recorder
         if (running != null) {
-            val previous = activeConfig
-            val sameConnection = previous != null &&
-                previous.serverUrl == config.serverUrl &&
-                previous.guardId == config.guardId &&
-                previous.deviceToken == config.deviceToken
-            if (sameConnection) {
-                running.updateSensitivity(config.motionSensitivity)
-                return START_STICKY
+            running.updateSensitivity(config.motionSensitivity)
+            if (config.isComplete && !sameConnection(config)) {
+                useConnection(config)
             }
-            // A new pairing or server address means the old uploader must not be reused
-            stopRecording()
+            return START_STICKY
         }
+
         if (!config.isComplete) {
             stopSelf()
             return START_NOT_STICKY
         }
 
         val segmentDir = File(filesDir, "segments")
-        val serverClient = ServerClient(config)
-        client = serverClient
-        activeConfig = config
-        queue = UploadQueue(segmentDir, serverClient)
         recorder = SegmentRecorder(this, segmentDir, config.motionSensitivity, { event -> queueMotionEvent(event) })
             .also { it.start() }
+        recording = true
+        useConnection(config)
         workerHandler.post(tick)
         return START_STICKY
     }
@@ -99,9 +99,39 @@ class GuardService : Service() {
         workerHandler.removeCallbacks(tick)
         recorder?.stop()
         recorder = null
+        recording = false
         queue = null
         client = null
         activeConfig = null
+    }
+
+    private fun useConnection(config: GuardConfig) {
+        val serverClient = ServerClient(config)
+        client = serverClient
+        activeConfig = config
+        queue = UploadQueue(File(filesDir, "segments"), serverClient)
+    }
+
+    private fun sameConnection(config: GuardConfig): Boolean {
+        val previous = activeConfig ?: return false
+        return previous.serverUrl == config.serverUrl &&
+            previous.guardId == config.guardId &&
+            previous.deviceToken == config.deviceToken
+    }
+
+    /** Pauses capture when the battery is low and not charging, and resumes once power returns. */
+    private fun applyPowerPolicy() {
+        val currentRecorder = recorder ?: return
+        val shouldRecord = PowerPolicy.shouldRecord(batteryPercent(), isCharging())
+        if (shouldRecord == recording) return
+        recording = shouldRecord
+        if (shouldRecord) {
+            Log.i(TAG, "Recording resumed")
+            currentRecorder.start()
+        } else {
+            Log.i(TAG, "Battery low, recording paused")
+            currentRecorder.stop()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -130,10 +160,13 @@ class GuardService : Service() {
         }
     }
 
-    private fun batteryPercent(): Int {
-        val manager = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        return manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-    }
+    private fun batteryManager(): BatteryManager =
+        getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+
+    private fun batteryPercent(): Int =
+        batteryManager().getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+
+    private fun isCharging(): Boolean = batteryManager().isCharging
 
     private fun buildNotification(): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
