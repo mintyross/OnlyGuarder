@@ -7,33 +7,43 @@ import kotlin.math.max
 data class MotionEventRecord(val startedAtMs: Long, val endedAtMs: Long, val score: Double)
 
 /**
- * Compares each luma frame with the previous one and returns the share of sampled pixels that changed.
- * Only every SAMPLE_STEP-th pixel is read, which keeps the work small on a phone.
+ * Compares each luma frame with the previous one and returns the share of blocks that changed.
+ * A block is the average of a 4x4 pixel square, so the random noise on single pixels mostly averages out.
+ * Blocks are taken every 8 pixels, which keeps the work to about a quarter of the pixels.
  */
 class MotionScorer {
-    private var previous = ByteArray(0)
-    private var current = ByteArray(0)
+    private var previous = IntArray(0)
+    private var current = IntArray(0)
     private var hasPrevious = false
 
     /**
      * Returns 0.0 for the first frame or after a size change, because there is nothing to compare with.
      * [luma] is the Y plane of a YUV frame, and [rowStride] is the byte distance between its rows.
+     * [pixelDelta] is the change in average block brightness that counts as a changed block.
      */
     fun score(luma: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelDelta: Int): Double {
-        val cols = (width + SAMPLE_STEP - 1) / SAMPLE_STEP
-        val rows = (height + SAMPLE_STEP - 1) / SAMPLE_STEP
+        val cols = width / GRID_STEP
+        val rows = height / GRID_STEP
         val size = cols * rows
         if (current.size != size) {
-            current = ByteArray(size)
-            previous = ByteArray(size)
+            current = IntArray(size)
+            previous = IntArray(size)
             hasPrevious = false
         }
 
         var index = 0
         for (row in 0 until rows) {
-            val base = row * SAMPLE_STEP * rowStride
+            val top = row * GRID_STEP
             for (col in 0 until cols) {
-                current[index++] = luma.get(base + col * SAMPLE_STEP)
+                val left = col * GRID_STEP
+                var sum = 0
+                for (dy in 0 until BLOCK) {
+                    val base = (top + dy) * rowStride + left
+                    for (dx in 0 until BLOCK) {
+                        sum += luma.get(base + dx).toInt() and 0xFF
+                    }
+                }
+                current[index++] = sum / (BLOCK * BLOCK)
             }
         }
 
@@ -44,7 +54,7 @@ class MotionScorer {
 
         var changed = 0
         for (i in 0 until size) {
-            val diff = (current[i].toInt() and 0xFF) - (previous[i].toInt() and 0xFF)
+            val diff = current[i] - previous[i]
             if (diff >= pixelDelta || -diff >= pixelDelta) changed++
         }
         swap()
@@ -59,7 +69,9 @@ class MotionScorer {
     }
 
     companion object {
-        private const val SAMPLE_STEP = 4
+        // Each block averages a BLOCK x BLOCK square, and the squares start every GRID_STEP pixels
+        private const val BLOCK = 4
+        private const val GRID_STEP = 8
     }
 }
 

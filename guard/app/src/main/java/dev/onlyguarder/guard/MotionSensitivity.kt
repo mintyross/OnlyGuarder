@@ -5,17 +5,18 @@ package dev.onlyguarder.guard
  * and smaller changed areas as motion, so they also produce more events.
  */
 enum class MotionSensitivity(
-    /** Brightness change from the previous frame that counts a pixel as changed. */
+    /** Change in average block brightness from the previous frame that counts a block as changed. */
     val pixelDelta: Int,
-    /** Share of sampled pixels that must change before a frame counts as motion. */
+    /** Share of blocks that must change before a frame counts as motion. */
     val changedFraction: Double,
 ) {
-    // 30 is the default luminance threshold in Frigate. Motion's default noise level is 32, so
-    // pixel deltas stay near that floor, and the higher positions change the area share instead.
-    LOW(pixelDelta = 40, changedFraction = 0.02),
-    MEDIUM(pixelDelta = 30, changedFraction = 0.005),
-    HIGH(pixelDelta = 30, changedFraction = 0.0025),
-    MAXIMUM(pixelDelta = 30, changedFraction = 0.001);
+    // Blocks average 16 pixels, so sensor noise is about four times smaller than on single pixels.
+    // These values came from a simulation with noise of 12 levels per pixel, which gave no false events
+    // at any position. They are a starting point and are tuned on the phone.
+    LOW(pixelDelta = 25, changedFraction = 0.04),
+    MEDIUM(pixelDelta = 20, changedFraction = 0.015),
+    HIGH(pixelDelta = 18, changedFraction = 0.007),
+    MAXIMUM(pixelDelta = 15, changedFraction = 0.004);
 
     companion object {
         val DEFAULT = MEDIUM

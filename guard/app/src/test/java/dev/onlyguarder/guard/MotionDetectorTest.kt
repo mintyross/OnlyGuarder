@@ -59,6 +59,38 @@ class MotionScorerTest {
     }
 
     @Test
+    fun singleBrightPixelIsIgnored() {
+        val scorer = MotionScorer()
+        scorer.score(frame(100), width, height, width, 20)
+        // One pixel jumps by 155, which moves its block average by only about 9
+        val spike = frame { index -> if (index == 0) 255 else 100 }
+        assertEquals(0.0, scorer.score(spike, width, height, width, 20), 0.0)
+    }
+
+    @Test
+    fun wholeBlockChangeCountsAsOneBlock() {
+        val scorer = MotionScorer()
+        scorer.score(frame(100), width, height, width, 20)
+        // The top-left 4x4 block changes, and the frame has 8 x 6 = 48 blocks
+        val block = frame { index ->
+            val x = index % width
+            val y = index / width
+            if (x < 4 && y < 4) 200 else 100
+        }
+        assertEquals(1.0 / 48, scorer.score(block, width, height, width, 20), 0.0001)
+    }
+
+    @Test
+    fun pixelNoiseThatAveragesOutIsIgnored() {
+        val scorer = MotionScorer()
+        // Each 4x4 block holds eight dark and eight bright pixels in both frames, so the averages match
+        val checker = { index: Int -> if ((index % width + index / width) % 2 == 0) 88 else 112 }
+        val inverse = { index: Int -> if ((index % width + index / width) % 2 == 0) 112 else 88 }
+        scorer.score(frame(checker), width, height, width, 20)
+        assertEquals(0.0, scorer.score(frame(inverse), width, height, width, 20), 0.0)
+    }
+
+    @Test
     fun sensitivityPositionsGetMoreSensitiveInOrder() {
         val levels = listOf(
             MotionSensitivity.LOW,
