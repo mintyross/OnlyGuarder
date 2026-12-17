@@ -30,8 +30,8 @@ class ServerClient(private val config: GuardConfig) {
      * Sends the battery, queue and recording state. Returns the motion sensitivity the admin panel has set,
      * or null when the server did not send one. Throws IOException when the server is unreachable.
      */
-    fun sendHeartbeat(battery: Int, queueSize: Int, recording: Boolean): MotionSensitivity? {
-        val body = """{"battery": $battery, "queue_size": $queueSize, "recording": $recording}"""
+    fun sendHeartbeat(battery: Int, queueSize: Int, recording: Boolean, moving: Boolean): MotionSensitivity? {
+        val body = """{"battery": $battery, "queue_size": $queueSize, "recording": $recording, "moving": $moving}"""
         val reply = post("/guards/${config.guardId}/heartbeat", "application/json") { out ->
             out.writeBytes(body)
         }
@@ -51,14 +51,45 @@ class ServerClient(private val config: GuardConfig) {
         }
     }
 
+    /**
+     * Reports a movement of the phone. Sending the same start again updates its end on the server,
+     * and only the first report raises an alert. Throws IOException when the server is unreachable.
+     */
+    fun sendMovement(startedAtMs: Long, endedAtMs: Long): Boolean {
+        val body = """{"started_at": ${seconds(startedAtMs)}, "ended_at": ${seconds(endedAtMs)}}"""
+        return send("/guards/${config.guardId}/movements", "application/json") { out ->
+            out.writeBytes(body)
+        }
+    }
+
+    /**
+     * Sets the sensitivity of this phone on the server. Returns true when the server stored it.
+     * Throws IOException when the server is unreachable.
+     */
+    fun sendSensitivity(level: MotionSensitivity): Boolean {
+        val body = """{"motion_sensitivity": "${level.name.lowercase(Locale.US)}"}"""
+        return send("/guards/${config.guardId}/sensitivity", "application/json", method = "PUT") { out ->
+            out.writeBytes(body)
+        }
+    }
+
     private class Reply(val code: Int, val body: String)
 
-    private fun send(path: String, contentType: String, writeBody: (DataOutputStream) -> Unit): Boolean =
-        post(path, contentType, writeBody).code in 200..299
+    private fun send(
+        path: String,
+        contentType: String,
+        method: String = "POST",
+        writeBody: (DataOutputStream) -> Unit,
+    ): Boolean = post(path, contentType, method, writeBody).code in 200..299
 
-    private fun post(path: String, contentType: String, writeBody: (DataOutputStream) -> Unit): Reply {
+    private fun post(
+        path: String,
+        contentType: String,
+        method: String = "POST",
+        writeBody: (DataOutputStream) -> Unit,
+    ): Reply {
         val connection = URL(config.serverUrl + path).openConnection() as HttpURLConnection
-        connection.requestMethod = "POST"
+        connection.requestMethod = method
         connection.doOutput = true
         connection.connectTimeout = 10_000
         connection.readTimeout = 60_000

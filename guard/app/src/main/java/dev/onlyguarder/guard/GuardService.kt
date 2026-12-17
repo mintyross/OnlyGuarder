@@ -6,24 +6,50 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Binder
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.util.Log
+import android.view.Surface
 import androidx.core.app.NotificationCompat
 import org.json.JSONException
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.sqrt
 
-/** Runs recording, uploads and heartbeats in the background as a foreground service. */
+/** A movement start or end to report. Sending the same start again updates its end on the server. */
+data class MovementUpdate(val startedAtMs: Long, val endedAtMs: Long)
+
+/** What the live screen shows. */
+data class GuardStatus(
+    val recording: Boolean,
+    val pausedByOwner: Boolean,
+    val batteryPercent: Int,
+    val moving: Boolean,
+    val motionScore: Double,
+    val queued: Int,
+    val serverReachable: Boolean?,
+    val liveAudio: Boolean,
+)
+
+/** Runs recording, uploads, heartbeats and movement reports in the background as a foreground service. */
 class GuardService : Service() {
     // The recorder outlives pairing changes, so the camera is never reopened while the old session holds it
     @Volatile private var recorder: SegmentRecorder? = null
     @Volatile private var recording = false
+    @Volatile private var pausedByOwner = false
+    @Volatile private var moving = false
+    @Volatile private var serverReachable: Boolean? = null
 
     // The uploader is replaced when the pairing changes
     @Volatile private var queue: UploadQueue? = null
@@ -33,22 +59,56 @@ class GuardService : Service() {
 
     // Only touched on the worker thread. Loaded in onCreate, so events from before a restart are still sent
     private val pendingEvents = ArrayDeque<MotionEventRecord>()
+    // Movement reports wait here until the server accepts them. They are kept in memory only
+    private val pendingMovements = ArrayDeque<MovementUpdate>()
 
     private val workerThread = HandlerThread("guard-worker").apply { start() }
     private val workerHandler by lazy { Handler(workerThread.looper) }
 
+    private val liveAudio = LiveAudio()
+    private var sensors: SensorManager? = null
+
+    // Accelerometer readings arrive on the worker thread, so the tracker needs no lock
+    private val movementTracker = MovementTracker(
+        onStart = { startedAtMs -> onMovementStart(startedAtMs) },
+        onEnd = { startedAtMs, endedAtMs -> onMovementEnd(startedAtMs, endedAtMs) },
+    )
+
+    private val sensorListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val x = event.values[0].toDouble()
+            val y = event.values[1].toDouble()
+            val z = event.values[2].toDouble()
+            movementTracker.onSample(System.currentTimeMillis(), sqrt(x * x + y * y + z * z))
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    // The listener is kept in a field, because preferences hold listeners only weakly
+    private val preferencesListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "motion_sensitivity") {
+            recorder?.updateSensitivity(GuardConfig.load(this).motionSensitivity)
+        }
+    }
+
     private val tick = object : Runnable {
         override fun run() {
-            applyPowerPolicy()
+            applyRecordingState()
             val currentQueue = queue
             val currentClient = client
             if (currentQueue != null && currentClient != null) {
                 currentQueue.drainAsync()
                 flushMotionEvents(currentClient)
+                flushMovements(currentClient)
                 try {
-                    val wanted = currentClient.sendHeartbeat(batteryPercent(), currentQueue.pendingCount(), recording)
+                    val wanted = currentClient.sendHeartbeat(
+                        batteryPercent(), currentQueue.pendingCount(), recording, moving,
+                    )
+                    serverReachable = true
                     applyServerSensitivity(wanted)
                 } catch (e: IOException) {
+                    serverReachable = false
                     Log.w(TAG, "Heartbeat failed, server unreachable")
                 } catch (e: JSONException) {
                     Log.w(TAG, "Heartbeat reply could not be read")
@@ -67,16 +127,26 @@ class GuardService : Service() {
             )
         }
         pendingEvents.addAll(PendingEvents.load(filesDir))
+        GuardConfig.preferences(this).registerOnSharedPreferenceChangeListener(preferencesListener)
+
+        val sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        sensors = sensorManager
+        val accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (accelerometer != null) {
+            sensorManager.registerListener(sensorListener, accelerometer, SensorManager.SENSOR_DELAY_UI, workerHandler)
+        } else {
+            Log.w(TAG, "No accelerometer, movement of the phone is not reported")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // A new service has not paused yet, so it starts by showing the recording state
-        startForeground(NOTIFICATION_ID, buildNotification(recorder == null || recording))
+        // Starting the service is the owner's choice, so it is not started again after a reboot
+        GuardConfig.setServiceEnabled(this, true)
+        startForeground(NOTIFICATION_ID, buildNotification(notificationText()))
 
         val config = GuardConfig.load(this)
         val running = recorder
         if (running != null) {
-            running.updateSensitivity(config.motionSensitivity)
             if (config.isComplete && !sameConnection(config)) {
                 useConnection(config)
             }
@@ -98,6 +168,9 @@ class GuardService : Service() {
     }
 
     override fun onDestroy() {
+        GuardConfig.preferences(this).unregisterOnSharedPreferenceChangeListener(preferencesListener)
+        sensors?.unregisterListener(sensorListener)
+        liveAudio.stop()
         stopRecording()
         savePendingEvents()
         workerThread.quitSafely()
@@ -139,33 +212,113 @@ class GuardService : Service() {
             previous.deviceToken == config.deviceToken
     }
 
-    /** Pauses capture when the battery is low and not charging, and resumes once power returns. */
-    private fun applyPowerPolicy() {
+    /**
+     * Records unless the owner paused it or the battery is low and the phone is not charging.
+     * Runs on the worker thread, and on the main thread only through the binder's methods that post here.
+     */
+    private fun applyRecordingState() {
         val currentRecorder = recorder ?: return
-        val shouldRecord = PowerPolicy.shouldRecord(batteryPercent(), isCharging())
+        val shouldRecord = !pausedByOwner && PowerPolicy.shouldRecord(batteryPercent(), isCharging())
         if (shouldRecord == recording) return
         recording = shouldRecord
         if (shouldRecord) {
             Log.i(TAG, "Recording resumed")
             currentRecorder.start()
         } else {
-            Log.i(TAG, "Battery low, recording paused")
+            Log.i(TAG, "Recording paused")
             currentRecorder.stop()
         }
         updateNotification()
     }
 
-    /** Applies the sensitivity set in the admin panel and keeps it for the next start. */
+    /** Applies a sensitivity the server sent, and keeps it for the next start. */
     private fun applyServerSensitivity(wanted: MotionSensitivity?) {
         if (wanted == null) return
         val config = GuardConfig.load(this)
         if (config.motionSensitivity == wanted) return
         GuardConfig.save(this, config.copy(motionSensitivity = wanted))
-        recorder?.updateSensitivity(wanted)
         Log.i(TAG, "Motion sensitivity set to $wanted by the server")
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    // Movement of the phone pauses motion scoring, but never discards footage. It is reported to the server.
+    private fun onMovementStart(startedAtMs: Long) {
+        moving = true
+        recorder?.pauseScoring()
+        Log.i(TAG, "Phone is moving, motion scoring paused")
+        queueMovement(MovementUpdate(startedAtMs, startedAtMs + MOVEMENT_START_REPORT_MS))
+    }
+
+    private fun onMovementEnd(startedAtMs: Long, endedAtMs: Long) {
+        moving = false
+        recorder?.resumeScoring()
+        Log.i(TAG, "Phone is still again, motion scoring resumed")
+        queueMovement(MovementUpdate(startedAtMs, endedAtMs))
+    }
+
+    private fun queueMovement(update: MovementUpdate) {
+        pendingMovements.addLast(update)
+        while (pendingMovements.size > MAX_PENDING_MOVEMENTS) pendingMovements.removeFirst()
+        client?.let { flushMovements(it) }
+    }
+
+    private fun flushMovements(serverClient: ServerClient) {
+        while (pendingMovements.isNotEmpty()) {
+            val update = pendingMovements.first()
+            try {
+                if (!serverClient.sendMovement(update.startedAtMs, update.endedAtMs)) {
+                    Log.w(TAG, "Server rejected a movement report")
+                }
+            } catch (e: IOException) {
+                Log.w(TAG, "Movement report kept, server unreachable")
+                return
+            }
+            pendingMovements.removeFirst()
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder = GuardBinder()
+
+    /** Used by the live screen while the app is open. Calls that change state post to the worker thread. */
+    inner class GuardBinder : Binder() {
+        fun setPreview(surface: Surface?) {
+            recorder?.setPreview(surface)
+        }
+
+        fun setPausedByOwner(paused: Boolean) {
+            workerHandler.post {
+                pausedByOwner = paused
+                applyRecordingState()
+            }
+        }
+
+        fun setLiveAudio(on: Boolean): Boolean {
+            if (!on) {
+                liveAudio.stop()
+                return true
+            }
+            return liveAudio.start()
+        }
+
+        /** Stops the service for good. It stays stopped after a reboot until the owner starts it again. */
+        fun stopGuard() {
+            GuardConfig.setServiceEnabled(this@GuardService, false)
+            stopSelf()
+        }
+
+        fun status(): GuardStatus {
+            val currentRecorder = recorder
+            return GuardStatus(
+                recording = recording,
+                pausedByOwner = pausedByOwner,
+                batteryPercent = batteryPercent(),
+                moving = moving,
+                motionScore = currentRecorder?.lastScore ?: 0.0,
+                queued = queue?.pendingCount() ?: 0,
+                serverReachable = serverReachable,
+                liveAudio = liveAudio.isRunning,
+            )
+        }
+    }
 
     /** Called on the camera thread. The event is saved and sent from the worker thread. */
     private fun queueMotionEvent(event: MotionEventRecord) {
@@ -207,14 +360,20 @@ class GuardService : Service() {
 
     private fun isCharging(): Boolean = batteryManager().isCharging
 
-    private fun updateNotification() {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(recording))
+    private fun notificationText(): String = when {
+        pausedByOwner -> "OnlyGuarder is paused by you"
+        recorder == null || recording -> "OnlyGuarder is recording"
+        else -> "OnlyGuarder is paused, battery low"
     }
 
-    private fun buildNotification(recordingNow: Boolean): Notification =
+    private fun updateNotification() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(NOTIFICATION_ID, buildNotification(notificationText()))
+    }
+
+    private fun buildNotification(text: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(if (recordingNow) "OnlyGuarder is recording" else "OnlyGuarder is paused, battery low")
+            .setContentTitle(text)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setOngoing(true)
             .build()
@@ -225,7 +384,10 @@ class GuardService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 30_000L
         private const val MAX_PENDING_EVENTS = 500
+        private const val MAX_PENDING_MOVEMENTS = 200
         private const val SAVE_TIMEOUT_MS = 3_000L
+        // The server needs an end after the start. The real end follows when the movement is over.
+        private const val MOVEMENT_START_REPORT_MS = 1_000L
 
         /** Starts the service, using the call that matches the Android version. */
         fun start(context: Context) {

@@ -2,80 +2,248 @@ package dev.onlyguarder.guard
 
 import android.Manifest
 import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
 import android.text.InputFilter
 import android.text.InputType
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import org.json.JSONException
 import java.io.IOException
+import java.util.Locale
 
 /**
- * Setup screen: server address, guard id and a pairing code from the server owner.
- * The code is exchanged once for a device token, which is saved on the phone.
- * Motion sensitivity is not set here. The admin panel on the server sets it, and the phone follows.
+ * Two screens. Before pairing, the setup screen asks for the server, the guard id and a pairing code.
+ * After pairing, the live screen shows the camera view, the motion meter and the controls.
+ * The live view is only attached while the app is open, and the service keeps running without it.
  */
 class MainActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+
+    // Live screen state. The binder exists only while the service runs and the app is open
+    private var binder: GuardService.GuardBinder? = null
+    private var bound = false
+    private var visible = false
+    private var lastStatus: GuardStatus? = null
+    private var previewSurface: Surface? = null
+
+    private lateinit var liveRoot: View
+    private lateinit var setupRoot: View
+    private lateinit var previewView: TextureView
+    private lateinit var statusLine: TextView
+    private lateinit var meterView: MotionMeterView
+    private lateinit var meterText: TextView
+    private lateinit var messageLine: TextView
+    private lateinit var audioSwitch: Switch
+    private lateinit var pauseButton: Button
+    private lateinit var serviceButton: Button
+    private val sensitivityButtons = LinkedHashMap<MotionSensitivity, Button>()
+
+    // Setup screen state
     private lateinit var serverUrl: EditText
     private lateinit var guardId: EditText
     private lateinit var pairingCode: EditText
-    private lateinit var status: TextView
-    private lateinit var startButton: Button
+    private lateinit var setupStatus: TextView
+    private lateinit var pairButton: Button
+    private lateinit var backButton: Button
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            binder = service as? GuardService.GuardBinder
+            pushPreview()
+            updateControls()
+            updateStatus()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            binder = null
+            updateControls()
+            updateStatus()
+        }
+    }
+
+    private val refresh = object : Runnable {
+        override fun run() {
+            updateStatus()
+            handler.postDelayed(this, REFRESH_MS)
+        }
+    }
+
+    private val previewListener = object : TextureView.SurfaceTextureListener {
+        override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+            previewSurface?.release()
+            previewSurface = Surface(texture)
+            pushPreview()
+        }
+
+        override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+
+        override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+            binder?.setPreview(null)
+            previewSurface?.release()
+            previewSurface = null
+            return true
+        }
+
+        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val config = GuardConfig.load(this)
+        window.statusBarColor = BACKGROUND
+        window.navigationBarColor = BACKGROUND
+        setupRoot = buildSetupScreen()
+        liveRoot = buildLiveScreen()
+        if (GuardConfig.load(this).isComplete) showLive() else showSetup()
+    }
 
-        serverUrl = EditText(this).apply {
-            hint = "Server, e.g. http://192.168.1.50:8000"
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        if (GuardConfig.load(this).isComplete) bindGuard(create = false)
+        handler.post(refresh)
+    }
+
+    override fun onStop() {
+        visible = false
+        handler.removeCallbacks(refresh)
+        // The camera preview is only shown while the app is open
+        binder?.setPreview(null)
+        previewSurface?.release()
+        previewSurface = null
+        unbindGuard()
+        super.onStop()
+    }
+
+    // ---- Screens ----
+
+    private fun showSetup() {
+        val config = GuardConfig.load(this)
+        serverUrl.setText(config.serverUrl)
+        guardId.setText(config.guardId)
+        backButton.visibility = if (config.isComplete) View.VISIBLE else View.GONE
+        setupStatus.text = if (config.isComplete) {
+            "Paired. Enter a new code only to pair with another server."
+        } else {
+            "Not paired. Enter a pairing code from the server owner."
+        }
+        setContentView(setupRoot)
+    }
+
+    private fun showLive() {
+        setContentView(liveRoot)
+        updateSensitivityButtons()
+        updateControls()
+        if (visible) bindGuard(create = false)
+    }
+
+    private fun buildSetupScreen(): View {
+        serverUrl = styledEdit("Server, e.g. http://192.168.1.50:8000").apply {
             inputType = InputType.TYPE_TEXT_VARIATION_URI
-            setText(config.serverUrl)
         }
-        guardId = EditText(this).apply {
-            hint = "Guard id"
-            setText(config.guardId)
-        }
-        pairingCode = EditText(this).apply {
-            hint = "Pairing code (6 digits)"
+        guardId = styledEdit("Guard id")
+        pairingCode = styledEdit("Pairing code (6 digits)").apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf<InputFilter>(InputFilter.LengthFilter(6))
         }
-        status = TextView(this).apply {
-            text = if (config.deviceToken.isNotBlank()) {
-                "Paired. Leave the code empty to start again with the saved pairing."
-            } else {
-                "Not paired. Enter a pairing code from the server owner."
-            }
-        }
+        setupStatus = textView("", 14f, MUTED)
+        pairButton = button("Pair and start") { onPairPressed() }
+        backButton = button("Back to the live view") { showLive() }
 
-        startButton = Button(this).apply {
-            text = "Pair and start"
-            setOnClickListener { onStartPressed() }
+        val column = screenColumn()
+        column.addView(textView("OnlyGuarder setup", 22f, TEXT))
+        column.addView(serverUrl, matchWidth(top = 16))
+        column.addView(guardId, matchWidth(top = 8))
+        column.addView(pairingCode, matchWidth(top = 8))
+        column.addView(pairButton, matchWidth(top = 12))
+        column.addView(backButton, matchWidth(top = 8))
+        column.addView(setupStatus, matchWidth(top = 12))
+        return ScrollView(this).apply {
+            setBackgroundColor(BACKGROUND)
+            addView(column)
         }
-
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 48, 48, 48)
-            addView(serverUrl, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(guardId, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(pairingCode, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(startButton)
-            addView(status)
-        }
-        setContentView(layout)
     }
 
-    private fun onStartPressed() {
+    private fun buildLiveScreen(): View {
+        val column = screenColumn()
+        column.addView(textView("OnlyGuarder", 22f, TEXT))
+        statusLine = textView("", 14f, MUTED)
+        column.addView(statusLine, matchWidth(top = 4))
+
+        // The preview keeps the 4:3 shape of the recorded video
+        val previewWidth = resources.displayMetrics.widthPixels - dp(32)
+        previewView = TextureView(this).apply {
+            surfaceTextureListener = previewListener
+            setBackgroundColor(Color.BLACK)
+        }
+        column.addView(previewView, LinearLayout.LayoutParams(previewWidth, previewWidth * 3 / 4).apply {
+            topMargin = dp(12)
+        })
+
+        meterView = MotionMeterView(this)
+        column.addView(meterView, matchWidth(top = 12, height = dp(14)))
+        meterText = textView("", 13f, MUTED)
+        column.addView(meterText, matchWidth(top = 4))
+
+        column.addView(textView("Sensitivity of this phone", 14f, MUTED), matchWidth(top = 16))
+        val sensitivityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (level in MotionSensitivity.values()) {
+            val levelButton = button(level.label()) { onSensitivityPressed(level) }
+            sensitivityButtons[level] = levelButton
+            sensitivityRow.addView(levelButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(2), 0, dp(2), 0)
+            })
+        }
+        column.addView(sensitivityRow, matchWidth(top = 6))
+
+        audioSwitch = Switch(this).apply {
+            text = "Live audio"
+            setTextColor(TEXT)
+            setOnCheckedChangeListener { _, checked -> onAudioToggled(checked) }
+        }
+        column.addView(audioSwitch, matchWidth(top = 16))
+
+        pauseButton = button("Pause recording") { onPausePressed() }
+        column.addView(pauseButton, matchWidth(top = 12))
+        serviceButton = button("Stop service") { onServicePressed() }
+        column.addView(serviceButton, matchWidth(top = 8))
+        column.addView(button("Change pairing") { showSetup() }, matchWidth(top = 16))
+
+        messageLine = textView("", 14f, MUTED)
+        column.addView(messageLine, matchWidth(top = 12))
+
+        return ScrollView(this).apply {
+            setBackgroundColor(BACKGROUND)
+            addView(column)
+        }
+    }
+
+    // ---- Setup actions ----
+
+    private fun onPairPressed() {
         val url = serverUrl.text.toString().trim().trimEnd('/')
         val id = guardId.text.toString().trim()
         val code = pairingCode.text.toString().trim()
         if (url.isBlank() || id.isBlank()) {
-            status.text = "Enter the server address and guard id."
+            setupStatus.text = "Enter the server address and guard id."
             return
         }
 
@@ -85,12 +253,13 @@ class MainActivity : Activity() {
             saved.serverUrl == url && saved.guardId == id
         if (canReuse) {
             GuardConfig.save(this, GuardConfig(url, id, saved.deviceToken, saved.motionSensitivity))
+            showLive()
             ensurePermissionsThenStart()
             return
         }
 
         if (!Regex("\\d{6}").matches(code)) {
-            status.text = "Enter the six-digit pairing code from the server owner."
+            setupStatus.text = "Enter the six-digit pairing code from the server owner."
             return
         }
         pair(url, id, code)
@@ -98,8 +267,8 @@ class MainActivity : Activity() {
 
     /** Exchanges the code on a background thread, because the network may not be used on the main thread. */
     private fun pair(url: String, id: String, code: String) {
-        startButton.isEnabled = false
-        status.text = "Pairing..."
+        pairButton.isEnabled = false
+        setupStatus.text = "Pairing..."
         Thread {
             var token: String? = null
             var error: String? = null
@@ -114,19 +283,96 @@ class MainActivity : Activity() {
             }
             val paired = token
             runOnUiThread {
-                startButton.isEnabled = true
+                pairButton.isEnabled = true
                 if (paired != null) {
                     // Keeps the sensitivity the server last sent, so re-pairing does not reset it
                     val keep = GuardConfig.load(this).motionSensitivity
                     GuardConfig.save(this, GuardConfig(url, id, paired, keep))
                     pairingCode.setText("")
+                    showLive()
                     ensurePermissionsThenStart()
                 } else {
-                    status.text = error ?: "Pairing failed."
+                    setupStatus.text = error ?: "Pairing failed."
                 }
             }
         }.start()
     }
+
+    // ---- Live actions ----
+
+    private fun onSensitivityPressed(level: MotionSensitivity) {
+        val config = GuardConfig.load(this)
+        if (!config.isComplete || level == config.motionSensitivity) return
+        showMessage("Saving sensitivity...")
+        // The phone applies the change only after the server has stored it, so the two never disagree
+        Thread {
+            val saved = try {
+                ServerClient(config).sendSensitivity(level)
+            } catch (e: IOException) {
+                false
+            }
+            runOnUiThread {
+                if (saved) {
+                    GuardConfig.save(this, config.copy(motionSensitivity = level))
+                    showMessage("Sensitivity set to ${level.label()}.")
+                } else {
+                    showMessage("Server unreachable, change not saved.")
+                }
+                updateSensitivityButtons()
+            }
+        }.start()
+    }
+
+    private fun onAudioToggled(on: Boolean) {
+        val guard = binder ?: return
+        val started = guard.setLiveAudio(on)
+        if (on && !started) {
+            showMessage("The microphone is busy, live audio is off.")
+            audioSwitch.isChecked = false
+        }
+    }
+
+    private fun onPausePressed() {
+        val guard = binder ?: return
+        val paused = lastStatus?.pausedByOwner ?: false
+        guard.setPausedByOwner(!paused)
+        showMessage(if (paused) "Recording resumed." else "Recording paused.")
+    }
+
+    private fun onServicePressed() {
+        val guard = binder
+        if (guard == null) {
+            ensurePermissionsThenStart()
+            return
+        }
+        guard.stopGuard()
+        unbindGuard()
+        showMessage("Service stopped. It stays stopped after a reboot until you start it again.")
+        updateControls()
+        updateStatus()
+    }
+
+    // ---- Service connection ----
+
+    private fun bindGuard(create: Boolean) {
+        if (bound) return
+        val flags = if (create) Context.BIND_AUTO_CREATE else 0
+        bound = bindService(Intent(this, GuardService::class.java), connection, flags)
+    }
+
+    private fun unbindGuard() {
+        if (bound) {
+            unbindService(connection)
+        }
+        bound = false
+        binder = null
+    }
+
+    private fun pushPreview() {
+        binder?.setPreview(previewSurface)
+    }
+
+    // ---- Permissions and start ----
 
     private fun ensurePermissionsThenStart() {
         val missing = requiredPermissions().filter {
@@ -145,13 +391,15 @@ class MainActivity : Activity() {
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
             startRecording()
         } else {
-            status.text = "Camera and microphone permissions are needed."
+            showMessage("Camera and microphone permissions are needed.")
         }
     }
 
     private fun startRecording() {
         GuardService.start(this)
-        status.text = "Recording. The pairing is saved on this phone. Motion sensitivity is set in the admin panel."
+        bindGuard(create = true)
+        showMessage("Recording started.")
+        updateControls()
     }
 
     private fun requiredPermissions(): List<String> {
@@ -162,7 +410,112 @@ class MainActivity : Activity() {
         return permissions
     }
 
+    // ---- Display ----
+
+    private fun updateStatus() {
+        if (!::statusLine.isInitialized || liveRoot.parent == null) return
+        val current = binder?.status()
+        lastStatus = current
+        val threshold = GuardConfig.load(this).motionSensitivity.changedFraction
+        if (current == null) {
+            statusLine.text = "Stopped. Press Start to record again."
+            meterView.update(0.0, threshold)
+            meterText.text = "Motion meter is off while the service is stopped."
+            return
+        }
+
+        val state = when {
+            current.pausedByOwner -> "Paused by you"
+            !current.recording -> "Paused, battery low"
+            current.moving -> "Phone moving, scoring paused"
+            else -> "Recording"
+        }
+        val server = when (current.serverReachable) {
+            null -> "server not reached yet"
+            true -> "server connected"
+            false -> "server unreachable"
+        }
+        statusLine.text = "$state · battery ${current.batteryPercent}% · $server · ${current.queued} waiting to upload"
+
+        meterView.update(current.motionScore, threshold)
+        meterText.text = "Motion ${percent(current.motionScore)} % · threshold ${percent(threshold)} %"
+        pauseButton.text = if (current.pausedByOwner) "Resume recording" else "Pause recording"
+        if (audioSwitch.isChecked != current.liveAudio) audioSwitch.isChecked = current.liveAudio
+    }
+
+    private fun updateControls() {
+        val running = binder != null
+        pauseButton.isEnabled = running
+        audioSwitch.isEnabled = running
+        serviceButton.text = if (running) "Stop service" else "Start service"
+        updateSensitivityButtons()
+    }
+
+    private fun updateSensitivityButtons() {
+        if (sensitivityButtons.isEmpty()) return
+        val current = GuardConfig.load(this).motionSensitivity
+        for ((level, button) in sensitivityButtons) {
+            button.setBackgroundColor(if (level == current) SELECTED else CARD)
+            button.setTextColor(if (level == current) TEXT else MUTED)
+        }
+    }
+
+    private fun showMessage(text: String) {
+        if (::messageLine.isInitialized) messageLine.text = text
+        if (::setupStatus.isInitialized) setupStatus.text = text
+    }
+
+    // ---- View helpers ----
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun screenColumn(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(16), dp(16), dp(24))
+        setBackgroundColor(BACKGROUND)
+    }
+
+    private fun matchWidth(top: Int, height: Int = ViewGroup.LayoutParams.WRAP_CONTENT): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height).apply { topMargin = dp(top) }
+
+    private fun textView(text: String, sizeSp: Float, color: Int): TextView = TextView(this).apply {
+        this.text = text
+        textSize = sizeSp
+        setTextColor(color)
+    }
+
+    private fun styledEdit(hintText: String): EditText = EditText(this).apply {
+        hint = hintText
+        setHintTextColor(MUTED)
+        setTextColor(TEXT)
+        setBackgroundColor(CARD)
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+    }
+
+    private fun button(label: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(TEXT)
+        setBackgroundColor(CARD)
+        setOnClickListener { onClick() }
+    }
+
+    private fun MotionSensitivity.label(): String = when (this) {
+        MotionSensitivity.LOW -> "Low"
+        MotionSensitivity.MEDIUM -> "Medium"
+        MotionSensitivity.HIGH -> "High"
+        MotionSensitivity.MAXIMUM -> "Max"
+    }
+
+    private fun percent(fraction: Double): String = String.format(Locale.US, "%.2f", fraction * 100)
+
     companion object {
         private const val PERMISSION_REQUEST = 100
+        private const val REFRESH_MS = 500L
+        private val BACKGROUND = Color.parseColor("#0E1116")
+        private val CARD = Color.parseColor("#1A1F27")
+        private val SELECTED = Color.parseColor("#2E4A63")
+        private val TEXT = Color.parseColor("#E6EAF0")
+        private val MUTED = Color.parseColor("#9AA4B2")
     }
 }

@@ -2,16 +2,17 @@ package dev.onlyguarder.guard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
-import android.graphics.ImageFormat
 import android.media.ImageReader
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import android.view.Surface
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -21,6 +22,8 @@ import java.util.concurrent.TimeUnit
  * A finished segment is renamed to "<startMs>_<endMs>.mp4". The in-progress file is "recording.tmp".
  * Recording restarts at each boundary, so a fraction of a second is lost there.
  * Frames also go to an analysis reader, which reports motion events through [onMotion].
+ * An optional preview surface shows the live view while the app is open. It never stops recording:
+ * if the phone cannot drive the extra output, the preview is dropped and recording goes on.
  */
 class SegmentRecorder(
     private val context: Context,
@@ -33,17 +36,28 @@ class SegmentRecorder(
     private val handler = Handler(thread.looper)
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
 
+    // Everything below is only touched on the recorder thread
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
+    // Counts session requests, so a late callback from an older request closes its session and does nothing
+    private var sessionGeneration = 0
     private var recorder: MediaRecorder? = null
+    private var recorderStarted = false
     private var segmentStartMs = 0L
     private var running = false
-
-    // Read on the recorder thread for every frame, so a change applies without restarting the segment
-    @Volatile private var motionSensitivity = sensitivity
+    private var previewSurface: Surface? = null
+    private var scoringPaused = false
+    private var settleUntilMs = 0L
     private val scorer = MotionScorer()
     private val tracker = MotionEventTracker(onMotion)
     private var analysisReader: ImageReader? = null
+
+    // Read on the recorder thread for every frame, so a change applies without restarting the segment
+    @Volatile private var motionSensitivity = sensitivity
+
+    /** The share of changed blocks in the latest analysed frame, for the motion meter. */
+    @Volatile var lastScore = 0.0
+        private set
 
     private val rotate = Runnable { rotateSegment() }
 
@@ -115,13 +129,46 @@ class SegmentRecorder(
         motionSensitivity = sensitivity
     }
 
+    /**
+     * Stops motion scoring while the phone is being moved. An open motion event ends here,
+     * so the footage of the movement is not reported as a still-scene event.
+     */
+    fun pauseScoring() {
+        handler.post {
+            scoringPaused = true
+            tracker.flush()
+        }
+    }
+
+    /** Resumes scoring after a short settling time, so the new view does not count as motion. */
+    fun resumeScoring() {
+        handler.post {
+            scoringPaused = false
+            settleUntilMs = System.currentTimeMillis() + SETTLE_MS
+        }
+    }
+
+    /** Shows the live view on [surface], or stops showing it when null. Recording continues either way. */
+    fun setPreview(surface: Surface?) {
+        handler.post {
+            previewSurface = surface
+            if (running && cameraDevice != null && analysisReader != null) {
+                openSession()
+            }
+        }
+    }
+
     private fun onAnalysisFrame(reader: ImageReader) {
         val image = reader.acquireLatestImage() ?: return
         try {
+            if (scoringPaused) return
             val plane = image.planes[0]
             val sensitivity = motionSensitivity
             val score = scorer.score(plane.buffer, image.width, image.height, plane.rowStride, sensitivity.pixelDelta)
-            tracker.onFrame(System.currentTimeMillis(), score, sensitivity.changedFraction)
+            lastScore = score
+            val now = System.currentTimeMillis()
+            // The scorer still runs during the settling time, so its reference frame is up to date
+            if (now >= settleUntilMs) tracker.onFrame(now, score, sensitivity.changedFraction)
         } catch (e: RuntimeException) {
             // A bad frame must not stop recording
             Log.w(TAG, "Motion analysis skipped a frame", e)
@@ -131,11 +178,11 @@ class SegmentRecorder(
     }
 
     private fun beginSegment() {
-        val camera = cameraDevice ?: return
+        if (cameraDevice == null) return
         val tmp = File(outputDir, TEMP_NAME)
         tmp.delete()
         try {
-            val reader = analysisReader ?: throw IllegalStateException("Analysis reader is not ready")
+            if (analysisReader == null) throw IllegalStateException("Analysis reader is not ready")
             val rec = MediaRecorder()
             rec.setAudioSource(MediaRecorder.AudioSource.MIC)
             rec.setVideoSource(MediaRecorder.VideoSource.SURFACE)
@@ -150,34 +197,79 @@ class SegmentRecorder(
             rec.setAudioSamplingRate(AUDIO_SAMPLE_RATE)
             rec.prepare()
             recorder = rec
-            val surface = rec.surface
-
-            camera.createCaptureSession(listOf(surface, reader.surface), object : CameraCaptureSession.StateCallback() {
-                override fun onConfigured(session: CameraCaptureSession) {
-                    captureSession = session
-                    val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-                        .apply {
-                            addTarget(surface)
-                            addTarget(reader.surface)
-                        }
-                        .build()
-                    session.setRepeatingRequest(request, null, handler)
-                    rec.start()
-                    segmentStartMs = System.currentTimeMillis()
-                    handler.postDelayed(rotate, segmentMs)
-                }
-
-                override fun onConfigureFailed(session: CameraCaptureSession) {
-                    Log.e(TAG, "Capture session failed to configure")
-                    retryLater()
-                }
-            }, handler)
+            recorderStarted = false
+            openSession()
         } catch (e: Exception) {
             Log.e(TAG, "Could not start segment", e)
             recorder?.release()
             recorder = null
             retryLater()
         }
+    }
+
+    /**
+     * Opens a capture session with the recorder (if a segment is running), the preview (if shown)
+     * and the analysis reader. Starts the recorder once the session is ready.
+     */
+    private fun openSession() {
+        val camera = cameraDevice ?: return
+        val reader = analysisReader ?: return
+        closeSession()
+        val generation = ++sessionGeneration
+        val rec = recorder
+        val preview = previewSurface
+
+        val outputs = ArrayList<Surface>()
+        if (rec != null) outputs.add(rec.surface)
+        if (preview != null) outputs.add(preview)
+        outputs.add(reader.surface)
+
+        camera.createCaptureSession(outputs, object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(session: CameraCaptureSession) {
+                if (generation != sessionGeneration || !running) {
+                    session.close()
+                    return
+                }
+                captureSession = session
+                val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                    if (rec != null) addTarget(rec.surface)
+                    if (preview != null) addTarget(preview)
+                    addTarget(reader.surface)
+                }.build()
+                session.setRepeatingRequest(request, null, handler)
+                if (rec != null && !recorderStarted) {
+                    rec.start()
+                    recorderStarted = true
+                    segmentStartMs = System.currentTimeMillis()
+                    handler.postDelayed(rotate, segmentMs)
+                }
+            }
+
+            override fun onConfigureFailed(session: CameraCaptureSession) {
+                if (generation != sessionGeneration) return
+                if (preview != null) {
+                    // The phone cannot drive the preview with recording, so recording goes on without it
+                    Log.w(TAG, "Preview not supported with recording, continuing without it")
+                    previewSurface = null
+                    openSession()
+                } else {
+                    Log.e(TAG, "Capture session failed to configure")
+                    retryLater()
+                }
+            }
+        }, handler)
+    }
+
+    private fun closeSession() {
+        captureSession?.let { session ->
+            try {
+                session.stopRepeating()
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Session already stopped")
+            }
+            session.close()
+        }
+        captureSession = null
     }
 
     private fun rotateSegment() {
@@ -188,18 +280,13 @@ class SegmentRecorder(
 
     private fun stopCurrentSegment() {
         handler.removeCallbacks(rotate)
-        captureSession?.let { session ->
-            try {
-                session.stopRepeating()
-            } catch (e: IllegalStateException) {
-                Log.w(TAG, "Session already stopped")
-            }
-            session.close()
-        }
-        captureSession = null
+        // Bumping the generation makes any pending session request ignore its result
+        sessionGeneration++
+        closeSession()
 
         val rec = recorder ?: return
         recorder = null
+        recorderStarted = false
         val endMs = System.currentTimeMillis()
         val tmp = File(outputDir, TEMP_NAME)
         try {
@@ -222,6 +309,8 @@ class SegmentRecorder(
     }
 
     private fun closeCamera() {
+        sessionGeneration++
+        closeSession()
         cameraDevice?.close()
         cameraDevice = null
         running = false
@@ -241,6 +330,7 @@ class SegmentRecorder(
         private const val SEGMENT_MS = 60_000L
         private const val RETRY_MS = 5_000L
         private const val STOP_TIMEOUT_MS = 3_000L
+        private const val SETTLE_MS = 2_000L
 
         // Low settings suit the test phone and keep the Dell's CPU load small
         private const val VIDEO_WIDTH = 640
