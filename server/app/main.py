@@ -31,6 +31,7 @@ DEFAULT_ALERT_SCORE = 0.5
 # Motion sensitivity positions the phones understand, set in the admin panel
 MotionSensitivityLevel = Literal["low", "medium", "high", "maximum"]
 DEFAULT_MOTION_SENSITIVITY = "medium"
+MOVEMENT_ALERT_COOLDOWN_S = 60
 DEFAULT_DATA_DIR = Path("./data")
 ROOT_DIR = Path(__file__).resolve().parents[2]
 VIEWER_DIR = ROOT_DIR / "viewer"
@@ -58,7 +59,15 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS devices (
     guard_id TEXT PRIMARY KEY,
     token_hash TEXT NOT NULL,
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    motion_sensitivity TEXT NOT NULL DEFAULT 'medium'
+);
+CREATE TABLE IF NOT EXISTS movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guard_id TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    ended_at REAL NOT NULL,
+    UNIQUE (guard_id, started_at)
 );
 CREATE TABLE IF NOT EXISTS pairing_codes (
     code TEXT PRIMARY KEY,
@@ -78,7 +87,8 @@ CREATE TABLE IF NOT EXISTS heartbeats (
     last_seen REAL NOT NULL,
     battery INTEGER NOT NULL,
     queue_size INTEGER NOT NULL,
-    recording INTEGER NOT NULL DEFAULT 1
+    recording INTEGER NOT NULL DEFAULT 1,
+    moving INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -86,8 +96,9 @@ CREATE TABLE IF NOT EXISTS heartbeats (
 class Heartbeat(BaseModel):
     battery: int = Field(ge=0, le=100)
     queue_size: int = Field(ge=0)
-    # Older phones do not send this, and they were always recording
+    # Older phones do not send these, and they were always recording and still
     recording: bool = True
+    moving: bool = False
 
 
 class PairingRequest(BaseModel):
@@ -104,7 +115,15 @@ class AdminSettings(BaseModel):
     quota_bytes: Optional[int] = Field(default=None, ge=0)
     ntfy_url: str = Field(default="", max_length=300, pattern=r"^(https?://\S+)?$")
     alert_min_score: float = Field(default=DEFAULT_ALERT_SCORE, ge=0, le=1)
-    motion_sensitivity: MotionSensitivityLevel = DEFAULT_MOTION_SENSITIVITY
+
+
+class SensitivityRequest(BaseModel):
+    motion_sensitivity: MotionSensitivityLevel
+
+
+class MovementEvent(BaseModel):
+    started_at: float
+    ended_at: float
 
 
 class LoginRequest(BaseModel):
@@ -181,6 +200,11 @@ def create_app(
     heartbeat_columns = {row[1] for row in setup.execute("PRAGMA table_info(heartbeats)")}
     if "recording" not in heartbeat_columns:
         setup.execute("ALTER TABLE heartbeats ADD COLUMN recording INTEGER NOT NULL DEFAULT 1")
+    if "moving" not in heartbeat_columns:
+        setup.execute("ALTER TABLE heartbeats ADD COLUMN moving INTEGER NOT NULL DEFAULT 0")
+    device_columns = {row[1] for row in setup.execute("PRAGMA table_info(devices)")}
+    if "motion_sensitivity" not in device_columns:
+        setup.execute("ALTER TABLE devices ADD COLUMN motion_sensitivity TEXT NOT NULL DEFAULT 'medium'")
     setup.commit()
     setup.close()
 
@@ -272,7 +296,6 @@ def create_app(
             "used_bytes": used,
             "ntfy_url": get_setting(db, "ntfy_url") or "",
             "alert_min_score": float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE),
-            "motion_sensitivity": get_setting(db, "motion_sensitivity") or DEFAULT_MOTION_SENSITIVITY,
         }
 
     with connect() as db:
@@ -299,6 +322,19 @@ def create_app(
 
     failed_pairings: list = []
     failed_logins: list = []
+    last_movement_alert: dict = {}
+
+    def send_alert(title: str, message: str) -> None:
+        with connect() as db:
+            ntfy_url = get_setting(db, "ntfy_url") or ""
+        sender = notify or (ntfy_sender(ntfy_url) if ntfy_url else None)
+        if sender is None:
+            return
+        try:
+            sender(title, message)
+        except Exception:
+            # A failed alert must not reject the movement, which is already stored
+            log.exception("Could not send the alert")
 
     app = FastAPI(title="OnlyGuarder server")
     app.state.setup_code = setup_state["code"]
@@ -365,7 +401,6 @@ def create_app(
             set_setting(db, "storage_quota_bytes", "" if body.quota_bytes is None else str(body.quota_bytes))
             set_setting(db, "ntfy_url", body.ntfy_url.strip())
             set_setting(db, "alert_min_score", str(body.alert_min_score))
-            set_setting(db, "motion_sensitivity", body.motion_sensitivity)
         enforce_quota()
         with connect() as db:
             return read_settings(db)
@@ -374,7 +409,9 @@ def create_app(
     def list_guards():
         with connect() as db:
             rows = db.execute(
-                "SELECT d.guard_id, h.last_seen, h.battery, h.queue_size, h.recording "
+                "SELECT d.guard_id, h.last_seen, h.battery, h.queue_size, h.recording, h.moving, "
+                "d.motion_sensitivity, "
+                "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_movement "
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
             ).fetchall()
         return [
@@ -384,9 +421,24 @@ def create_app(
                 "battery": r[2],
                 "queue_size": r[3],
                 "recording": None if r[4] is None else bool(r[4]),
+                "moving": None if r[5] is None else bool(r[5]),
+                "motion_sensitivity": r[6],
+                "last_movement": r[7],
             }
             for r in rows
         ]
+
+    @app.put("/admin/guards/{guard_id}/sensitivity", dependencies=[Depends(require_session)])
+    def admin_sensitivity(guard_id: str, body: SensitivityRequest):
+        validate_guard_id(guard_id)
+        with connect() as db:
+            cursor = db.execute(
+                "UPDATE devices SET motion_sensitivity = ? WHERE guard_id = ?",
+                (body.motion_sensitivity, guard_id),
+            )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="unknown guard")
+        return {"motion_sensitivity": body.motion_sensitivity}
 
     @app.post("/admin/pairing-codes", dependencies=[Depends(require_session)])
     def create_pairing_code(body: PairingRequest):
@@ -510,15 +562,64 @@ def create_app(
         check_guard(guard_id, x_guard_token)
         with connect() as db:
             db.execute(
-                "INSERT INTO heartbeats (guard_id, last_seen, battery, queue_size, recording) VALUES (?, ?, ?, ?, ?) "
+                "INSERT INTO heartbeats (guard_id, last_seen, battery, queue_size, recording, moving) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(guard_id) DO UPDATE SET "
                 "last_seen = excluded.last_seen, battery = excluded.battery, "
-                "queue_size = excluded.queue_size, recording = excluded.recording",
-                (guard_id, time.time(), body.battery, body.queue_size, int(body.recording)),
+                "queue_size = excluded.queue_size, recording = excluded.recording, moving = excluded.moving",
+                (guard_id, time.time(), body.battery, body.queue_size, int(body.recording), int(body.moving)),
             )
-            # The phone applies this sensitivity, so the admin panel is the one place to change it
-            sensitivity = get_setting(db, "motion_sensitivity") or DEFAULT_MOTION_SENSITIVITY
+            row = db.execute(
+                "SELECT motion_sensitivity FROM devices WHERE guard_id = ?", (guard_id,)
+            ).fetchone()
+        # Each phone gets its own sensitivity, which the admin panel or the phone itself can change
+        sensitivity = row[0] if row else DEFAULT_MOTION_SENSITIVITY
         return {"ok": True, "motion_sensitivity": sensitivity}
+
+    @app.put("/guards/{guard_id}/sensitivity")
+    def device_sensitivity(
+        guard_id: str,
+        body: SensitivityRequest,
+        x_guard_token: Optional[str] = Header(default=None),
+    ):
+        check_guard(guard_id, x_guard_token)
+        with connect() as db:
+            db.execute(
+                "UPDATE devices SET motion_sensitivity = ? WHERE guard_id = ?",
+                (body.motion_sensitivity, guard_id),
+            )
+        return {"motion_sensitivity": body.motion_sensitivity}
+
+    @app.post("/guards/{guard_id}/movements")
+    def upload_movement(
+        guard_id: str,
+        body: MovementEvent,
+        x_guard_token: Optional[str] = Header(default=None),
+    ):
+        check_guard(guard_id, x_guard_token)
+        if body.ended_at <= body.started_at:
+            raise HTTPException(status_code=422, detail="ended_at must be after started_at")
+        with connect() as db:
+            row = db.execute(
+                "SELECT id FROM movements WHERE guard_id = ? AND started_at = ?",
+                (guard_id, body.started_at),
+            ).fetchone()
+            if row is not None:
+                # The phone reports the same movement again to close it, so only its end changes
+                db.execute("UPDATE movements SET ended_at = ? WHERE id = ?", (body.ended_at, row[0]))
+                return {"id": row[0], "duplicate": True}
+            cursor = db.execute(
+                "INSERT INTO movements (guard_id, started_at, ended_at) VALUES (?, ?, ?)",
+                (guard_id, body.started_at, body.ended_at),
+            )
+            movement_id = cursor.lastrowid
+        # At most one alert per phone per minute, so a phone that keeps shaking does not flood the owner
+        now = time.time()
+        if now - last_movement_alert.get(guard_id, 0.0) >= MOVEMENT_ALERT_COOLDOWN_S:
+            last_movement_alert[guard_id] = now
+            when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
+            send_alert(f"Camera moved: {guard_id}", f"The camera moved at {when}")
+        return {"id": movement_id, "duplicate": False}
 
     # Viewer read endpoints. These need the admin login, so footage is not open to the whole LAN.
 

@@ -55,19 +55,12 @@
   <input id="ntfy-url" type="url" placeholder="https://ntfy.example.net/onlyguarder">
   <label for="alert-score">Alert from motion score (0 to 1)</label>
   <input id="alert-score" type="number" min="0" max="1" step="0.05">
-  <label for="sensitivity">Motion sensitivity for all phones (applied within about 30 seconds)</label>
-  <select id="sensitivity">
-    <option value="low">Low: fewest events</option>
-    <option value="medium">Medium: recommended</option>
-    <option value="high">High</option>
-    <option value="maximum">Maximum: most events</option>
-  </select>
   <button id="save-settings">Save</button>
   <div id="settings-message" class="message"></div>
 
   <h2>Guards</h2>
   <table>
-    <thead><tr><th>Guard</th><th>Last seen</th><th>Battery</th><th>Queued</th><th>Mode</th></tr></thead>
+    <thead><tr><th>Guard</th><th>Last seen</th><th>Battery</th><th>Queued</th><th>Mode</th><th>Moving</th><th>Sensitivity</th><th>Last movement</th></tr></thead>
     <tbody id="guards"></tbody>
   </table>
 
@@ -123,7 +116,6 @@ async function loadPanel() {
   $("used").textContent = `Used: ${(settings.used_bytes / 1e9).toFixed(2)} GB`;
   $("ntfy-url").value = settings.ntfy_url;
   $("alert-score").value = settings.alert_min_score;
-  $("sensitivity").value = settings.motion_sensitivity;
 
   const guards = await call("GET", "/admin/guards");
   const body = $("guards");
@@ -136,18 +128,41 @@ async function loadPanel() {
       g.battery === null ? "-" : `${g.battery}%`,
       g.queue_size === null ? "-" : String(g.queue_size),
       g.recording === null ? "-" : (g.recording ? "Recording" : "Paused"),
+      g.moving === null ? "-" : (g.moving ? "Moving" : "Still"),
     ];
     for (const text of cells) {
       const cell = document.createElement("td");
       cell.textContent = text;
       row.append(cell);
     }
+    const choice = document.createElement("td");
+    const select = document.createElement("select");
+    for (const [value, label] of [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["maximum", "Maximum"]]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      select.append(option);
+    }
+    select.value = g.motion_sensitivity;
+    select.addEventListener("change", async () => {
+      try {
+        await call("PUT", `/admin/guards/${encodeURIComponent(g.guard_id)}/sensitivity`, { motion_sensitivity: select.value });
+        setMessage("settings-message", `Sensitivity for ${g.guard_id} set to ${select.value}. The phone applies it within about 30 seconds.`, true);
+      } catch (error) {
+        setMessage("settings-message", error.message);
+      }
+    });
+    choice.append(select);
+    row.append(choice);
+    const moved = document.createElement("td");
+    moved.textContent = formatTime(g.last_movement);
+    row.append(moved);
     body.append(row);
   }
   if (guards.length === 0) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 5;
+    cell.colSpan = 8;
     cell.textContent = "No phones paired yet.";
     row.append(cell);
     body.append(row);
@@ -204,7 +219,6 @@ $("save-settings").addEventListener("click", async () => {
       quota_bytes: quotaGb === null ? null : Math.round(quotaGb * 1e9),
       ntfy_url: $("ntfy-url").value.trim(),
       alert_min_score: Number($("alert-score").value),
-      motion_sensitivity: $("sensitivity").value,
     });
     setMessage("settings-message", "Saved.", true);
     await loadPanel();

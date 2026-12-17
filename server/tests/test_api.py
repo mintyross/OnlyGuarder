@@ -432,22 +432,109 @@ def test_pairing_does_not_reveal_a_stored_token(tmp_path):
     assert upload(client, token=token).status_code == 200
 
 
-def test_heartbeat_returns_the_motion_sensitivity_from_the_panel(admin_client):
-    headers = {"X-Guard-Token": TOKEN}
-    body = {"battery": 80, "queue_size": 0}
-    first = admin_client.post("/guards/guard-1/heartbeat", json=body, headers=headers)
-    assert first.json()["motion_sensitivity"] == "medium"
+def test_new_phone_starts_at_medium_sensitivity(admin_client):
+    response = admin_client.post(
+        "/guards/guard-1/heartbeat",
+        json={"battery": 80, "queue_size": 0},
+        headers={"X-Guard-Token": TOKEN},
+    )
+    assert response.json()["motion_sensitivity"] == "medium"
+    assert admin_client.get("/admin/guards").json()[0]["motion_sensitivity"] == "medium"
 
-    admin_client.put("/admin/settings", json={**settings_body(None), "motion_sensitivity": "high"})
-    second = admin_client.post("/guards/guard-1/heartbeat", json=body, headers=headers)
-    assert second.json()["motion_sensitivity"] == "high"
+
+def test_admin_sets_sensitivity_for_one_phone(admin_client):
+    admin_client.put("/admin/guards/guard-1/sensitivity", json={"motion_sensitivity": "high"})
+    response = admin_client.post(
+        "/guards/guard-1/heartbeat",
+        json={"battery": 80, "queue_size": 0},
+        headers={"X-Guard-Token": TOKEN},
+    )
+    assert response.json()["motion_sensitivity"] == "high"
+
+
+def test_phone_sets_its_own_sensitivity(admin_client):
+    response = admin_client.put(
+        "/guards/guard-1/sensitivity",
+        json={"motion_sensitivity": "low"},
+        headers={"X-Guard-Token": TOKEN},
+    )
+    assert response.status_code == 200
+    assert admin_client.get("/admin/guards").json()[0]["motion_sensitivity"] == "low"
+
+
+def test_phone_cannot_set_sensitivity_without_its_token(admin_client):
+    response = admin_client.put(
+        "/guards/guard-1/sensitivity",
+        json={"motion_sensitivity": "low"},
+        headers={"X-Guard-Token": "wrong"},
+    )
+    assert response.status_code == 401
 
 
 def test_unknown_motion_sensitivity_is_rejected(admin_client):
     response = admin_client.put(
-        "/admin/settings", json={**settings_body(None), "motion_sensitivity": "extreme"}
+        "/admin/guards/guard-1/sensitivity", json={"motion_sensitivity": "extreme"}
     )
     assert response.status_code == 422
+
+
+def test_sensitivity_of_an_unknown_guard_is_not_found(admin_client):
+    response = admin_client.put(
+        "/admin/guards/guard-9/sensitivity", json={"motion_sensitivity": "high"}
+    )
+    assert response.status_code == 404
+
+
+def test_global_sensitivity_is_no_longer_a_setting(admin_client):
+    saved = admin_client.get("/admin/settings").json()
+    assert "motion_sensitivity" not in saved
+
+
+def movement(client, started_at=2000.0, ended_at=2001.0, token=TOKEN):
+    return client.post(
+        "/guards/guard-1/movements",
+        json={"started_at": started_at, "ended_at": ended_at},
+        headers={"X-Guard-Token": token},
+    )
+
+
+def test_movement_is_stored_and_listed_in_the_admin_panel(admin_client):
+    assert movement(admin_client, 2000.0, 2001.0).json()["duplicate"] is False
+    assert admin_client.get("/admin/guards").json()[0]["last_movement"] == 2000.0
+
+
+def test_movement_report_closes_the_same_movement(admin_client):
+    movement(admin_client, 2000.0, 2001.0)
+    response = movement(admin_client, 2000.0, 2030.0)
+    assert response.json()["duplicate"] is True
+
+
+def test_movement_needs_a_device_token(admin_client):
+    assert movement(admin_client, token="wrong").status_code == 401
+
+
+def test_movement_end_must_be_after_start(admin_client):
+    assert movement(admin_client, 2000.0, 2000.0).status_code == 422
+
+
+def test_movement_sends_one_alert_per_minute(tmp_path):
+    notifier = RecordingNotifier()
+    app = create_app(
+        data_dir=tmp_path,
+        guard_tokens={"guard-1": TOKEN},
+        admin_password=ADMIN,
+        notify=notifier,
+    )
+    client = logged_in(app)
+    movement(client, 2000.0, 2001.0)
+    movement(client, 2100.0, 2101.0)
+    assert len(notifier.alerts) == 1
+    assert notifier.alerts[0][0] == "Camera moved: guard-1"
+
+
+def test_failed_movement_alert_does_not_reject_the_movement(tmp_path):
+    client = notifying_client(tmp_path, None, failing=True)
+    assert movement(client, 2000.0, 2001.0).status_code == 200
 
 
 def test_paused_phone_is_shown_as_paused(admin_client):
