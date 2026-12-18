@@ -60,7 +60,7 @@
 
   <h2>Guards</h2>
   <table>
-    <thead><tr><th>Guard</th><th>Last seen</th><th>Battery</th><th>Queued</th><th>Mode</th><th>Moving</th><th>Sensitivity</th><th>Last movement</th></tr></thead>
+    <thead><tr><th>Guard</th><th>Last seen</th><th>Battery</th><th>Queued</th><th>Mode</th><th>Moving</th><th>Sensitivity</th><th>Last movement</th><th>Remove</th></tr></thead>
     <tbody id="guards"></tbody>
   </table>
 
@@ -157,12 +157,28 @@ async function loadPanel() {
     const moved = document.createElement("td");
     moved.textContent = formatTime(g.last_movement);
     row.append(moved);
+    const removeCell = document.createElement("td");
+    const remove = document.createElement("button");
+    remove.textContent = "Remove";
+    remove.addEventListener("click", async () => {
+      // The phone is refused after removal, and its footage stays until the storage quota removes it
+      if (!confirm(`Remove ${g.guard_id}? The phone will be disconnected. Its recorded footage stays until the storage limit removes it.`)) return;
+      try {
+        await call("DELETE", `/admin/guards/${encodeURIComponent(g.guard_id)}`);
+        await loadPanel();
+        setMessage("settings-message", `${g.guard_id} removed.`, true);
+      } catch (error) {
+        setMessage("settings-message", error.message);
+      }
+    });
+    removeCell.append(remove);
+    row.append(removeCell);
     body.append(row);
   }
   if (guards.length === 0) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 8;
+    cell.colSpan = 9;
     cell.textContent = "No phones paired yet.";
     row.append(cell);
     body.append(row);

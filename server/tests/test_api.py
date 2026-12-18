@@ -485,6 +485,22 @@ def test_sensitivity_of_an_unknown_guard_is_not_found(admin_client):
     assert response.status_code == 404
 
 
+def test_admin_removes_a_guard_and_revokes_its_token(admin_client):
+    response = admin_client.delete("/admin/guards/guard-1")
+    assert response.status_code == 200
+    assert admin_client.get("/admin/guards").json() == []
+    refused = admin_client.post(
+        "/guards/guard-1/heartbeat",
+        json={"battery": 80, "queue_size": 0},
+        headers={"X-Guard-Token": TOKEN},
+    )
+    assert refused.status_code != 200
+
+
+def test_removing_an_unknown_guard_is_not_found(admin_client):
+    assert admin_client.delete("/admin/guards/guard-9").status_code == 404
+
+
 def test_global_sensitivity_is_no_longer_a_setting(admin_client):
     saved = admin_client.get("/admin/settings").json()
     assert "motion_sensitivity" not in saved

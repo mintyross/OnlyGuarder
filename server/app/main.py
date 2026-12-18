@@ -440,6 +440,19 @@ def create_app(
                 raise HTTPException(status_code=404, detail="unknown guard")
         return {"motion_sensitivity": body.motion_sensitivity}
 
+    @app.delete("/admin/guards/{guard_id}", dependencies=[Depends(require_session)])
+    def remove_guard(guard_id: str):
+        validate_guard_id(guard_id)
+        with connect() as db:
+            # Deleting the device row revokes its token, so the phone is refused from now on.
+            # Recorded footage stays and is removed later by the storage quota, as for any guard.
+            cursor = db.execute("DELETE FROM devices WHERE guard_id = ?", (guard_id,))
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="unknown guard")
+            db.execute("DELETE FROM heartbeats WHERE guard_id = ?", (guard_id,))
+            db.execute("DELETE FROM movements WHERE guard_id = ?", (guard_id,))
+        return {"removed": guard_id}
+
     @app.post("/admin/pairing-codes", dependencies=[Depends(require_session)])
     def create_pairing_code(body: PairingRequest):
         validate_guard_id(body.guard_id)
