@@ -22,6 +22,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -190,11 +191,18 @@ class MainActivity : Activity() {
 
         // The preview keeps the 4:3 shape of the recorded video
         val previewWidth = resources.displayMetrics.widthPixels - dp(32)
+        // TextureView cannot take a background color, so a black frame sits behind it
         previewView = TextureView(this).apply {
             surfaceTextureListener = previewListener
-            setBackgroundColor(Color.BLACK)
         }
-        column.addView(previewView, LinearLayout.LayoutParams(previewWidth, previewWidth * 3 / 4).apply {
+        val previewFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(previewView, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ))
+        }
+        column.addView(previewFrame, LinearLayout.LayoutParams(previewWidth, previewWidth * 3 / 4).apply {
             topMargin = dp(12)
         })
 
