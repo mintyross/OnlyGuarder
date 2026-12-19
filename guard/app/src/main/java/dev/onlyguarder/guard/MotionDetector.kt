@@ -80,7 +80,12 @@ class MotionScorer {
  * An event opens after a few consecutive frames above the threshold, so a single noisy frame is ignored.
  * It closes after a quiet cooldown, so a short pause in movement does not split one event into two.
  */
-class MotionEventTracker(private val onEvent: (MotionEventRecord) -> Unit) {
+class MotionEventTracker(
+    // Called when an event opens, with its start time, before the event is known to end.
+    // It comes first so that a trailing lambda still means onEvent.
+    private val onOpen: (Long) -> Unit = {},
+    private val onEvent: (MotionEventRecord) -> Unit,
+) {
     private var streakStartMs = 0L
     private var streakFrames = 0
     private var streakPeak = 0.0
@@ -102,6 +107,7 @@ class MotionEventTracker(private val onEvent: (MotionEventRecord) -> Unit) {
             streakPeak = max(streakPeak, score)
             if (streakFrames >= START_FRAMES) {
                 eventStartMs = streakStartMs
+                onOpen(streakStartMs)
                 lastMotionMs = nowMs
                 peakScore = streakPeak
             }

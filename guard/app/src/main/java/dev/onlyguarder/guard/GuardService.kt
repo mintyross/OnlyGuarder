@@ -40,6 +40,7 @@ data class GuardStatus(
     val queued: Int,
     val serverReachable: Boolean?,
     val liveAudio: Boolean,
+    val resolution: VideoResolution,
 )
 
 /** Runs recording, uploads, heartbeats and movement reports in the background as a foreground service. */
@@ -61,6 +62,12 @@ class GuardService : Service() {
     private val pendingEvents = ArrayDeque<MotionEventRecord>()
     // Movement reports wait here until the server accepts them. They are kept in memory only
     private val pendingMovements = ArrayDeque<MovementUpdate>()
+
+    // Recordings are kept here only until the motion clips that need them are cut. Clips go to filesDir/segments
+    private val bufferDir by lazy { File(filesDir, "buffer") }
+    private val clipsDir by lazy { File(filesDir, "segments") }
+    private val buffered = mutableListOf<BufferedSegment>()
+    private val clipJobs = mutableListOf<ClipJob>()
 
     private val workerThread = HandlerThread("guard-worker").apply { start() }
     private val workerHandler by lazy { Handler(workerThread.looper) }
@@ -127,6 +134,8 @@ class GuardService : Service() {
             )
         }
         pendingEvents.addAll(PendingEvents.load(filesDir))
+        // Recordings from before a restart have no motion clip waiting for them, so they are removed
+        bufferDir.listFiles()?.forEach { it.delete() }
         GuardConfig.preferences(this).registerOnSharedPreferenceChangeListener(preferencesListener)
 
         val sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -158,9 +167,15 @@ class GuardService : Service() {
             return START_NOT_STICKY
         }
 
-        val segmentDir = File(filesDir, "segments")
-        recorder = SegmentRecorder(this, segmentDir, config.motionSensitivity, { event -> queueMotionEvent(event) })
-            .also { it.start() }
+        recorder = SegmentRecorder(
+            context = this,
+            outputDir = bufferDir,
+            sensitivity = config.motionSensitivity,
+            onMotion = { event -> queueMotionEvent(event) },
+            onMotionStart = { startedAtMs -> workerHandler.post { clipJobs.add(ClipJob(startedAtMs)) } },
+            onSegmentFinished = { segment -> workerHandler.post { onBufferedSegment(segment) } },
+            resolution = GuardConfig.loadResolution(this),
+        ).also { it.start() }
         recording = true
         useConnection(config)
         workerHandler.post(tick)
@@ -181,6 +196,11 @@ class GuardService : Service() {
         workerHandler.removeCallbacks(tick)
         // Waits for the recorder, so its final motion event reaches the worker before the events are saved
         recorder?.stopAndWait()
+        // No more recordings are coming, so clips that wait for one are cut from what exists
+        workerHandler.post {
+            processClips(stopping = true)
+            pruneBuffer()
+        }
         recorder = null
         recording = false
         queue = null
@@ -227,6 +247,11 @@ class GuardService : Service() {
         } else {
             Log.i(TAG, "Recording paused")
             currentRecorder.stop()
+            // The last recording of this pause is handed over shortly after the stop, so clips are cut after that
+            workerHandler.postDelayed({
+                processClips(stopping = true)
+                pruneBuffer()
+            }, PAUSE_SETTLE_MS)
         }
         updateNotification()
     }
@@ -276,6 +301,62 @@ class GuardService : Service() {
         }
     }
 
+    /** Keeps a finished recording until the clips that need it are cut, then cuts the clips that are ready. */
+    private fun onBufferedSegment(segment: BufferedSegment) {
+        buffered.add(segment)
+        processClips(stopping = false)
+        pruneBuffer()
+    }
+
+    /** Cuts each motion clip that has all the recording it needs. Runs on the worker thread. */
+    private fun processClips(stopping: Boolean) {
+        val latest = buffered.maxOfOrNull { it.endMs }
+        for (job in clipJobs.toList()) {
+            if (ClipPlanner.needsSplit(job, latest)) {
+                val cutTo = latest ?: continue
+                cutClip(ClipPlanner.clipStart(job), cutTo)
+                job.startMs = cutTo
+            }
+            if (ClipPlanner.isReady(job, latest, stopping)) {
+                val end = job.endMs ?: continue
+                cutClip(ClipPlanner.clipStart(job), end)
+                clipJobs.remove(job)
+            }
+        }
+    }
+
+    private fun cutClip(fromMs: Long, toMs: Long) {
+        val sources = buffered.filter { ClipPlanner.overlaps(it, fromMs, toMs) }
+        if (sources.isEmpty()) {
+            Log.w(TAG, "No recording for a motion clip, it is skipped")
+            return
+        }
+        clipsDir.mkdirs()
+        val temp = File(clipsDir, "clip.tmp")
+        val range = ClipCutter.cut(sources, fromMs, toMs, temp)
+        if (range == null || range.second <= range.first) {
+            temp.delete()
+            Log.w(TAG, "Motion clip could not be cut")
+            return
+        }
+        // The name carries the real times, so the upload queue sends the clip with them
+        val finished = File(clipsDir, "${range.first}_${range.second}.mp4")
+        if (!temp.renameTo(finished)) {
+            temp.delete()
+            Log.w(TAG, "Motion clip could not be saved")
+            return
+        }
+        Log.i(TAG, "Motion clip saved")
+    }
+
+    /** Deletes recordings that no motion clip needs. The newest one always stays. */
+    private fun pruneBuffer() {
+        for (segment in ClipPlanner.segmentsToDelete(buffered, clipJobs)) {
+            File(segment.path).delete()
+            buffered.remove(segment)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder = GuardBinder()
 
     /** Used by the live screen while the app is open. Calls that change state post to the worker thread. */
@@ -289,6 +370,12 @@ class GuardService : Service() {
                 pausedByOwner = paused
                 applyRecordingState()
             }
+        }
+
+        /** Saves the recording size for this phone and applies it. The change takes effect at once. */
+        fun setResolution(value: VideoResolution) {
+            GuardConfig.saveResolution(this@GuardService, value)
+            recorder?.setResolution(value)
         }
 
         fun setLiveAudio(on: Boolean): Boolean {
@@ -316,6 +403,7 @@ class GuardService : Service() {
                 queued = queue?.pendingCount() ?: 0,
                 serverReachable = serverReachable,
                 liveAudio = liveAudio.isRunning,
+                resolution = currentRecorder?.effectiveResolution ?: GuardConfig.loadResolution(this@GuardService),
             )
         }
     }
@@ -323,6 +411,10 @@ class GuardService : Service() {
     /** Called on the camera thread. The event is saved and sent from the worker thread. */
     private fun queueMotionEvent(event: MotionEventRecord) {
         workerHandler.post {
+            // The motion has stopped, so its clip can end one second after this
+            clipJobs.lastOrNull { it.endMs == null }?.endMs = event.endedAtMs
+            processClips(stopping = false)
+            pruneBuffer()
             pendingEvents.addLast(event)
             // Drop the oldest events if the server stays unreachable for a long time
             while (pendingEvents.size > MAX_PENDING_EVENTS) pendingEvents.removeFirst()
@@ -388,6 +480,8 @@ class GuardService : Service() {
         private const val SAVE_TIMEOUT_MS = 3_000L
         // The server needs an end after the start. The real end follows when the movement is over.
         private const val MOVEMENT_START_REPORT_MS = 1_000L
+        // Time for the last recording of a pause to arrive after the recorder stops
+        private const val PAUSE_SETTLE_MS = 2_000L
 
         /** Starts the service, using the call that matches the Android version. */
         fun start(context: Context) {

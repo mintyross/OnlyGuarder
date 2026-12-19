@@ -31,6 +31,14 @@ data class GuardConfig(
         fun preferences(context: Context): SharedPreferences =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+        /** The recording size chosen on this phone. It is not set from the server. */
+        fun loadResolution(context: Context): VideoResolution =
+            VideoResolution.fromName(preferences(context).getString("resolution", null))
+
+        fun saveResolution(context: Context, value: VideoResolution) {
+            preferences(context).edit().putString("resolution", value.name).apply()
+        }
+
         /**
          * False after the owner stops the service, so a reboot does not start it again.
          * Missing means true, which keeps an install from before this flag recording after a reboot.

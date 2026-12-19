@@ -57,6 +57,9 @@ class MainActivity : Activity() {
     private lateinit var pauseButton: Button
     private lateinit var serviceButton: Button
     private val sensitivityButtons = LinkedHashMap<MotionSensitivity, Button>()
+    private lateinit var previewFrame: FrameLayout
+    private lateinit var resolutionNote: TextView
+    private val resolutionButtons = LinkedHashMap<VideoResolution, Button>()
 
     // Setup screen state
     private lateinit var serverUrl: EditText
@@ -151,6 +154,9 @@ class MainActivity : Activity() {
 
     private fun showLive() {
         setContentView(liveRoot)
+        val chosen = GuardConfig.loadResolution(this)
+        updatePreviewSize(chosen)
+        updateResolutionButtons(chosen)
         updateSensitivityButtons()
         updateControls()
         if (visible) bindGuard(create = false)
@@ -195,13 +201,14 @@ class MainActivity : Activity() {
         previewView = TextureView(this).apply {
             surfaceTextureListener = previewListener
         }
-        val previewFrame = FrameLayout(this).apply {
+        previewFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(previewView, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ))
         }
+        // Real size is set by updatePreviewSize once the chosen resolution is known
         column.addView(previewFrame, LinearLayout.LayoutParams(previewWidth, previewWidth * 3 / 4).apply {
             topMargin = dp(12)
         })
@@ -221,6 +228,19 @@ class MainActivity : Activity() {
             })
         }
         column.addView(sensitivityRow, matchWidth(top = 6))
+
+        column.addView(textView("Recording size", 14f, MUTED), matchWidth(top = 16))
+        val resolutionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (choice in VideoResolution.values()) {
+            val choiceButton = button(choice.label) { onResolutionPressed(choice) }
+            resolutionButtons[choice] = choiceButton
+            resolutionRow.addView(choiceButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(2), 0, dp(2), 0)
+            })
+        }
+        column.addView(resolutionRow, matchWidth(top = 6))
+        resolutionNote = textView("", 13f, MUTED)
+        column.addView(resolutionNote, matchWidth(top = 4))
 
         audioSwitch = Switch(this).apply {
             text = "Live audio"
@@ -314,17 +334,20 @@ class MainActivity : Activity() {
         showMessage("Saving sensitivity...")
         // The phone applies the change only after the server has stored it, so the two never disagree
         Thread {
-            val saved = try {
+            // -1 means the server could not be reached at all
+            val code = try {
                 ServerClient(config).sendSensitivity(level)
             } catch (e: IOException) {
-                false
+                -1
             }
             runOnUiThread {
-                if (saved) {
-                    GuardConfig.save(this, config.copy(motionSensitivity = level))
-                    showMessage("Sensitivity set to ${level.label()}.")
-                } else {
-                    showMessage("Server unreachable, change not saved.")
+                when (code) {
+                    in 200..299 -> {
+                        GuardConfig.save(this, config.copy(motionSensitivity = level))
+                        showMessage("Sensitivity set to ${level.label()}.")
+                    }
+                    -1 -> showMessage("Server unreachable, change not saved.")
+                    else -> showMessage("Server refused the change (HTTP $code). The server may be older than this app; run the install script again on the server.")
                 }
                 updateSensitivityButtons()
             }
@@ -449,6 +472,7 @@ class MainActivity : Activity() {
         meterText.text = "Motion ${percent(current.motionScore)} % · threshold ${percent(threshold)} %"
         pauseButton.text = if (current.pausedByOwner) "Resume recording" else "Pause recording"
         if (audioSwitch.isChecked != current.liveAudio) audioSwitch.isChecked = current.liveAudio
+        updateResolutionButtons(GuardConfig.loadResolution(this))
     }
 
     private fun updateControls() {
@@ -457,6 +481,43 @@ class MainActivity : Activity() {
         audioSwitch.isEnabled = running
         serviceButton.text = if (running) "Stop service" else "Start service"
         updateSensitivityButtons()
+    }
+
+    private fun onResolutionPressed(choice: VideoResolution) {
+        val guard = binder
+        if (guard != null) {
+            guard.setResolution(choice)
+        } else {
+            GuardConfig.saveResolution(this, choice)
+        }
+        updatePreviewSize(choice)
+        updateResolutionButtons(choice)
+        showMessage("Recording size set to ${choice.label}.")
+    }
+
+    /** Sizes the preview to the chosen recording shape, and keeps it on screen in landscape. */
+    private fun updatePreviewSize(resolution: VideoResolution) {
+        if (!::previewFrame.isInitialized) return
+        val maxWidth = resources.displayMetrics.widthPixels - dp(32)
+        val maxHeight = resources.displayMetrics.heightPixels * 55 / 100
+        var width = maxWidth
+        var height = width * resolution.height / resolution.width
+        if (height > maxHeight) {
+            height = maxHeight
+            width = height * resolution.width / resolution.height
+        }
+        previewFrame.layoutParams = LinearLayout.LayoutParams(width, height).apply { topMargin = dp(12) }
+    }
+
+    private fun updateResolutionButtons(chosen: VideoResolution) {
+        if (resolutionButtons.isEmpty()) return
+        for ((choice, button) in resolutionButtons) {
+            button.setBackgroundColor(if (choice == chosen) SELECTED else CARD)
+            button.setTextColor(if (choice == chosen) TEXT else MUTED)
+        }
+        // The phone can refuse a larger size and record at 480p instead, so the screen says so
+        val recorded = lastStatus?.resolution ?: chosen
+        resolutionNote.text = if (recorded == chosen) "" else "Recording at ${recorded.label}, the phone refused ${chosen.label}."
     }
 
     private fun updateSensitivityButtons() {

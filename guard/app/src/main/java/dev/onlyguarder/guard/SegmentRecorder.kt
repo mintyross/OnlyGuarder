@@ -31,6 +31,11 @@ class SegmentRecorder(
     sensitivity: MotionSensitivity,
     private val onMotion: (MotionEventRecord) -> Unit,
     private val segmentMs: Long = SEGMENT_MS,
+    // Called on the recorder thread when a motion starts, before its end is known
+    private val onMotionStart: (Long) -> Unit = {},
+    // Called on the recorder thread with each finished recording, so clips can be cut from it
+    private val onSegmentFinished: (BufferedSegment) -> Unit = {},
+    resolution: VideoResolution = VideoResolution.DEFAULT,
 ) {
     private val thread = HandlerThread("segment-recorder").apply { start() }
     private val handler = Handler(thread.looper)
@@ -49,7 +54,7 @@ class SegmentRecorder(
     private var scoringPaused = false
     private var settleUntilMs = 0L
     private val scorer = MotionScorer()
-    private val tracker = MotionEventTracker(onMotion)
+    private val tracker = MotionEventTracker(onMotionStart, onMotion)
     private var analysisReader: ImageReader? = null
 
     // Read on the recorder thread for every frame, so a change applies without restarting the segment
@@ -124,6 +129,21 @@ class SegmentRecorder(
         analysisReader = null
     }
 
+    /**
+     * The size the recording uses now. It can be lower than the chosen size, when the phone refused it.
+     */
+    @Volatile var effectiveResolution = resolution
+        private set
+
+    /** Changes the recording size. A running segment is closed, and a new one starts at the new size. */
+    fun setResolution(value: VideoResolution) {
+        handler.post {
+            if (effectiveResolution == value) return@post
+            effectiveResolution = value
+            if (running && recorder != null) rotateSegment()
+        }
+    }
+
     /** Applies a new sensitivity to the frames that arrive from now on. */
     fun updateSensitivity(sensitivity: MotionSensitivity) {
         motionSensitivity = sensitivity
@@ -190,9 +210,9 @@ class SegmentRecorder(
             rec.setOutputFile(tmp.absolutePath)
             rec.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
             rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            rec.setVideoSize(VIDEO_WIDTH, VIDEO_HEIGHT)
+            rec.setVideoSize(effectiveResolution.width, effectiveResolution.height)
             rec.setVideoFrameRate(VIDEO_FPS)
-            rec.setVideoEncodingBitRate(VIDEO_BITRATE)
+            rec.setVideoEncodingBitRate(effectiveResolution.bitrate)
             rec.setAudioEncodingBitRate(AUDIO_BITRATE)
             rec.setAudioSamplingRate(AUDIO_SAMPLE_RATE)
             rec.prepare()
@@ -201,6 +221,11 @@ class SegmentRecorder(
             openSession()
         } catch (e: Exception) {
             Log.e(TAG, "Could not start segment", e)
+            // A size the phone cannot record falls back to 480p, so recording never stops for it
+            if (effectiveResolution != VideoResolution.SD) {
+                Log.w(TAG, "Recording size ${effectiveResolution.label} refused, falling back to 480p")
+                effectiveResolution = VideoResolution.SD
+            }
             recorder?.release()
             recorder = null
             retryLater()
@@ -300,7 +325,10 @@ class SegmentRecorder(
         }
         rec.release()
         if (tmp.length() > 0) {
-            tmp.renameTo(File(outputDir, "${segmentStartMs}_${endMs}.mp4"))
+            val finished = File(outputDir, "${segmentStartMs}_${endMs}.mp4")
+            if (tmp.renameTo(finished)) {
+                onSegmentFinished(BufferedSegment(finished.absolutePath, segmentStartMs, endMs))
+            }
         }
     }
 

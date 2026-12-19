@@ -63,14 +63,15 @@ class ServerClient(private val config: GuardConfig) {
     }
 
     /**
-     * Sets the sensitivity of this phone on the server. Returns true when the server stored it.
+     * Sets the sensitivity of this phone on the server and returns the HTTP status code.
+     * A code outside 200..299 means the server answered but refused the change.
      * Throws IOException when the server is unreachable.
      */
-    fun sendSensitivity(level: MotionSensitivity): Boolean {
+    fun sendSensitivity(level: MotionSensitivity): Int {
         val body = """{"motion_sensitivity": "${level.name.lowercase(Locale.US)}"}"""
-        return send("/guards/${config.guardId}/sensitivity", "application/json", method = "PUT") { out ->
+        return post("/guards/${config.guardId}/sensitivity", "application/json", method = "PUT") { out ->
             out.writeBytes(body)
-        }
+        }.code
     }
 
     private class Reply(val code: Int, val body: String)
