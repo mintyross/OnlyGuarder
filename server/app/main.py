@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import json
 import logging
 import re
 import secrets
@@ -115,6 +116,11 @@ class AdminSettings(BaseModel):
     quota_bytes: Optional[int] = Field(default=None, ge=0)
     ntfy_url: str = Field(default="", max_length=300, pattern=r"^(https?://\S+)?$")
     alert_min_score: float = Field(default=DEFAULT_ALERT_SCORE, ge=0, le=1)
+    # Omitted means keep the saved token; an empty string removes it
+    telegram_bot_token: Optional[str] = Field(
+        default=None, max_length=100, pattern=r"^(\d+:[A-Za-z0-9_-]{20,})?$"
+    )
+    telegram_chat_id: str = Field(default="", max_length=20, pattern=r"^(-?\d+)?$")
 
 
 class SensitivityRequest(BaseModel):
@@ -177,6 +183,30 @@ def ntfy_sender(topic_url: str) -> Callable[[str, str], None]:
             pass
 
     return send
+
+
+TELEGRAM_API = "https://api.telegram.org"
+
+
+def send_telegram(bot_token: str, chat_id: str, text: str) -> None:
+    """Sends a text-only alert through the Telegram Bot API. Footage is never sent this way."""
+    body = json.dumps({"chat_id": chat_id, "text": text[:4000]}).encode("utf-8")
+    request = urllib.request.Request(
+        f"{TELEGRAM_API}/bot{bot_token}/sendMessage",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=10):
+        pass
+
+
+def send_quietly(sender: Callable[[str, str], None], title: str, message: str) -> None:
+    try:
+        sender(title, message)
+    except Exception:
+        # A failed alert must not reject the movement or event, which is already stored
+        log.exception("Could not send the alert")
 
 
 def create_app(
@@ -296,6 +326,9 @@ def create_app(
             "used_bytes": used,
             "ntfy_url": get_setting(db, "ntfy_url") or "",
             "alert_min_score": float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE),
+            "telegram_chat_id": get_setting(db, "telegram_chat_id") or "",
+            # The token itself is never sent back, only whether one is saved
+            "telegram_bot_token_set": bool(get_setting(db, "telegram_bot_token")),
         }
 
     with connect() as db:
@@ -325,16 +358,27 @@ def create_app(
     last_movement_alert: dict = {}
 
     def send_alert(title: str, message: str) -> None:
+        # The test sender replaces every channel, so tests never reach the network
+        if notify is not None:
+            send_quietly(notify, title, message)
+            return
         with connect() as db:
             ntfy_url = get_setting(db, "ntfy_url") or ""
-        sender = notify or (ntfy_sender(ntfy_url) if ntfy_url else None)
-        if sender is None:
-            return
-        try:
-            sender(title, message)
-        except Exception:
-            # A failed alert must not reject the movement, which is already stored
-            log.exception("Could not send the alert")
+            bot_token = get_setting(db, "telegram_bot_token") or ""
+            chat_id = get_setting(db, "telegram_chat_id") or ""
+        # ntfy comes first. Telegram is the fallback when ntfy is off or fails
+        if ntfy_url:
+            try:
+                ntfy_sender(ntfy_url)(title, message)
+                return
+            except Exception:
+                log.warning("Could not send the alert to ntfy, trying Telegram")
+        if bot_token and chat_id:
+            try:
+                send_telegram(bot_token, chat_id, f"{title}\n{message}")
+            except Exception as error:
+                # Only the error type is logged, so the bot token never reaches the log
+                log.warning("Could not send the alert to Telegram (%s)", type(error).__name__)
 
     app = FastAPI(title="OnlyGuarder server")
     app.state.setup_code = setup_state["code"]
@@ -401,6 +445,9 @@ def create_app(
             set_setting(db, "storage_quota_bytes", "" if body.quota_bytes is None else str(body.quota_bytes))
             set_setting(db, "ntfy_url", body.ntfy_url.strip())
             set_setting(db, "alert_min_score", str(body.alert_min_score))
+            if body.telegram_bot_token is not None:
+                set_setting(db, "telegram_bot_token", body.telegram_bot_token.strip())
+            set_setting(db, "telegram_chat_id", body.telegram_chat_id.strip())
         enforce_quota()
         with connect() as db:
             return read_settings(db)
@@ -553,17 +600,11 @@ def create_app(
                     (guard_id, body.started_at),
                 ).fetchone()
                 return {"id": row[0], "duplicate": True}
-            ntfy_url = get_setting(db, "ntfy_url") or ""
             min_score = float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE)
 
-        sender = notify or (ntfy_sender(ntfy_url) if ntfy_url else None)
-        if sender is not None and body.score >= min_score:
-            try:
-                when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
-                sender(f"Motion: {guard_id}", f"Motion at {when}, score {body.score:.2f}")
-            except Exception:
-                # A failed alert must not reject the event, which is already stored
-                log.exception("Could not send the motion alert")
+        if body.score >= min_score:
+            when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
+            send_alert(f"Motion: {guard_id}", f"Motion at {when}, score {body.score:.2f}")
         return {"id": event_id, "duplicate": False}
 
     @app.post("/guards/{guard_id}/heartbeat")

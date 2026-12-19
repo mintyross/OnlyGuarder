@@ -55,6 +55,12 @@
   <input id="ntfy-url" type="url" placeholder="https://ntfy.example.net/onlyguarder">
   <label for="alert-score">Alert from motion score (0 to 1)</label>
   <input id="alert-score" type="number" min="0" max="1" step="0.05">
+  <label for="telegram-chat">Telegram chat id (used when ntfy is off or fails; empty turns it off)</label>
+  <input id="telegram-chat" type="text" inputmode="numeric" placeholder="123456789">
+  <label for="telegram-token">Telegram bot token (type a new one to replace the saved one)</label>
+  <input id="telegram-token" type="password" autocomplete="off">
+  <div id="telegram-status" class="muted"></div>
+  <label><input id="telegram-clear" type="checkbox"> Remove the saved bot token</label>
   <button id="save-settings">Save</button>
   <div id="settings-message" class="message"></div>
 
@@ -116,6 +122,9 @@ async function loadPanel() {
   $("used").textContent = `Used: ${(settings.used_bytes / 1e9).toFixed(2)} GB`;
   $("ntfy-url").value = settings.ntfy_url;
   $("alert-score").value = settings.alert_min_score;
+  $("telegram-chat").value = settings.telegram_chat_id;
+  $("telegram-status").textContent = settings.telegram_bot_token_set ? "A bot token is saved." : "No bot token saved.";
+  $("telegram-clear").checked = false;
 
   const guards = await call("GET", "/admin/guards");
   const body = $("guards");
@@ -230,12 +239,21 @@ $("login-password").addEventListener("keydown", (event) => {
 $("save-settings").addEventListener("click", async () => {
   const quotaText = $("quota").value.trim();
   const quotaGb = quotaText === "" ? null : Number(quotaText);
+  const payload = {
+    quota_bytes: quotaGb === null ? null : Math.round(quotaGb * 1e9),
+    ntfy_url: $("ntfy-url").value.trim(),
+    alert_min_score: Number($("alert-score").value),
+    telegram_chat_id: $("telegram-chat").value.trim(),
+  };
+  // The token is only sent when the owner types one or asks to remove it, so the saved one is otherwise kept
+  if ($("telegram-clear").checked) {
+    payload.telegram_bot_token = "";
+  } else if ($("telegram-token").value.trim() !== "") {
+    payload.telegram_bot_token = $("telegram-token").value.trim();
+  }
   try {
-    await call("PUT", "/admin/settings", {
-      quota_bytes: quotaGb === null ? null : Math.round(quotaGb * 1e9),
-      ntfy_url: $("ntfy-url").value.trim(),
-      alert_min_score: Number($("alert-score").value),
-    });
+    await call("PUT", "/admin/settings", payload);
+    $("telegram-token").value = "";
     setMessage("settings-message", "Saved.", true);
     await loadPanel();
   } catch (error) {
