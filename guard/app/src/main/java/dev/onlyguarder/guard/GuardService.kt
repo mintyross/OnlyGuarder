@@ -55,6 +55,7 @@ class GuardService : Service() {
     // The uploader is replaced when the pairing changes
     @Volatile private var queue: UploadQueue? = null
     @Volatile private var client: ServerClient? = null
+    private var snapshotSender: SnapshotSender? = null
     // The settings the current uploader was built from, to tell a changed pairing from a sensitivity change
     @Volatile private var activeConfig: GuardConfig? = null
 
@@ -195,6 +196,9 @@ class GuardService : Service() {
     private fun stopRecording() {
         workerHandler.removeCallbacks(tick)
         // Waits for the recorder, so its final motion event reaches the worker before the events are saved
+        recorder?.snapshots = null
+        snapshotSender?.close()
+        snapshotSender = null
         recorder?.stopAndWait()
         // No more recordings are coming, so clips that wait for one are cut from what exists
         workerHandler.post {
@@ -223,6 +227,10 @@ class GuardService : Service() {
         client = serverClient
         activeConfig = config
         queue = UploadQueue(File(filesDir, "segments"), serverClient)
+        snapshotSender?.close()
+        val sender = SnapshotSender(serverClient)
+        snapshotSender = sender
+        recorder?.snapshots = sender
     }
 
     private fun sameConnection(config: GuardConfig): Boolean {

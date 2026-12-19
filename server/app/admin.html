@@ -22,6 +22,8 @@
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a2a2a; }
   .code { font-size: 1.6rem; letter-spacing: 0.2em; font-family: monospace; margin: 8px 0; }
   .hidden { display: none; }
+  td input, td select { width: auto; max-width: 180px; margin: 0; padding: 4px; font-size: 0.9rem; }
+  td input[type="checkbox"] { width: auto; }
 </style>
 </head>
 <body>
@@ -69,6 +71,24 @@
     <thead><tr><th>Guard</th><th>Last seen</th><th>Battery</th><th>Queued</th><th>Mode</th><th>Moving</th><th>Sensitivity</th><th>Last movement</th><th>Remove</th></tr></thead>
     <tbody id="guards"></tbody>
   </table>
+
+  <h2>Rooms</h2>
+  <label for="room-name">New room name</label>
+  <input id="room-name" maxlength="40" placeholder="Kitchen">
+  <button id="room-add">Add room</button>
+  <table>
+    <thead><tr><th>Room</th><th>Cameras</th><th>Remove</th></tr></thead>
+    <tbody id="rooms"></tbody>
+  </table>
+  <div id="room-message" class="message"></div>
+
+  <h2>Camera setup</h2>
+  <p class="muted">The label and the room are stamped on every live preview and motion recording. The general view is the camera that represents its room on the room card. Each room has one.</p>
+  <table>
+    <thead><tr><th>Guard</th><th>Label</th><th>Room</th><th>General view</th><th></th></tr></thead>
+    <tbody id="camera-setup"></tbody>
+  </table>
+  <div id="camera-message" class="message"></div>
 
   <h2>Pair a phone</h2>
   <label for="pair-guard">Guard id, as typed on the phone</label>
@@ -192,6 +212,113 @@ async function loadPanel() {
     row.append(cell);
     body.append(row);
   }
+  const rooms = await call("GET", "/admin/rooms");
+  renderRooms(rooms, guards);
+  renderCameraSetup(guards, rooms);
+}
+
+function renderRooms(rooms, guards) {
+  const body = $("rooms");
+  body.textContent = "";
+  for (const room of rooms) {
+    const row = document.createElement("tr");
+    const name = document.createElement("td");
+    name.textContent = room.name;
+    const count = document.createElement("td");
+    count.textContent = String(guards.filter((g) => g.room_id === room.id).length);
+    const removeCell = document.createElement("td");
+    const remove = document.createElement("button");
+    remove.textContent = "Remove";
+    remove.addEventListener("click", async () => {
+      // The cameras stay paired and only lose their room and general view
+      if (!confirm(`Remove the room ${room.name}? Its cameras stay paired and move out of it.`)) return;
+      try {
+        await call("DELETE", `/admin/rooms/${room.id}`);
+        await loadPanel();
+        setMessage("room-message", `${room.name} removed.`, true);
+      } catch (error) {
+        setMessage("room-message", error.message);
+      }
+    });
+    removeCell.append(remove);
+    row.append(name, count, removeCell);
+    body.append(row);
+  }
+  if (rooms.length === 0) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 3;
+    cell.textContent = "No rooms yet.";
+    row.append(cell);
+    body.append(row);
+  }
+}
+
+function renderCameraSetup(guards, rooms) {
+  const body = $("camera-setup");
+  body.textContent = "";
+  for (const g of guards) {
+    const row = document.createElement("tr");
+    const id = document.createElement("td");
+    id.textContent = g.guard_id;
+
+    const labelCell = document.createElement("td");
+    const label = document.createElement("input");
+    label.value = g.label || "";
+    label.maxLength = 40;
+    label.placeholder = "Gate camera";
+    labelCell.append(label);
+
+    const roomCell = document.createElement("td");
+    const room = document.createElement("select");
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "Not in a room";
+    room.append(none);
+    for (const r of rooms) {
+      const option = document.createElement("option");
+      option.value = String(r.id);
+      option.textContent = r.name;
+      room.append(option);
+    }
+    room.value = g.room_id === null || g.room_id === undefined ? "" : String(g.room_id);
+    roomCell.append(room);
+
+    const viewCell = document.createElement("td");
+    const view = document.createElement("input");
+    view.type = "checkbox";
+    view.checked = Boolean(g.general_view);
+    viewCell.append(view);
+
+    const saveCell = document.createElement("td");
+    const save = document.createElement("button");
+    save.textContent = "Save";
+    save.addEventListener("click", async () => {
+      const payload = {
+        label: label.value.trim(),
+        room_id: room.value === "" ? null : Number(room.value),
+        general_view: view.checked,
+      };
+      try {
+        await call("PUT", `/admin/guards/${encodeURIComponent(g.guard_id)}/setup`, payload);
+        await loadPanel();
+        setMessage("camera-message", `${g.guard_id} saved.`, true);
+      } catch (error) {
+        setMessage("camera-message", error.message);
+      }
+    });
+    saveCell.append(save);
+    row.append(id, labelCell, roomCell, viewCell, saveCell);
+    body.append(row);
+  }
+  if (guards.length === 0) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 5;
+    cell.textContent = "Pair a phone first.";
+    row.append(cell);
+    body.append(row);
+  }
 }
 
 async function start() {
@@ -279,6 +406,18 @@ $("pair-button").addEventListener("click", async () => {
     setMessage("pair-message", "");
   } catch (error) {
     setMessage("pair-message", error.message);
+  }
+});
+
+$("room-add").addEventListener("click", async () => {
+  const name = $("room-name").value.trim();
+  try {
+    await call("POST", "/admin/rooms", { name });
+    $("room-name").value = "";
+    await loadPanel();
+    setMessage("room-message", `${name} added.`, true);
+  } catch (error) {
+    setMessage("room-message", error.message);
   }
 });
 

@@ -1,0 +1,61 @@
+package dev.onlyguarder.guard
+
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.util.Log
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * Sends a still picture of the camera to the server at most every [INTERVAL_MS], for the live preview.
+ * JPEG encoding and the upload run on their own thread, so the camera callback never waits for the network.
+ * A picture is dropped while the previous one is still being sent.
+ */
+class SnapshotSender(private val client: ServerClient) {
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    private var lastOfferedMs = 0L
+    @Volatile private var busy = false
+
+    /** Called on the camera thread, so it only checks the timing before a frame is copied. */
+    fun wants(nowMs: Long): Boolean = !busy && nowMs - lastOfferedMs >= INTERVAL_MS
+
+    /** Called on the camera thread with NV21 bytes of one frame. Returns true when the picture was queued. */
+    fun offer(nv21: ByteArray, width: Int, height: Int, nowMs: Long): Boolean {
+        if (!wants(nowMs)) return false
+        lastOfferedMs = nowMs
+        busy = true
+        worker.execute {
+            try {
+                client.sendSnapshot(encode(nv21, width, height))
+            } catch (e: IOException) {
+                // The preview simply waits for the next picture, which is sent once the server is back
+                Log.w(TAG, "Snapshot not sent, server unreachable")
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Snapshot skipped", e)
+            } finally {
+                busy = false
+            }
+        }
+        return true
+    }
+
+    fun close() {
+        worker.shutdownNow()
+    }
+
+    private fun encode(nv21: ByteArray, width: Int, height: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        YuvImage(nv21, ImageFormat.NV21, width, height, null)
+            .compressToJpeg(Rect(0, 0, width, height), QUALITY, out)
+        return out.toByteArray()
+    }
+
+    companion object {
+        const val INTERVAL_MS = 2_000L
+        const val QUALITY = 60
+        private const val TAG = "SnapshotSender"
+    }
+}

@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import io
 import json
 import logging
 import re
@@ -17,6 +18,7 @@ from typing import Callable, Iterator, Literal, Optional
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
 log = logging.getLogger("onlyguarder")
@@ -33,6 +35,13 @@ DEFAULT_ALERT_SCORE = 0.5
 MotionSensitivityLevel = Literal["low", "medium", "high", "maximum"]
 DEFAULT_MOTION_SENSITIVITY = "medium"
 MOVEMENT_ALERT_COOLDOWN_S = 60
+# The live preview is a series of snapshots, one JPEG per camera, stamped by the server
+SNAPSHOT_MAX_BYTES = 512 * 1024
+SNAPSHOT_MAX_SIDE = 1920
+SNAPSHOT_QUALITY = 80
+WATERMARK_FONT_SIZE = 22
+ROOM_NAME_MAX = 40
+CAMERA_LABEL_MAX = 40
 DEFAULT_DATA_DIR = Path("./data")
 ROOT_DIR = Path(__file__).resolve().parents[2]
 VIEWER_DIR = ROOT_DIR / "viewer"
@@ -69,6 +78,10 @@ CREATE TABLE IF NOT EXISTS movements (
     started_at REAL NOT NULL,
     ended_at REAL NOT NULL,
     UNIQUE (guard_id, started_at)
+);
+CREATE TABLE IF NOT EXISTS rooms (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
 );
 CREATE TABLE IF NOT EXISTS pairing_codes (
     code TEXT PRIMARY KEY,
@@ -141,6 +154,17 @@ class SetupRequest(BaseModel):
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
 
 
+class RoomRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=ROOM_NAME_MAX)
+
+
+class CameraSetup(BaseModel):
+    label: str = Field(default="", max_length=CAMERA_LABEL_MAX)
+    # None means the camera is not placed in any room
+    room_id: Optional[int] = None
+    general_view: bool = False
+
+
 class MotionEvent(BaseModel):
     started_at: float
     ended_at: float
@@ -209,6 +233,25 @@ def send_quietly(sender: Callable[[str, str], None], title: str, message: str) -
         log.exception("Could not send the alert")
 
 
+def draw_watermark(image: Image.Image, top_line: str, time_line: str) -> Image.Image:
+    """Stamps the camera label and location at the top and the date and time at the bottom."""
+    base = image.convert("RGBA")
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    font = ImageFont.load_default(size=WATERMARK_FONT_SIZE)
+    pad = max(4, base.width // 160)
+    for text, at_top in ((top_line, True), (time_line, False)):
+        left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+        box_height = (bottom - top) + 2 * pad
+        box_top = pad if at_top else base.height - pad - box_height
+        draw.rectangle(
+            (pad, box_top, pad + (right - left) + 2 * pad, box_top + box_height),
+            fill=(0, 0, 0, 150),
+        )
+        draw.text((2 * pad - left, box_top + pad - top), text, font=font, fill=(255, 255, 255, 255))
+    return Image.alpha_composite(base, overlay).convert("RGB")
+
+
 def create_app(
     data_dir: Optional[Path] = None,
     guard_tokens: Optional[dict] = None,
@@ -235,6 +278,12 @@ def create_app(
     device_columns = {row[1] for row in setup.execute("PRAGMA table_info(devices)")}
     if "motion_sensitivity" not in device_columns:
         setup.execute("ALTER TABLE devices ADD COLUMN motion_sensitivity TEXT NOT NULL DEFAULT 'medium'")
+    if "label" not in device_columns:
+        setup.execute("ALTER TABLE devices ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+    if "room_id" not in device_columns:
+        setup.execute("ALTER TABLE devices ADD COLUMN room_id INTEGER")
+    if "general_view" not in device_columns:
+        setup.execute("ALTER TABLE devices ADD COLUMN general_view INTEGER NOT NULL DEFAULT 0")
     setup.commit()
     setup.close()
 
@@ -458,7 +507,9 @@ def create_app(
             rows = db.execute(
                 "SELECT d.guard_id, h.last_seen, h.battery, h.queue_size, h.recording, h.moving, "
                 "d.motion_sensitivity, "
-                "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_movement "
+                "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_movement, "
+                "d.label, d.room_id, (SELECT r.name FROM rooms r WHERE r.id = d.room_id) AS room_name, "
+                "d.general_view "
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
             ).fetchall()
         return [
@@ -471,6 +522,10 @@ def create_app(
                 "moving": None if r[5] is None else bool(r[5]),
                 "motion_sensitivity": r[6],
                 "last_movement": r[7],
+                "label": r[8],
+                "room_id": r[9],
+                "room_name": r[10],
+                "general_view": bool(r[11]),
             }
             for r in rows
         ]
@@ -487,6 +542,65 @@ def create_app(
                 raise HTTPException(status_code=404, detail="unknown guard")
         return {"motion_sensitivity": body.motion_sensitivity}
 
+    @app.get("/admin/rooms", dependencies=[Depends(require_session)])
+    def list_rooms():
+        with connect() as db:
+            rows = db.execute("SELECT id, name FROM rooms ORDER BY name COLLATE NOCASE").fetchall()
+        return [{"id": r[0], "name": r[1]} for r in rows]
+
+    @app.post("/admin/rooms", dependencies=[Depends(require_session)])
+    def create_room(body: RoomRequest):
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="the room needs a name")
+        with connect() as db:
+            try:
+                cursor = db.execute("INSERT INTO rooms (name) VALUES (?)", (name,))
+            except sqlite3.IntegrityError:
+                raise HTTPException(status_code=409, detail="a room with this name already exists")
+        return {"id": cursor.lastrowid, "name": name}
+
+    @app.delete("/admin/rooms/{room_id}", dependencies=[Depends(require_session)])
+    def delete_room(room_id: int):
+        with connect() as db:
+            cursor = db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="unknown room")
+            # Cameras stay paired and simply lose their room and general view
+            db.execute(
+                "UPDATE devices SET room_id = NULL, general_view = 0 WHERE room_id = ?", (room_id,)
+            )
+        return {"removed": room_id}
+
+    @app.put("/admin/guards/{guard_id}/setup", dependencies=[Depends(require_session)])
+    def camera_setup(guard_id: str, body: CameraSetup):
+        validate_guard_id(guard_id)
+        label = body.label.strip()
+        if body.general_view and body.room_id is None:
+            raise HTTPException(status_code=422, detail="a general view needs a room")
+        with connect() as db:
+            if body.room_id is not None:
+                if db.execute("SELECT 1 FROM rooms WHERE id = ?", (body.room_id,)).fetchone() is None:
+                    raise HTTPException(status_code=422, detail="unknown room")
+            cursor = db.execute(
+                "UPDATE devices SET label = ?, room_id = ?, general_view = ? WHERE guard_id = ?",
+                (label, body.room_id, int(body.general_view), guard_id),
+            )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="unknown guard")
+            if body.general_view:
+                # Only one general view per room, so the room card always has one camera to show
+                db.execute(
+                    "UPDATE devices SET general_view = 0 WHERE room_id = ? AND guard_id != ?",
+                    (body.room_id, guard_id),
+                )
+        return {
+            "guard_id": guard_id,
+            "label": label,
+            "room_id": body.room_id,
+            "general_view": body.general_view,
+        }
+
     @app.delete("/admin/guards/{guard_id}", dependencies=[Depends(require_session)])
     def remove_guard(guard_id: str):
         validate_guard_id(guard_id)
@@ -498,6 +612,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail="unknown guard")
             db.execute("DELETE FROM heartbeats WHERE guard_id = ?", (guard_id,))
             db.execute("DELETE FROM movements WHERE guard_id = ?", (guard_id,))
+        (data_dir / "snapshots" / f"{guard_id}.jpg").unlink(missing_ok=True)
         return {"removed": guard_id}
 
     @app.post("/admin/pairing-codes", dependencies=[Depends(require_session)])
@@ -675,7 +790,84 @@ def create_app(
             send_alert(f"Camera moved: {guard_id}", f"The camera moved at {when}")
         return {"id": movement_id, "duplicate": False}
 
+    @app.post("/guards/{guard_id}/snapshot")
+    async def upload_snapshot(
+        guard_id: str,
+        request: Request,
+        x_guard_token: Optional[str] = Header(default=None),
+    ):
+        check_guard(guard_id, x_guard_token)
+        data = await request.body()
+        if len(data) > SNAPSHOT_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="snapshot is too large")
+        try:
+            image = Image.open(io.BytesIO(data))
+            if image.format != "JPEG":
+                raise ValueError("not a JPEG")
+            if max(image.size) > SNAPSHOT_MAX_SIDE:
+                raise ValueError("snapshot is too large in pixels")
+            image.load()
+        except Exception:
+            raise HTTPException(status_code=422, detail="snapshot must be a JPEG image")
+        with connect() as db:
+            row = db.execute(
+                "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id "
+                "WHERE d.guard_id = ?",
+                (guard_id,),
+            ).fetchone()
+        label, room_name = row if row else ("", None)
+        top_line = " · ".join(part for part in (label or guard_id, room_name) if part)
+        time_line = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+        stamped = draw_watermark(image, top_line, time_line)
+        target_dir = data_dir / "snapshots"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"{guard_id}.jpg"
+        partial = target.with_name(target.name + ".part")
+        stamped.save(partial, "JPEG", quality=SNAPSHOT_QUALITY)
+        partial.replace(target)  # rename is atomic, so a half-written image is never served
+        return {"ok": True}
+
     # Viewer read endpoints. These need the admin login, so footage is not open to the whole LAN.
+
+    @app.get("/layout", dependencies=[Depends(require_session)])
+    def get_layout():
+        with connect() as db:
+            rooms = db.execute("SELECT id, name FROM rooms ORDER BY name COLLATE NOCASE").fetchall()
+            cameras = db.execute(
+                "SELECT d.guard_id, d.label, d.room_id, d.general_view, h.last_seen, h.recording, "
+                "h.moving, d.motion_sensitivity "
+                "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
+            ).fetchall()
+
+        def snapshot_time(guard_id: str) -> Optional[int]:
+            path = data_dir / "snapshots" / f"{guard_id}.jpg"
+            return int(path.stat().st_mtime) if path.exists() else None
+
+        return {
+            "rooms": [{"id": r[0], "name": r[1]} for r in rooms],
+            "cameras": [
+                {
+                    "guard_id": c[0],
+                    "label": c[1],
+                    "room_id": c[2],
+                    "general_view": bool(c[3]),
+                    "last_seen": c[4],
+                    "recording": None if c[5] is None else bool(c[5]),
+                    "moving": None if c[6] is None else bool(c[6]),
+                    "motion_sensitivity": c[7],
+                    "snapshot_at": snapshot_time(c[0]),
+                }
+                for c in cameras
+            ],
+        }
+
+    @app.get("/guards/{guard_id}/snapshot", dependencies=[Depends(require_session)])
+    def get_snapshot(guard_id: str):
+        validate_guard_id(guard_id)
+        target = data_dir / "snapshots" / f"{guard_id}.jpg"
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="no snapshot yet")
+        return FileResponse(target, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/guards/{guard_id}/segments", dependencies=[Depends(require_session)])
     def list_segments(guard_id: str):

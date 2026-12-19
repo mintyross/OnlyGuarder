@@ -63,6 +63,16 @@ class ServerClient(private val config: GuardConfig) {
     }
 
     /**
+     * Sends one JPEG picture for the live preview. Returns true when the server accepted it.
+     * Throws IOException when the server is unreachable.
+     */
+    fun sendSnapshot(jpeg: ByteArray): Boolean {
+        return send("/guards/${config.guardId}/snapshot", "image/jpeg") { out ->
+            out.write(jpeg)
+        }
+    }
+
+    /**
      * Sets the sensitivity of this phone on the server and returns the HTTP status code.
      * A code outside 200..299 means the server answered but refused the change.
      * Throws IOException when the server is unreachable.

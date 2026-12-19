@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.media.Image
 import android.media.ImageReader
 import android.media.MediaRecorder
 import android.os.Handler
@@ -14,6 +15,7 @@ import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -59,6 +61,9 @@ class SegmentRecorder(
 
     // Read on the recorder thread for every frame, so a change applies without restarting the segment
     @Volatile private var motionSensitivity = sensitivity
+
+    /** Set once the phone is connected to a server. Null means no pictures are sent. */
+    @Volatile var snapshots: SnapshotSender? = null
 
     /** The share of changed blocks in the latest analysed frame, for the motion meter. */
     @Volatile var lastScore = 0.0
@@ -181,12 +186,17 @@ class SegmentRecorder(
     private fun onAnalysisFrame(reader: ImageReader) {
         val image = reader.acquireLatestImage() ?: return
         try {
+            val now = System.currentTimeMillis()
+            // Pictures for the live preview keep coming even while motion scoring is paused
+            val sender = snapshots
+            if (sender != null && sender.wants(now)) {
+                sender.offer(packFrame(image), image.width, image.height, now)
+            }
             if (scoringPaused) return
             val plane = image.planes[0]
             val sensitivity = motionSensitivity
             val score = scorer.score(plane.buffer, image.width, image.height, plane.rowStride, sensitivity.pixelDelta)
             lastScore = score
-            val now = System.currentTimeMillis()
             // The scorer still runs during the settling time, so its reference frame is up to date
             if (now >= settleUntilMs) tracker.onFrame(now, score, sensitivity.changedFraction)
         } catch (e: RuntimeException) {
@@ -195,6 +205,22 @@ class SegmentRecorder(
         } finally {
             image.close()
         }
+    }
+
+    /** Copies the three planes of a frame into NV21. The planes are read without moving their buffers. */
+    private fun packFrame(image: Image): ByteArray {
+        val planes = image.planes
+        fun bytesOf(buffer: ByteBuffer): ByteArray = ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) }
+        return Nv21.pack(
+            image.width,
+            image.height,
+            bytesOf(planes[0].buffer),
+            planes[0].rowStride,
+            bytesOf(planes[1].buffer),
+            bytesOf(planes[2].buffer),
+            planes[1].rowStride,
+            planes[1].pixelStride,
+        )
     }
 
     private fun beginSegment() {

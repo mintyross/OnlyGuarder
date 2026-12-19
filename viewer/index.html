@@ -3,73 +3,604 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OnlyGuarder Viewer</title>
+<meta name="color-scheme" content="dark">
+<title>OnlyGuarder viewer</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; }
-  h1 { font-size: 1.2rem; }
-  .segment { margin: 12px 0; padding-left: 8px; border-left: 4px solid transparent; }
-  .segment.motion { border-left-color: #e53935; }
-  video { width: 100%; max-width: 640px; display: block; }
-  .meta { font-size: 0.85rem; color: #aaa; margin-bottom: 4px; }
-  .motion-label { color: #ff8a80; }
+  :root {
+    --bg: #0e1116;
+    --card: #171b22;
+    --line: #2a303a;
+    --field: #0b0d11;
+    --text: #e8ebf0;
+    --muted: #9aa3ae;
+    --accent: #2e6fd8;
+    --secondary: #3a414d;
+    --live: #43a047;
+    --offline: #9e9e9e;
+    --alert: #ff8a80;
+  }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 1.1rem; margin: 0; margin-right: auto; }
+  header a { color: var(--muted); text-decoration: none; font-size: .9rem; }
+  header a:hover { color: var(--text); }
+  main { padding: 16px; }
+  h2 { font-size: .95rem; font-weight: 600; color: var(--muted); margin: 24px 0 10px; }
+  h2:first-child { margin-top: 8px; }
+  .back { color: var(--muted); font-size: .9rem; text-decoration: none; }
+  .back:hover { color: var(--text); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .card-body { padding: 10px 12px; font-size: .85rem; color: var(--muted); }
+  .card-body strong { display: block; color: var(--text); font-size: .95rem; margin-bottom: 2px; }
+  .card-body a { color: var(--text); text-decoration: none; }
+  .card-body a:hover { text-decoration: underline; }
+  .preview { position: relative; aspect-ratio: 4 / 3; background: #000; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .preview .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 12px; text-align: center; color: var(--muted); font-size: .9rem; }
+  .preview.menu-open { aspect-ratio: auto; min-height: 380px; }
+  .badge { position: absolute; top: 8px; right: 8px; padding: 2px 8px; border-radius: 10px; background: rgba(0, 0, 0, .6); font-size: .75rem; }
+  .badge::before { content: "● "; color: var(--offline); }
+  .badge.live::before { color: var(--live); }
+  .menu { position: absolute; inset: 0; overflow: auto; padding: 12px; background: rgba(8, 10, 14, .94); display: flex; flex-direction: column; gap: 10px; cursor: default; user-select: text; -webkit-user-select: text; }
+  .menu h3 { margin: 0; font-size: .95rem; }
+  .menu label { display: block; font-size: .8rem; color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  input, select, button, .button { font: inherit; font-size: .9rem; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; box-sizing: border-box; }
+  input[type="text"], select, .menu input[type="text"] { width: 100%; }
+  input[type="checkbox"] { width: auto; }
+  button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; }
+  button.secondary { background: var(--secondary); border-color: var(--secondary); }
+  button:disabled { opacity: .5; cursor: default; }
+  .toggle { display: flex; align-items: center; gap: 8px; font-size: .9rem; color: var(--muted); margin: 8px 0; }
+  .muted { color: var(--muted); font-size: .85rem; }
+  .notice { min-height: 1.2em; color: var(--muted); font-size: .85rem; }
+  .notice.alert { color: var(--alert); }
+  .notice a { color: var(--text); }
+  .events { display: grid; gap: 4px; font-size: .9rem; margin: 8px 0 16px; }
+  .clip { margin: 12px 0; padding-left: 10px; border-left: 4px solid var(--line); }
+  .clip.motion { border-left-color: #e53935; }
+  .clip video { display: block; width: 100%; max-width: 720px; background: #000; }
+  .clip .meta { font-size: .85rem; color: var(--muted); margin-bottom: 4px; }
 </style>
 </head>
 <body>
-<h1>OnlyGuarder timeline</h1>
-<label>Guard id <input id="guard" value="guard-1"></label>
-<button id="load">Load</button>
-<div id="timeline"></div>
+<header>
+  <h1>OnlyGuarder</h1>
+  <a href="#/rooms">Rooms</a>
+  <a href="/admin">Admin panel</a>
+  <span id="updated" class="muted"></span>
+</header>
+<main>
+  <div id="notice" class="notice"></div>
+  <div id="view">Loading…</div>
+</main>
 <script>
-const timeline = document.getElementById("timeline");
+const CLICK_DELAY_MS = 300;
+const ONLINE_WINDOW_S = 60;
+const LAYOUT_POLL_MS = 10000;
+const SNAPSHOT_POLL_MS = 2000;
+const SENSITIVITY_LABELS = { low: "Low", medium: "Medium", high: "High", maximum: "Maximum" };
 
-async function load() {
-  const guard = encodeURIComponent(document.getElementById("guard").value.trim());
-  timeline.textContent = "";
-  const response = await fetch(`/guards/${guard}/segments`);
-  if (response.status === 401) {
-    timeline.textContent = "Log in to the admin panel to see the timeline. ";
-    const link = document.createElement("a");
-    link.href = "/admin";
-    link.textContent = "Open the admin panel";
-    timeline.append(link);
-    return;
+const $ = (id) => document.getElementById(id);
+const view = $("view");
+const notice = $("notice");
+
+let layout = null;
+let layoutKey = "";
+let clickTimer = null;
+let openMenuFor = null;
+let menuNotice = "";
+let menuMode = "actions";
+let motionToken = 0;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function setNotice(text, isAlert = false) {
+  notice.textContent = text;
+  notice.className = isAlert ? "notice alert" : "notice";
+}
+
+function showLoginNeeded() {
+  notice.textContent = "Log in to the admin panel to see the cameras. ";
+  notice.className = "notice alert";
+  notice.append(el("a", "", "Open the admin panel"));
+  notice.lastChild.href = "/admin";
+}
+
+async function api(method, path, body) {
+  const options = { method, headers: {} };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
   }
+  const response = await fetch(path, options);
+  let data = {};
+  try { data = await response.json(); } catch (error) { /* empty reply */ }
   if (!response.ok) {
-    timeline.textContent = `Could not load the timeline (${response.status}).`;
-    return;
+    const failure = new Error(typeof data.detail === "string" ? data.detail : `Request failed (${response.status})`);
+    failure.status = response.status;
+    throw failure;
   }
-  const segments = await response.json();
-  if (segments.length === 0) {
-    timeline.textContent = "No segments yet.";
-    return;
-  }
-  for (const s of segments) {
-    const box = document.createElement("div");
-    box.className = s.motion_events > 0 ? "segment motion" : "segment";
+  return data;
+}
 
-    const meta = document.createElement("div");
-    meta.className = "meta";
-    meta.textContent = `${new Date(s.started_at * 1000).toLocaleString()} · ${(s.size_bytes / 1024).toFixed(0)} KB`;
-    box.append(meta);
+function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  if (parts[0] === "room" && parts[1]) return { name: "room", id: Number(parts[1]) };
+  if (parts[0] === "motion" && parts[1]) return { name: "motion", guard: parts[1] };
+  return { name: "rooms" };
+}
 
-    if (s.motion_events > 0) {
-      const label = document.createElement("div");
-      label.className = "meta motion-label";
-      label.textContent = `Motion: ${s.motion_events} event${s.motion_events === 1 ? "" : "s"}`;
-      box.append(label);
-    }
+function camera(guardId) {
+  return layout ? layout.cameras.find((c) => c.guard_id === guardId) || null : null;
+}
 
-    const video = document.createElement("video");
-    video.controls = true;
-    video.preload = "none";
-    video.src = `/guards/${guard}/segments/${s.id}/video`;
-    box.append(video);
-    timeline.append(box);
+function roomById(id) {
+  return layout ? layout.rooms.find((r) => r.id === id) || null : null;
+}
+
+function displayName(cam) {
+  return cam.label || cam.guard_id;
+}
+
+function roomLabel(cam) {
+  const room = roomById(cam.room_id);
+  return room ? room.name : "Not in a room";
+}
+
+function isOnline(cam) {
+  return cam.last_seen !== null && Date.now() / 1000 - cam.last_seen < ONLINE_WINDOW_S;
+}
+
+function snapshotUrl(guardId) {
+  return `/guards/${encodeURIComponent(guardId)}/snapshot?t=${Date.now()}`;
+}
+
+function refreshSnapshots() {
+  for (const img of document.querySelectorAll("img[data-guard]")) {
+    if (img.dataset.busy === "1") continue;
+    img.dataset.busy = "1";
+    img.src = snapshotUrl(img.dataset.guard);
   }
 }
 
-document.getElementById("load").addEventListener("click", load);
-load();
+// Preview: one click opens the motion list, a double click opens the action menu over it
+
+function previewElement(cam) {
+  const preview = el("div", "preview");
+  preview.dataset.guard = cam.guard_id;
+  if (cam.snapshot_at !== null) {
+    const img = el("img");
+    img.alt = `${displayName(cam)} live preview`;
+    img.dataset.guard = cam.guard_id;
+    img.dataset.busy = "1";
+    img.onload = () => { img.dataset.busy = "0"; };
+    img.onerror = () => { img.dataset.busy = "0"; };
+    img.src = snapshotUrl(cam.guard_id);
+    preview.append(img);
+  } else {
+    preview.append(el("div", "empty", "Waiting for the first picture from this camera."));
+  }
+  preview.append(el("span", isOnline(cam) ? "badge live" : "badge", isOnline(cam) ? "Live" : "Offline"));
+  attachGestures(preview, cam.guard_id);
+  return preview;
+}
+
+function attachGestures(preview, guardId) {
+  preview.addEventListener("click", (event) => {
+    if (event.target.closest(".menu")) return;
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => { location.hash = `#/motion/${guardId}`; }, CLICK_DELAY_MS);
+  });
+  preview.addEventListener("dblclick", (event) => {
+    if (event.target.closest(".menu")) return;
+    clearTimeout(clickTimer);
+    openMenu(guardId);
+  });
+}
+
+// Action menu
+
+function removeMenus() {
+  for (const menu of document.querySelectorAll(".menu")) menu.parentElement.classList.remove("menu-open");
+  for (const menu of document.querySelectorAll(".menu")) menu.remove();
+}
+
+function closeMenu() {
+  removeMenus();
+  openMenuFor = null;
+  menuNotice = "";
+  menuMode = "actions";
+}
+
+function openMenu(guardId, keepState = false) {
+  removeMenus();
+  const cam = camera(guardId);
+  const preview = view.querySelector(`.preview[data-guard="${guardId}"]`);
+  if (!cam || !preview) {
+    closeMenu();
+    return;
+  }
+  if (!keepState) {
+    menuNotice = "";
+    menuMode = "actions";
+  }
+  openMenuFor = guardId;
+  preview.classList.add("menu-open");
+  preview.append(buildMenu(cam));
+}
+
+function refreshMenu() {
+  if (openMenuFor) openMenu(openMenuFor, true);
+}
+
+function buildMenu(cam) {
+  const menu = el("div", "menu");
+  menu.append(el("h3", "", displayName(cam)));
+  menu.append(el("div", "muted", `${roomLabel(cam)} · ${SENSITIVITY_LABELS[cam.motion_sensitivity] || "Medium"} sensitivity`));
+  menu.append(menuMode === "setup" ? buildSetupForm(cam) : buildActions(cam));
+  menu.append(el("div", "notice", menuNotice));
+  return menu;
+}
+
+function buildActions(cam) {
+  const box = el("div");
+  const row = el("div", "row");
+
+  const motion = el("button", "", "Motion list");
+  motion.addEventListener("click", () => {
+    closeMenu();
+    location.hash = `#/motion/${cam.guard_id}`;
+  });
+
+  const close = el("button", "secondary", "Close");
+  close.addEventListener("click", closeMenu);
+
+  row.append(motion);
+  if (cam.room_id !== null && !cam.general_view) {
+    const general = el("button", "secondary", "Set as general view");
+    general.addEventListener("click", async () => {
+      try {
+        await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/setup`, {
+          label: cam.label,
+          room_id: cam.room_id,
+          general_view: true,
+        });
+        menuNotice = `${displayName(cam)} is now the general view of ${roomLabel(cam)}.`;
+      } catch (error) {
+        menuNotice = error.message;
+      }
+      await loadLayout(true);
+    });
+    row.append(general);
+  }
+  const setup = el("button", "secondary", "Camera setup");
+  setup.addEventListener("click", () => {
+    menuMode = "setup";
+    menuNotice = "";
+    refreshMenu();
+  });
+  row.append(setup, close);
+
+  const sensitivityLabel = el("label", "", "Motion sensitivity");
+  const sensitivity = el("select");
+  for (const [value, text] of Object.entries(SENSITIVITY_LABELS)) {
+    const option = el("option", "", text);
+    option.value = value;
+    sensitivity.append(option);
+  }
+  sensitivity.value = cam.motion_sensitivity;
+  sensitivity.addEventListener("change", async () => {
+    try {
+      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/sensitivity`, {
+        motion_sensitivity: sensitivity.value,
+      });
+      menuNotice = `Sensitivity set to ${SENSITIVITY_LABELS[sensitivity.value]}. The phone applies it within about 30 seconds.`;
+    } catch (error) {
+      menuNotice = error.message;
+    }
+    await loadLayout(true);
+  });
+  sensitivityLabel.append(sensitivity);
+
+  box.append(row, sensitivityLabel);
+  return box;
+}
+
+function optionOf(value, text) {
+  const option = el("option", "", text);
+  option.value = value;
+  return option;
+}
+
+function buildSetupForm(cam) {
+  const form = el("div");
+
+  const labelField = el("label", "", "Label");
+  const labelInput = el("input");
+  labelInput.type = "text";
+  labelInput.maxLength = 40;
+  labelInput.placeholder = "Gate camera";
+  labelInput.value = cam.label || "";
+  labelField.append(labelInput);
+
+  const roomField = el("label", "", "Room");
+  const roomSelect = el("select");
+  roomSelect.append(optionOf("", "Not in a room"));
+  for (const room of layout.rooms) roomSelect.append(optionOf(String(room.id), room.name));
+  roomSelect.value = cam.room_id === null ? "" : String(cam.room_id);
+  roomField.append(roomSelect);
+
+  const viewField = el("label", "toggle");
+  const generalBox = el("input");
+  generalBox.type = "checkbox";
+  generalBox.checked = Boolean(cam.general_view);
+  viewField.append(generalBox, " General view of its room");
+
+  const syncGeneral = () => {
+    generalBox.disabled = roomSelect.value === "";
+    if (generalBox.disabled) generalBox.checked = false;
+  };
+  roomSelect.addEventListener("change", syncGeneral);
+  syncGeneral();
+
+  const row = el("div", "row");
+  const save = el("button", "", "Save");
+  save.addEventListener("click", async () => {
+    try {
+      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/setup`, {
+        label: labelInput.value.trim(),
+        room_id: roomSelect.value === "" ? null : Number(roomSelect.value),
+        general_view: generalBox.checked,
+      });
+      menuMode = "actions";
+      menuNotice = "Saved.";
+    } catch (error) {
+      menuNotice = error.message;
+    }
+    await loadLayout(true);
+  });
+  const back = el("button", "secondary", "Back");
+  back.addEventListener("click", () => {
+    menuMode = "actions";
+    menuNotice = "";
+    refreshMenu();
+  });
+  row.append(save, back);
+
+  form.append(labelField, roomField, viewField, row);
+  return form;
+}
+
+// Pages
+
+function previewBlock(text) {
+  const box = el("div", "preview");
+  box.append(el("div", "empty", text));
+  return box;
+}
+
+function cameraCard(cam) {
+  const card = el("article", "card");
+  const body = el("div", "card-body");
+  body.append(
+    el("strong", "", displayName(cam)),
+    el("div", "", `${roomLabel(cam)} · ${SENSITIVITY_LABELS[cam.motion_sensitivity] || "Medium"} sensitivity`),
+  );
+  card.append(previewElement(cam), body);
+  return card;
+}
+
+function cameraGrid(cameras) {
+  const grid = el("div", "grid");
+  for (const cam of cameras) grid.append(cameraCard(cam));
+  return grid;
+}
+
+function roomCard(room) {
+  const cameras = layout.cameras.filter((c) => c.room_id === room.id);
+  const general = cameras.find((c) => c.general_view) || cameras[0];
+  const card = el("article", "card");
+  const body = el("div", "card-body");
+  const heading = el("strong");
+  const link = el("a", "", room.name);
+  link.href = `#/room/${room.id}`;
+  heading.append(link);
+  body.append(heading, el("div", "", `${cameras.length} camera${cameras.length === 1 ? "" : "s"}`));
+  if (general) {
+    body.append(el("div", "", general.general_view
+      ? `General view: ${displayName(general)}`
+      : `${displayName(general)} (no general view set)`));
+    card.append(previewElement(general), body);
+  } else {
+    card.append(previewBlock("No cameras in this room yet."), body);
+  }
+  return card;
+}
+
+function renderRooms() {
+  view.append(el("h2", "", "Rooms"));
+  if (layout.rooms.length === 0) {
+    view.append(el("p", "muted", "No rooms yet. Add rooms in the admin panel."));
+  } else {
+    const grid = el("div", "grid");
+    for (const room of layout.rooms) grid.append(roomCard(room));
+    view.append(grid);
+  }
+  const loose = layout.cameras.filter((c) => roomById(c.room_id) === null);
+  if (loose.length > 0) {
+    view.append(el("h2", "", "Not in a room"), cameraGrid(loose));
+  }
+}
+
+function renderRoom(id) {
+  const back = el("a", "back", "← Rooms");
+  back.href = "#/rooms";
+  view.append(back);
+  const room = roomById(id);
+  if (!room) {
+    view.append(el("p", "muted", "That room no longer exists."));
+    return;
+  }
+  view.append(el("h2", "", room.name));
+  const cameras = layout.cameras.filter((c) => c.room_id === room.id);
+  if (cameras.length === 0) {
+    view.append(el("p", "muted", "No cameras in this room yet. Place a camera in it from its menu or in the admin panel."));
+  } else {
+    view.append(cameraGrid(cameras));
+  }
+}
+
+function clipElement(guardId, segment) {
+  const box = el("div", segment.motion_events > 0 ? "clip motion" : "clip");
+  const seconds = Math.round(segment.ended_at - segment.started_at);
+  const motionPart = segment.motion_events > 0 ? ` · motion ${segment.motion_events}` : "";
+  box.append(el("div", "meta",
+    `${new Date(segment.started_at * 1000).toLocaleString()} · ${seconds} s · ${(segment.size_bytes / 1024).toFixed(0)} KB${motionPart}`));
+  const video = el("video");
+  video.controls = true;
+  video.preload = "none";
+  video.src = `/guards/${encodeURIComponent(guardId)}/segments/${segment.id}/video`;
+  box.append(video);
+  return box;
+}
+
+function motionContent(guardId, segments, events, onlyMotion) {
+  const fragment = document.createDocumentFragment();
+  fragment.append(el("h2", "", `Motion events (${events.length})`));
+  if (events.length === 0) {
+    fragment.append(el("p", "muted", "No motion events yet."));
+  } else {
+    const list = el("div", "events");
+    for (const event of events.slice().reverse().slice(0, 50)) {
+      const seconds = Math.max(1, Math.round(event.ended_at - event.started_at));
+      list.append(el("div", "", `${new Date(event.started_at * 1000).toLocaleString()} · score ${event.score.toFixed(2)} · ${seconds} s`));
+    }
+    fragment.append(list);
+  }
+  fragment.append(el("h2", "", "Clips"));
+  const clips = segments.filter((s) => !onlyMotion || s.motion_events > 0).slice().reverse();
+  if (clips.length === 0) {
+    fragment.append(el("p", "muted", onlyMotion ? "No clips with motion yet." : "No footage yet."));
+  }
+  for (const segment of clips) fragment.append(clipElement(guardId, segment));
+  return fragment;
+}
+
+async function renderMotion(guardId) {
+  const back = el("a", "back", "← Rooms");
+  back.href = "#/rooms";
+  view.append(back);
+  const cam = camera(guardId);
+  if (!cam) {
+    view.append(el("p", "muted", "Unknown camera."));
+    return;
+  }
+  view.append(el("h2", "", `Motion: ${displayName(cam)}`));
+  view.append(el("div", "muted", `${roomLabel(cam)} · ${SENSITIVITY_LABELS[cam.motion_sensitivity] || "Medium"} sensitivity`));
+
+  const token = ++motionToken;
+  const toggle = el("label", "toggle");
+  const onlyMotion = el("input");
+  onlyMotion.type = "checkbox";
+  onlyMotion.checked = true;
+  toggle.append(onlyMotion, " Only clips with motion");
+  const list = el("div", "", "Loading…");
+  view.append(toggle, list);
+
+  const path = encodeURIComponent(guardId);
+  let segments;
+  let events;
+  try {
+    [segments, events] = await Promise.all([
+      api("GET", `/guards/${path}/segments`),
+      api("GET", `/guards/${path}/events`),
+    ]);
+  } catch (error) {
+    if (token !== motionToken) return;
+    list.textContent = error.status === 401 ? "Log in to the admin panel to see the motion list. " : error.message;
+    if (error.status === 401) list.append(el("a", "", "Open the admin panel"));
+    if (error.status === 401) list.lastChild.href = "/admin";
+    return;
+  }
+  if (token !== motionToken) return;
+  const draw = () => {
+    list.textContent = "";
+    list.append(motionContent(guardId, segments, events, onlyMotion.checked));
+  };
+  onlyMotion.addEventListener("change", draw);
+  draw();
+}
+
+function renderPage() {
+  const current = route();
+  if (!layout) {
+    view.textContent = "Loading…";
+    return;
+  }
+  view.textContent = "";
+  if (current.name === "rooms") {
+    renderRooms();
+  } else if (current.name === "room") {
+    renderRoom(current.id);
+  } else {
+    renderMotion(current.guard);
+  }
+  if (current.name !== "motion" && openMenuFor) openMenu(openMenuFor, true);
+}
+
+// Layout polling. Only a real change rebuilds the page, so an open menu keeps its place.
+
+function layoutKeyOf(data) {
+  return JSON.stringify({
+    rooms: data.rooms,
+    cameras: data.cameras.map((c) => ({
+      guard_id: c.guard_id,
+      label: c.label,
+      room_id: c.room_id,
+      general_view: c.general_view,
+      motion_sensitivity: c.motion_sensitivity,
+      recording: c.recording,
+      hasSnapshot: c.snapshot_at !== null,
+      online: isOnline(c),
+    })),
+  });
+}
+
+async function loadLayout(force = false) {
+  try {
+    const next = await api("GET", "/layout");
+    const key = layoutKeyOf(next);
+    const changed = force || key !== layoutKey;
+    layout = next;
+    layoutKey = key;
+    setNotice("");
+    $("updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    if (changed) renderPage();
+  } catch (error) {
+    if (error.status === 401) {
+      showLoginNeeded();
+    } else {
+      setNotice(error.message, true);
+    }
+  }
+}
+
+window.addEventListener("hashchange", () => {
+  closeMenu();
+  renderPage();
+});
+
+renderPage();
+loadLayout();
+setInterval(() => loadLayout(), LAYOUT_POLL_MS);
+setInterval(refreshSnapshots, SNAPSHOT_POLL_MS);
 </script>
 </body>
 </html>
