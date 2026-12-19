@@ -244,6 +244,9 @@ function buildMenu(cam) {
   const menu = el("div", "menu");
   menu.append(el("h3", "", displayName(cam)));
   menu.append(el("div", "muted", `${roomLabel(cam)} · ${SENSITIVITY_LABELS[cam.motion_sensitivity] || "Medium"} sensitivity`));
+  if (cam.recording !== null && cam.recording !== cam.desired_recording) {
+    menu.append(el("div", "notice alert", "Waiting for the phone to apply the recording change."));
+  }
   menu.append(menuMode === "setup" ? buildSetupForm(cam) : buildActions(cam));
   menu.append(el("div", "notice", menuNotice));
   return menu;
@@ -309,7 +312,45 @@ function buildActions(cam) {
   });
   sensitivityLabel.append(sensitivity);
 
-  box.append(row, sensitivityLabel);
+  const controls = el("div", "row");
+  const pause = el("button", "secondary", cam.desired_recording ? "Pause recording" : "Resume recording");
+  pause.addEventListener("click", async () => {
+    try {
+      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/control`, {
+        recording: !cam.desired_recording,
+        resolution: cam.desired_resolution,
+      });
+      menuNotice = cam.desired_recording
+        ? "Recording pauses within about 30 seconds."
+        : "Recording resumes within about 30 seconds.";
+    } catch (error) {
+      menuNotice = error.message;
+    }
+    await loadLayout(true);
+  });
+  controls.append(pause);
+
+  const resolutionLabel = el("label", "", "Recording size");
+  const resolution = el("select");
+  for (const [value, text] of [["", "Keep the current size"], ["SD", "480p"], ["HD", "720p"], ["FULL_HD", "1080p"]]) {
+    resolution.append(optionOf(value, text));
+  }
+  resolution.value = cam.desired_resolution || "";
+  resolution.addEventListener("change", async () => {
+    try {
+      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/control`, {
+        recording: cam.desired_recording,
+        resolution: resolution.value === "" ? null : resolution.value,
+      });
+      menuNotice = "Recording size changes within about 30 seconds.";
+    } catch (error) {
+      menuNotice = error.message;
+    }
+    await loadLayout(true);
+  });
+  resolutionLabel.append(resolution);
+
+  box.append(row, controls, resolutionLabel, sensitivityLabel);
   return box;
 }
 
@@ -567,6 +608,8 @@ function layoutKeyOf(data) {
       general_view: c.general_view,
       motion_sensitivity: c.motion_sensitivity,
       recording: c.recording,
+      desired_recording: c.desired_recording,
+      desired_resolution: c.desired_resolution,
       hasSnapshot: c.snapshot_at !== null,
       online: isOnline(c),
     })),

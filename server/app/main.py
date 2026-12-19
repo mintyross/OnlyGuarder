@@ -140,6 +140,12 @@ class SensitivityRequest(BaseModel):
     motion_sensitivity: MotionSensitivityLevel
 
 
+class ControlRequest(BaseModel):
+    recording: bool
+    # None keeps the phone's current recording size
+    resolution: Optional[Literal["SD", "HD", "FULL_HD"]] = None
+
+
 class MovementEvent(BaseModel):
     started_at: float
     ended_at: float
@@ -284,6 +290,11 @@ def create_app(
         setup.execute("ALTER TABLE devices ADD COLUMN room_id INTEGER")
     if "general_view" not in device_columns:
         setup.execute("ALTER TABLE devices ADD COLUMN general_view INTEGER NOT NULL DEFAULT 0")
+    # What the owner asked for on the phone. The phone reads it from the heartbeat reply and applies it.
+    if "desired_recording" not in device_columns:
+        setup.execute("ALTER TABLE devices ADD COLUMN desired_recording INTEGER NOT NULL DEFAULT 1")
+    if "desired_resolution" not in device_columns:
+        setup.execute("ALTER TABLE devices ADD COLUMN desired_resolution TEXT")
     setup.commit()
     setup.close()
 
@@ -601,6 +612,18 @@ def create_app(
             "general_view": body.general_view,
         }
 
+    @app.put("/admin/guards/{guard_id}/control", dependencies=[Depends(require_session)])
+    def admin_control(guard_id: str, body: ControlRequest):
+        validate_guard_id(guard_id)
+        with connect() as db:
+            cursor = db.execute(
+                "UPDATE devices SET desired_recording = ?, desired_resolution = ? WHERE guard_id = ?",
+                (int(body.recording), body.resolution, guard_id),
+            )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="unknown guard")
+        return {"recording": body.recording, "resolution": body.resolution}
+
     @app.delete("/admin/guards/{guard_id}", dependencies=[Depends(require_session)])
     def remove_guard(guard_id: str):
         validate_guard_id(guard_id)
@@ -739,11 +762,20 @@ def create_app(
                 (guard_id, time.time(), body.battery, body.queue_size, int(body.recording), int(body.moving)),
             )
             row = db.execute(
-                "SELECT motion_sensitivity FROM devices WHERE guard_id = ?", (guard_id,)
+                "SELECT motion_sensitivity, desired_recording, desired_resolution FROM devices WHERE guard_id = ?",
+                (guard_id,),
             ).fetchone()
         # Each phone gets its own sensitivity, which the admin panel or the phone itself can change
         sensitivity = row[0] if row else DEFAULT_MOTION_SENSITIVITY
-        return {"ok": True, "motion_sensitivity": sensitivity}
+        recording = bool(row[1]) if row else True
+        resolution = row[2] if row else None
+        # The phone applies recording and resolution when they change, so the reply carries the current request
+        return {
+            "ok": True,
+            "motion_sensitivity": sensitivity,
+            "recording": recording,
+            "resolution": resolution,
+        }
 
     @app.put("/guards/{guard_id}/sensitivity")
     def device_sensitivity(
@@ -835,7 +867,7 @@ def create_app(
             rooms = db.execute("SELECT id, name FROM rooms ORDER BY name COLLATE NOCASE").fetchall()
             cameras = db.execute(
                 "SELECT d.guard_id, d.label, d.room_id, d.general_view, h.last_seen, h.recording, "
-                "h.moving, d.motion_sensitivity "
+                "h.moving, d.motion_sensitivity, d.desired_recording, d.desired_resolution "
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
             ).fetchall()
 
@@ -855,6 +887,8 @@ def create_app(
                     "recording": None if c[5] is None else bool(c[5]),
                     "moving": None if c[6] is None else bool(c[6]),
                     "motion_sensitivity": c[7],
+                    "desired_recording": bool(c[8]),
+                    "desired_resolution": c[9],
                     "snapshot_at": snapshot_time(c[0]),
                 }
                 for c in cameras
