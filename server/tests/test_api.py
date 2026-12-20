@@ -199,7 +199,7 @@ def test_admin_page_is_served(anonymous):
 def test_password_is_stored_as_a_hash(tmp_path):
     logged_in(create_app(data_dir=tmp_path, admin_password=ADMIN))
     db = sqlite3.connect(tmp_path / "onlyguarder.sqlite3")
-    stored = db.execute("SELECT value FROM settings WHERE key = 'admin_password_hash'").fetchone()[0]
+    stored = db.execute("SELECT password_hash FROM users WHERE username = 'admin'").fetchone()[0]
     db.close()
     assert stored.startswith("pbkdf2_sha256$")
     assert ADMIN not in stored
@@ -209,7 +209,9 @@ def test_first_start_asks_for_a_setup_code(tmp_path):
     app = create_app(data_dir=tmp_path)
     client = TestClient(app)
     assert app.state.setup_code is not None
-    assert client.get("/admin/status").json() == {"configured": False, "logged_in": False}
+    status = client.get("/admin/status").json()
+    assert status["configured"] is False
+    assert status["logged_in"] is False
 
 
 def test_setup_with_the_code_sets_the_password(tmp_path):
@@ -220,7 +222,11 @@ def test_setup_with_the_code_sets_the_password(tmp_path):
         json={"setup_code": app.state.setup_code, "password": "new-password-123"},
     )
     assert response.status_code == 200
-    assert client.get("/admin/status").json() == {"configured": True, "logged_in": True}
+    status = client.get("/admin/status").json()
+    assert status["configured"] is True
+    assert status["logged_in"] is True
+    assert status["username"] == "admin"
+    assert status["is_admin"] is True
     assert app.state.setup_code is None
 
 

@@ -4,95 +4,156 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>OnlyGuarder viewer</title>
+<title>OnlyGuarder</title>
 <style>
   :root {
-    --bg: #0e1116;
-    --card: #171b22;
-    --line: #2a303a;
-    --field: #0b0d11;
+    --bg: #0d1015;
+    --surface: #151a21;
+    --card: #1a2028;
+    --line: #2a313c;
+    --field: #0b0e13;
     --text: #e8ebf0;
-    --muted: #9aa3ae;
-    --accent: #2e6fd8;
-    --secondary: #3a414d;
+    --muted: #98a2ae;
+    --accent: #3b7de0;
+    --secondary: #2a323d;
     --live: #43a047;
-    --offline: #9e9e9e;
+    --offline: #7d8590;
     --alert: #ff8a80;
+    --radius: 10px;
   }
-  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; }
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 1.1rem; margin: 0; margin-right: auto; }
-  header a { color: var(--muted); text-decoration: none; font-size: .9rem; }
-  header a:hover { color: var(--text); }
-  main { padding: 16px; }
-  h2 { font-size: .95rem; font-weight: 600; color: var(--muted); margin: 24px 0 10px; }
-  h2:first-child { margin-top: 8px; }
-  .back { color: var(--muted); font-size: .9rem; text-decoration: none; }
-  .back:hover { color: var(--text); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-  .card-body { padding: 10px 12px; font-size: .85rem; color: var(--muted); }
-  .card-body strong { display: block; color: var(--text); font-size: .95rem; margin-bottom: 2px; }
-  .card-body a { color: var(--text); text-decoration: none; }
-  .card-body a:hover { text-decoration: underline; }
-  .preview { position: relative; aspect-ratio: 4 / 3; background: #000; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.4; }
+  a { color: var(--text); }
+  h1, h2, h3 { margin: 0; font-weight: 600; }
+  h2 { font-size: 1.05rem; margin: 22px 0 10px; }
+  h2:first-child { margin-top: 0; }
+
+  header { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 16px; }
+  .brand { font-weight: 700; font-size: 1rem; margin-right: 8px; }
+  nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  nav a { padding: 6px 10px; border-radius: 6px; text-decoration: none; color: var(--muted); }
+  nav a:hover { color: var(--text); background: var(--secondary); }
+  nav a.current { color: var(--text); background: var(--secondary); }
+  .session { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: .85rem; color: var(--muted); flex-wrap: wrap; }
+
+  main { padding: 16px; max-width: 1200px; margin: 0 auto; }
+  .status { min-height: 1.3em; color: var(--muted); font-size: .85rem; margin-bottom: 8px; }
+  .status.alert { color: var(--alert); }
+  .muted { color: var(--muted); font-size: .9rem; }
+  .crumb { display: inline-block; margin-bottom: 8px; color: var(--muted); text-decoration: none; font-size: .9rem; }
+  .crumb:hover { color: var(--text); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
+  .card-body { padding: 10px 12px 12px; font-size: .86rem; color: var(--muted); display: grid; gap: 2px; }
+  .card-body strong { color: var(--text); font-size: .95rem; font-weight: 600; }
+  .card-body .warn { color: var(--alert); }
+
+  .preview { position: relative; aspect-ratio: 4 / 3; background: #000; overflow: hidden; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
   .preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
-  .preview .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 12px; text-align: center; color: var(--muted); font-size: .9rem; }
-  .preview.menu-open { aspect-ratio: auto; min-height: 380px; }
-  .badge { position: absolute; top: 8px; right: 8px; padding: 2px 8px; border-radius: 10px; background: rgba(0, 0, 0, .6); font-size: .75rem; }
+  .preview .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; text-align: center; color: var(--muted); font-size: .88rem; }
+  .badge { position: absolute; top: 8px; right: 8px; padding: 2px 9px; border-radius: 12px; background: rgba(0, 0, 0, .65); font-size: .75rem; pointer-events: none; }
   .badge::before { content: "● "; color: var(--offline); }
   .badge.live::before { color: var(--live); }
-  .menu { position: absolute; inset: 0; overflow: auto; padding: 12px; background: rgba(8, 10, 14, .94); display: flex; flex-direction: column; gap: 10px; cursor: default; user-select: text; -webkit-user-select: text; }
-  .menu h3 { margin: 0; font-size: .95rem; }
-  .menu label { display: block; font-size: .8rem; color: var(--muted); }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; }
-  input, select, button, .button { font: inherit; font-size: .9rem; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; box-sizing: border-box; }
-  input[type="text"], select, .menu input[type="text"] { width: 100%; }
-  input[type="checkbox"] { width: auto; }
-  button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; }
-  button.secondary { background: var(--secondary); border-color: var(--secondary); }
+
+  .sheet { position: absolute; inset: 0; background: rgba(8, 10, 14, .96); padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 8px; cursor: default; user-select: text; -webkit-user-select: text; }
+  .sheet h3 { font-size: .95rem; }
+  .sheet .btn { width: 100%; text-align: left; }
+
+  button, .btn, input, select { font: inherit; font-size: .92rem; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 8px 12px; }
+  button, .btn { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; text-decoration: none; display: inline-block; }
+  button.secondary, .btn.secondary { background: var(--secondary); border-color: var(--secondary); }
+  button.danger { background: #8e2b2b; border-color: #8e2b2b; }
+  button.small { padding: 4px 9px; font-size: .84rem; }
   button:disabled { opacity: .5; cursor: default; }
-  .toggle { display: flex; align-items: center; gap: 8px; font-size: .9rem; color: var(--muted); margin: 8px 0; }
-  .muted { color: var(--muted); font-size: .85rem; }
-  .notice { min-height: 1.2em; color: var(--muted); font-size: .85rem; }
-  .notice.alert { color: var(--alert); }
-  .notice a { color: var(--text); }
-  .events { display: grid; gap: 4px; font-size: .9rem; margin: 8px 0 16px; }
-  .clip { margin: 12px 0; padding-left: 10px; border-left: 4px solid var(--line); }
-  .clip.motion { border-left-color: #e53935; }
-  .clip video { display: block; width: 100%; max-width: 720px; background: #000; }
-  .clip .meta { font-size: .85rem; color: var(--muted); margin-bottom: 4px; }
+  input[type="text"], input[type="password"], select { width: 100%; }
+  input[type="checkbox"] { width: auto; }
+  label { display: block; font-size: .85rem; color: var(--muted); }
+  .field { display: grid; gap: 4px; margin-bottom: 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 14px; }
+  .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .segmented button { background: var(--field); border: 0; border-radius: 0; color: var(--muted); padding: 7px 12px; }
+  .segmented button.on { background: var(--accent); color: #fff; }
+
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
+  .live-frame { position: relative; width: 100%; max-width: 760px; aspect-ratio: 4 / 3; background: #000; border-radius: var(--radius); overflow: hidden; }
+  .live-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stat span { display: block; color: var(--muted); font-size: .78rem; }
+
+  .player { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; margin-bottom: 14px; }
+  .player video { display: block; width: 100%; max-height: 62vh; background: #000; border-radius: 6px; }
+  .player .caption { font-size: .88rem; color: var(--muted); margin: 8px 0; }
+
+  .event-list { display: grid; gap: 6px; }
+  .event { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; cursor: pointer; text-align: left; color: var(--text); font: inherit; width: 100%; }
+  .event:hover { border-color: var(--accent); }
+  .event .when { font-weight: 600; }
+  .event .meta { color: var(--muted); font-size: .86rem; }
+  .event-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 10px; }
+  .event-grid .event { flex-direction: column; align-items: flex-start; }
+
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 500; font-size: .82rem; }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .checks label { color: var(--text); display: inline-flex; gap: 6px; align-items: center; }
+
+  .login { max-width: 360px; margin: 40px auto; }
+  .login form { display: grid; gap: 10px; }
+  .login input { width: 100%; }
+
+  .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: flex; align-items: flex-end; justify-content: center; z-index: 20; }
+  .overlay .panel { width: min(100%, 520px); margin: 0 0 0 0; border-radius: 14px 14px 0 0; max-height: 80vh; overflow: auto; }
 </style>
 </head>
 <body>
 <header>
-  <h1>OnlyGuarder</h1>
-  <a href="#/rooms">Rooms</a>
-  <a href="/admin">Admin panel</a>
-  <span id="updated" class="muted"></span>
+  <div class="bar">
+    <span class="brand">OnlyGuarder</span>
+    <nav id="nav" hidden>
+      <a href="#/rooms" data-route="rooms">Rooms</a>
+      <a href="#/motion" data-route="motion">Motion</a>
+      <a href="#/admin" data-route="admin" id="nav-admin" hidden>Admin</a>
+      <a href="/admin">Server panel</a>
+    </nav>
+    <div class="session" id="session" hidden>
+      <span id="session-text"></span>
+      <button class="secondary small" id="extend">Extend</button>
+      <button class="secondary small" id="logout">Log out</button>
+    </div>
+  </div>
 </header>
 <main>
-  <div id="notice" class="notice"></div>
+  <div id="status" class="status"></div>
   <div id="view">Loading…</div>
 </main>
+
 <script>
 const CLICK_DELAY_MS = 300;
-const ONLINE_WINDOW_S = 60;
 const LAYOUT_POLL_MS = 10000;
 const SNAPSHOT_POLL_MS = 2000;
+const SESSION_TICK_MS = 30000;
 const SENSITIVITY_LABELS = { low: "Low", medium: "Medium", high: "High", maximum: "Maximum" };
+const RESOLUTION_LABELS = { "": "Keep the current size", SD: "480p", HD: "720p", FULL_HD: "1080p" };
+const PRE_ROLL_S = 2;
 
 const $ = (id) => document.getElementById(id);
 const view = $("view");
-const notice = $("notice");
+const statusLine = $("status");
 
+let me = null;               // { username, is_admin } once logged in
+let sessionEndsAt = 0;       // milliseconds
 let layout = null;
 let layoutKey = "";
+let lastMotionKey = "";
 let clickTimer = null;
-let openMenuFor = null;
-let menuNotice = "";
-let menuMode = "actions";
-let motionToken = 0;
+let menuGuard = null;        // camera whose double-tap sheet is open
+let renderToken = 0;
+let eventMode = localStorage.getItem("eventMode") || "details";
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -101,16 +162,22 @@ function el(tag, className, text) {
   return node;
 }
 
-function setNotice(text, isAlert = false) {
-  notice.textContent = text;
-  notice.className = isAlert ? "notice alert" : "notice";
+function button(text, className, onClick) {
+  const node = el("button", className || "", text);
+  node.type = "button";
+  node.addEventListener("click", onClick);
+  return node;
 }
 
-function showLoginNeeded() {
-  notice.textContent = "Log in to the admin panel to see the cameras. ";
-  notice.className = "notice alert";
-  notice.append(el("a", "", "Open the admin panel"));
-  notice.lastChild.href = "/admin";
+function option(value, text) {
+  const node = el("option", "", text);
+  node.value = value;
+  return node;
+}
+
+function setStatus(text, isAlert = false) {
+  statusLine.textContent = text;
+  statusLine.className = isAlert ? "status alert" : "status";
 }
 
 async function api(method, path, body) {
@@ -130,337 +197,161 @@ async function api(method, path, body) {
   return data;
 }
 
-function route() {
-  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  if (parts[0] === "room" && parts[1]) return { name: "room", id: Number(parts[1]) };
-  if (parts[0] === "motion" && parts[1]) return { name: "motion", guard: parts[1] };
-  return { name: "rooms" };
+function isAdmin() {
+  return Boolean(me && me.is_admin);
 }
 
-function camera(guardId) {
-  return layout ? layout.cameras.find((c) => c.guard_id === guardId) || null : null;
+function camera(guard) {
+  return layout ? layout.cameras.find((c) => c.guard_id === guard) || null : null;
 }
 
 function roomById(id) {
   return layout ? layout.rooms.find((r) => r.id === id) || null : null;
 }
 
-function displayName(cam) {
+function camerasOfRoom(roomId) {
+  return layout ? layout.cameras.filter((c) => c.room_id === roomId) : [];
+}
+
+function nameOf(cam) {
   return cam.label || cam.guard_id;
 }
 
-function roomLabel(cam) {
-  const room = roomById(cam.room_id);
-  return room ? room.name : "Not in a room";
+function roomNameOf(cam) {
+  const room = cam.room_id === null ? null : roomById(cam.room_id);
+  return room ? room.name : "No room";
 }
 
-function isOnline(cam) {
-  return cam.last_seen !== null && Date.now() / 1000 - cam.last_seen < ONLINE_WINDOW_S;
+function sensitivityOf(cam) {
+  return SENSITIVITY_LABELS[cam.motion_sensitivity] || "Medium";
 }
 
-function snapshotUrl(guardId) {
-  return `/guards/${encodeURIComponent(guardId)}/snapshot?t=${Date.now()}`;
+function timeText(seconds) {
+  return new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" });
+}
+
+function durationText(seconds) {
+  const total = Math.max(1, Math.round(seconds));
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return minutes ? `${minutes} min ${rest} s` : `${rest} s`;
+}
+
+function snapshotUrl(guard) {
+  return `/guards/${encodeURIComponent(guard)}/snapshot?t=${Date.now()}`;
 }
 
 function refreshSnapshots() {
-  for (const img of document.querySelectorAll("img[data-guard]")) {
+  // Only pictures on the open page are refreshed, so no camera is polled for a page nobody is looking at
+  for (const img of view.querySelectorAll("img[data-guard]")) {
     if (img.dataset.busy === "1") continue;
     img.dataset.busy = "1";
     img.src = snapshotUrl(img.dataset.guard);
   }
 }
 
-// Preview: one click opens the motion list, a double click opens the action menu over it
+function isOnline(cam) {
+  return Boolean(cam.online);
+}
 
-function previewElement(cam) {
-  const preview = el("div", "preview");
-  preview.dataset.guard = cam.guard_id;
-  if (cam.snapshot_at !== null) {
-    const img = el("img");
-    img.alt = `${displayName(cam)} live preview`;
-    img.dataset.guard = cam.guard_id;
-    img.dataset.busy = "1";
-    img.onload = () => { img.dataset.busy = "0"; };
-    img.onerror = () => { img.dataset.busy = "0"; };
-    img.src = snapshotUrl(cam.guard_id);
-    preview.append(img);
-  } else {
-    preview.append(el("div", "empty", "Waiting for the first picture from this camera."));
+// Camera pictures
+
+function snapshotNode(cam, alt) {
+  if (cam.snapshot_at === null) {
+    return el("div", "empty", "Waiting for the first picture from this camera.");
   }
-  preview.append(el("span", isOnline(cam) ? "badge live" : "badge", isOnline(cam) ? "Live" : "Offline"));
-  attachGestures(preview, cam.guard_id);
-  return preview;
+  const img = el("img");
+  img.alt = alt;
+  img.dataset.guard = cam.guard_id;
+  img.dataset.busy = "1";
+  img.onload = () => { img.dataset.busy = "0"; };
+  img.onerror = () => { img.dataset.busy = "0"; };
+  img.src = snapshotUrl(cam.guard_id);
+  return img;
 }
 
-function attachGestures(preview, guardId) {
-  preview.addEventListener("click", (event) => {
-    if (event.target.closest(".menu")) return;
-    clearTimeout(clickTimer);
-    clickTimer = setTimeout(() => { location.hash = `#/motion/${guardId}`; }, CLICK_DELAY_MS);
-  });
-  preview.addEventListener("dblclick", (event) => {
-    if (event.target.closest(".menu")) return;
-    clearTimeout(clickTimer);
-    openMenu(guardId);
-  });
-}
-
-// Action menu
-
-function removeMenus() {
-  for (const menu of document.querySelectorAll(".menu")) menu.parentElement.classList.remove("menu-open");
-  for (const menu of document.querySelectorAll(".menu")) menu.remove();
-}
-
-function closeMenu() {
-  removeMenus();
-  openMenuFor = null;
-  menuNotice = "";
-  menuMode = "actions";
-}
-
-function openMenu(guardId, keepState = false) {
-  removeMenus();
-  const cam = camera(guardId);
-  const preview = view.querySelector(`.preview[data-guard="${guardId}"]`);
-  if (!cam || !preview) {
-    closeMenu();
-    return;
-  }
-  if (!keepState) {
-    menuNotice = "";
-    menuMode = "actions";
-  }
-  openMenuFor = guardId;
-  preview.classList.add("menu-open");
-  preview.append(buildMenu(cam));
-}
-
-function refreshMenu() {
-  if (openMenuFor) openMenu(openMenuFor, true);
-}
-
-function buildMenu(cam) {
-  const menu = el("div", "menu");
-  menu.append(el("h3", "", displayName(cam)));
-  menu.append(el("div", "muted", `${roomLabel(cam)} · ${SENSITIVITY_LABELS[cam.motion_sensitivity] || "Medium"} sensitivity`));
-  if (cam.recording !== null && cam.recording !== cam.desired_recording) {
-    menu.append(el("div", "notice alert", "Waiting for the phone to apply the recording change."));
-  }
-  menu.append(menuMode === "setup" ? buildSetupForm(cam) : buildActions(cam));
-  menu.append(el("div", "notice", menuNotice));
-  return menu;
-}
-
-function buildActions(cam) {
-  const box = el("div");
-  const row = el("div", "row");
-
-  const motion = el("button", "", "Motion list");
-  motion.addEventListener("click", () => {
-    closeMenu();
-    location.hash = `#/motion/${cam.guard_id}`;
-  });
-
-  const close = el("button", "secondary", "Close");
-  close.addEventListener("click", closeMenu);
-
-  row.append(motion);
-  if (cam.room_id !== null && !cam.general_view) {
-    const general = el("button", "secondary", "Set as general view");
-    general.addEventListener("click", async () => {
-      try {
-        await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/setup`, {
-          label: cam.label,
-          room_id: cam.room_id,
-          general_view: true,
-        });
-        menuNotice = `${displayName(cam)} is now the general view of ${roomLabel(cam)}.`;
-      } catch (error) {
-        menuNotice = error.message;
-      }
-      await loadLayout(true);
-    });
-    row.append(general);
-  }
-  const setup = el("button", "secondary", "Camera setup");
-  setup.addEventListener("click", () => {
-    menuMode = "setup";
-    menuNotice = "";
-    refreshMenu();
-  });
-  row.append(setup, close);
-
-  const sensitivityLabel = el("label", "", "Motion sensitivity");
-  const sensitivity = el("select");
-  for (const [value, text] of Object.entries(SENSITIVITY_LABELS)) {
-    const option = el("option", "", text);
-    option.value = value;
-    sensitivity.append(option);
-  }
-  sensitivity.value = cam.motion_sensitivity;
-  sensitivity.addEventListener("change", async () => {
-    try {
-      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/sensitivity`, {
-        motion_sensitivity: sensitivity.value,
-      });
-      menuNotice = `Sensitivity set to ${SENSITIVITY_LABELS[sensitivity.value]}. The phone applies it within about 30 seconds.`;
-    } catch (error) {
-      menuNotice = error.message;
-    }
-    await loadLayout(true);
-  });
-  sensitivityLabel.append(sensitivity);
-
-  const controls = el("div", "row");
-  const pause = el("button", "secondary", cam.desired_recording ? "Pause recording" : "Resume recording");
-  pause.addEventListener("click", async () => {
-    try {
-      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/control`, {
-        recording: !cam.desired_recording,
-        resolution: cam.desired_resolution,
-      });
-      menuNotice = cam.desired_recording
-        ? "Recording pauses within about 30 seconds."
-        : "Recording resumes within about 30 seconds.";
-    } catch (error) {
-      menuNotice = error.message;
-    }
-    await loadLayout(true);
-  });
-  controls.append(pause);
-
-  const resolutionLabel = el("label", "", "Recording size");
-  const resolution = el("select");
-  for (const [value, text] of [["", "Keep the current size"], ["SD", "480p"], ["HD", "720p"], ["FULL_HD", "1080p"]]) {
-    resolution.append(optionOf(value, text));
-  }
-  resolution.value = cam.desired_resolution || "";
-  resolution.addEventListener("change", async () => {
-    try {
-      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/control`, {
-        recording: cam.desired_recording,
-        resolution: resolution.value === "" ? null : resolution.value,
-      });
-      menuNotice = "Recording size changes within about 30 seconds.";
-    } catch (error) {
-      menuNotice = error.message;
-    }
-    await loadLayout(true);
-  });
-  resolutionLabel.append(resolution);
-
-  box.append(row, controls, resolutionLabel, sensitivityLabel);
-  return box;
-}
-
-function optionOf(value, text) {
-  const option = el("option", "", text);
-  option.value = value;
-  return option;
-}
-
-function buildSetupForm(cam) {
-  const form = el("div");
-
-  const labelField = el("label", "", "Label");
-  const labelInput = el("input");
-  labelInput.type = "text";
-  labelInput.maxLength = 40;
-  labelInput.placeholder = "Gate camera";
-  labelInput.value = cam.label || "";
-  labelField.append(labelInput);
-
-  const roomField = el("label", "", "Room");
-  const roomSelect = el("select");
-  roomSelect.append(optionOf("", "Not in a room"));
-  for (const room of layout.rooms) roomSelect.append(optionOf(String(room.id), room.name));
-  roomSelect.value = cam.room_id === null ? "" : String(cam.room_id);
-  roomField.append(roomSelect);
-
-  const viewField = el("label", "toggle");
-  const generalBox = el("input");
-  generalBox.type = "checkbox";
-  generalBox.checked = Boolean(cam.general_view);
-  viewField.append(generalBox, " General view of its room");
-
-  const syncGeneral = () => {
-    generalBox.disabled = roomSelect.value === "";
-    if (generalBox.disabled) generalBox.checked = false;
-  };
-  roomSelect.addEventListener("change", syncGeneral);
-  syncGeneral();
-
-  const row = el("div", "row");
-  const save = el("button", "", "Save");
-  save.addEventListener("click", async () => {
-    try {
-      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/setup`, {
-        label: labelInput.value.trim(),
-        room_id: roomSelect.value === "" ? null : Number(roomSelect.value),
-        general_view: generalBox.checked,
-      });
-      menuMode = "actions";
-      menuNotice = "Saved.";
-    } catch (error) {
-      menuNotice = error.message;
-    }
-    await loadLayout(true);
-  });
-  const back = el("button", "secondary", "Back");
-  back.addEventListener("click", () => {
-    menuMode = "actions";
-    menuNotice = "";
-    refreshMenu();
-  });
-  row.append(save, back);
-
-  form.append(labelField, roomField, viewField, row);
-  return form;
-}
-
-// Pages
-
-function previewBlock(text) {
+function preview(cam) {
   const box = el("div", "preview");
-  box.append(el("div", "empty", text));
+  box.dataset.guard = cam.guard_id;
+  box.append(isOnline(cam) ? snapshotNode(cam, `${nameOf(cam)} picture`) : el("div", "empty", "This camera is offline."));
+  box.append(el("span", isOnline(cam) ? "badge live" : "badge", isOnline(cam) ? "Live" : "Offline"));
+  // One click opens the camera's motion list, a double click opens the camera sheet
+  box.addEventListener("click", (event) => {
+    if (event.target.closest(".sheet")) return;
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => { location.hash = `#/camera/${encodeURIComponent(cam.guard_id)}`; }, CLICK_DELAY_MS);
+  });
+  box.addEventListener("dblclick", (event) => {
+    if (event.target.closest(".sheet")) return;
+    clearTimeout(clickTimer);
+    openSheet(cam.guard_id);
+  });
   return box;
 }
 
 function cameraCard(cam) {
   const card = el("article", "card");
   const body = el("div", "card-body");
-  body.append(
-    el("strong", "", displayName(cam)),
-    el("div", "", `${roomLabel(cam)} · ${SENSITIVITY_LABELS[cam.motion_sensitivity] || "Medium"} sensitivity`),
-  );
-  card.append(previewElement(cam), body);
+  const title = el("strong", "", nameOf(cam));
+  body.append(title, el("span", "", `${roomNameOf(cam)} · ${sensitivityOf(cam)} sensitivity`));
+  if (!isOnline(cam)) body.append(el("span", "warn", "Offline"));
+  card.append(preview(cam), body);
   return card;
 }
 
-function cameraGrid(cameras) {
-  const grid = el("div", "grid");
-  for (const cam of cameras) grid.append(cameraCard(cam));
-  return grid;
+// Double-tap sheet: a fixed-size panel over the picture, with the same buttons in every case
+
+function openSheet(guard) {
+  closeSheet();
+  const cam = camera(guard);
+  const box = view.querySelector(`.preview[data-guard="${CSS.escape(guard)}"]`);
+  if (!cam || !box) return;
+  menuGuard = guard;
+  const sheet = el("div", "sheet");
+  sheet.append(el("h3", "", nameOf(cam)));
+  sheet.append(el("span", "muted", `${roomNameOf(cam)} · ${isOnline(cam) ? "online" : "offline"}`));
+  sheet.append(button("Live view and controls", "btn", () => { closeSheet(); location.hash = `#/control/${encodeURIComponent(guard)}`; }));
+  sheet.append(button("Motion events and footage", "btn secondary", () => { closeSheet(); location.hash = `#/camera/${encodeURIComponent(guard)}`; }));
+  sheet.append(button("Close", "btn secondary", closeSheet));
+  box.append(sheet);
+}
+
+function closeSheet() {
+  for (const sheet of view.querySelectorAll(".sheet")) sheet.remove();
+  menuGuard = null;
+}
+
+// Rooms
+
+function roomPicture(room) {
+  // The general view is shown while it is online. Otherwise the first online camera of the room takes its place.
+  const cameras = camerasOfRoom(room.id);
+  const general = cameras.find((c) => c.general_view) || null;
+  if (general && isOnline(general)) return { cam: general, note: null };
+  const fallback = cameras.find((c) => isOnline(c)) || null;
+  if (!fallback) return { cam: null, note: "No camera of this room is online right now." };
+  return {
+    cam: fallback,
+    note: general ? `General view (${nameOf(general)}) is offline, showing ${nameOf(fallback)}.` : null,
+  };
 }
 
 function roomCard(room) {
-  const cameras = layout.cameras.filter((c) => c.room_id === room.id);
-  const general = cameras.find((c) => c.general_view) || cameras[0];
+  const cameras = camerasOfRoom(room.id);
+  const picture = roomPicture(room);
   const card = el("article", "card");
   const body = el("div", "card-body");
-  const heading = el("strong");
   const link = el("a", "", room.name);
   link.href = `#/room/${room.id}`;
-  heading.append(link);
-  body.append(heading, el("div", "", `${cameras.length} camera${cameras.length === 1 ? "" : "s"}`));
-  if (general) {
-    body.append(el("div", "", general.general_view
-      ? `General view: ${displayName(general)}`
-      : `${displayName(general)} (no general view set)`));
-    card.append(previewElement(general), body);
+  body.append(el("strong"), el("span", "", `${cameras.length} camera${cameras.length === 1 ? "" : "s"}`));
+  body.querySelector("strong").append(link);
+  if (picture.note) body.append(el("span", "warn", picture.note));
+  if (picture.cam) {
+    card.append(preview(picture.cam), body);
   } else {
-    card.append(previewBlock("No cameras in this room yet."), body);
+    const box = el("div", "preview");
+    box.append(el("div", "empty", picture.note));
+    card.append(box, body);
   }
   return card;
 }
@@ -468,135 +359,667 @@ function roomCard(room) {
 function renderRooms() {
   view.append(el("h2", "", "Rooms"));
   if (layout.rooms.length === 0) {
-    view.append(el("p", "muted", "No rooms yet. Add rooms in the admin panel."));
+    view.append(el("p", "muted", layout.user.is_admin
+      ? "No rooms yet. Add rooms in the Admin page."
+      : "No rooms are shared with your account yet."));
   } else {
     const grid = el("div", "grid");
     for (const room of layout.rooms) grid.append(roomCard(room));
     view.append(grid);
   }
-  const loose = layout.cameras.filter((c) => roomById(c.room_id) === null);
+  const loose = layout.cameras.filter((c) => c.room_id === null || roomById(c.room_id) === null);
   if (loose.length > 0) {
-    view.append(el("h2", "", "Not in a room"), cameraGrid(loose));
+    view.append(el("h2", "", "Not in a room"));
+    const grid = el("div", "grid");
+    for (const cam of loose) grid.append(cameraCard(cam));
+    view.append(grid);
   }
 }
 
-function renderRoom(id) {
-  const back = el("a", "back", "← Rooms");
+function renderRoom(roomId) {
+  const room = roomById(roomId);
+  const back = el("a", "crumb", "← Rooms");
   back.href = "#/rooms";
   view.append(back);
-  const room = roomById(id);
   if (!room) {
-    view.append(el("p", "muted", "That room no longer exists."));
+    view.append(el("p", "muted", "This room is not available to your account."));
     return;
   }
+  const cameras = camerasOfRoom(room.id);
   view.append(el("h2", "", room.name));
-  const cameras = layout.cameras.filter((c) => c.room_id === room.id);
-  if (cameras.length === 0) {
-    view.append(el("p", "muted", "No cameras in this room yet. Place a camera in it from its menu or in the admin panel."));
-  } else {
-    view.append(cameraGrid(cameras));
-  }
+
+  const tabs = el("div", "toolbar");
+  const segmented = el("div", "segmented");
+  const cameraTab = button("Cameras", "", () => showRoomTab("cameras"));
+  const eventsTab = button("All events", "", () => showRoomTab("events"));
+  segmented.append(cameraTab, eventsTab);
+  tabs.append(segmented);
+  view.append(tabs);
+
+  const content = el("div");
+  view.append(content);
+
+  const showRoomTab = (tab) => {
+    cameraTab.classList.toggle("on", tab === "cameras");
+    eventsTab.classList.toggle("on", tab === "events");
+    content.textContent = "";
+    if (tab === "cameras") {
+      if (cameras.length === 0) {
+        content.append(el("p", "muted", "No cameras in this room yet. Place a camera in it from the Admin page."));
+      } else {
+        const grid = el("div", "grid");
+        for (const cam of cameras) grid.append(cameraCard(cam));
+        content.append(grid);
+      }
+    } else {
+      eventsView(content, cameras, { showCamera: true, title: "Events in this room" });
+    }
+  };
+  showRoomTab("cameras");
 }
 
-function clipElement(guardId, segment) {
-  const box = el("div", segment.motion_events > 0 ? "clip motion" : "clip");
-  const seconds = Math.round(segment.ended_at - segment.started_at);
-  const motionPart = segment.motion_events > 0 ? ` · motion ${segment.motion_events}` : "";
-  box.append(el("div", "meta",
-    `${new Date(segment.started_at * 1000).toLocaleString()} · ${seconds} s · ${(segment.size_bytes / 1024).toFixed(0)} KB${motionPart}`));
+// Motion events and footage
+
+function createPlayer() {
+  const box = el("div", "player");
   const video = el("video");
   video.controls = true;
-  video.preload = "none";
-  video.src = `/guards/${encodeURIComponent(guardId)}/segments/${segment.id}/video`;
-  box.append(video);
-  return box;
+  video.preload = "metadata";
+  const caption = el("div", "caption", "Choose an event or a clip to play it here.");
+  const actions = el("div", "row");
+  box.append(video, caption, actions);
+  return {
+    box,
+    play(guard, segment, offsetSeconds, text) {
+      video.onloadedmetadata = () => {
+        if (offsetSeconds > 0) video.currentTime = offsetSeconds;
+      };
+      video.src = `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/video`;
+      caption.textContent = text;
+      actions.textContent = "";
+      if (isAdmin()) {
+        actions.append(button("Delete this footage", "danger small", async () => {
+          if (!confirm("Delete this footage for good? It cannot be undone.")) return;
+          try {
+            await api("DELETE", `/admin/guards/${encodeURIComponent(guard)}/segments/${segment.id}`);
+            video.removeAttribute("src");
+            video.load();
+            caption.textContent = "The footage was deleted.";
+            actions.textContent = "";
+          } catch (error) {
+            setStatus(error.message, true);
+          }
+        }));
+      }
+    },
+    message(text) {
+      video.removeAttribute("src");
+      video.load();
+      caption.textContent = text;
+      actions.textContent = "";
+    },
+  };
 }
 
-function motionContent(guardId, segments, events, onlyMotion) {
-  const fragment = document.createDocumentFragment();
-  fragment.append(el("h2", "", `Motion events (${events.length})`));
-  if (events.length === 0) {
-    fragment.append(el("p", "muted", "No motion events yet."));
-  } else {
-    const list = el("div", "events");
-    for (const event of events.slice().reverse().slice(0, 50)) {
-      const seconds = Math.max(1, Math.round(event.ended_at - event.started_at));
-      list.append(el("div", "", `${new Date(event.started_at * 1000).toLocaleString()} · score ${event.score.toFixed(2)} · ${seconds} s`));
-    }
-    fragment.append(list);
-  }
-  fragment.append(el("h2", "", "Clips"));
-  const clips = segments.filter((s) => !onlyMotion || s.motion_events > 0).slice().reverse();
-  if (clips.length === 0) {
-    fragment.append(el("p", "muted", onlyMotion ? "No clips with motion yet." : "No footage yet."));
-  }
-  for (const segment of clips) fragment.append(clipElement(guardId, segment));
-  return fragment;
-}
-
-async function renderMotion(guardId) {
-  const back = el("a", "back", "← Rooms");
-  back.href = "#/rooms";
-  view.append(back);
-  const cam = camera(guardId);
-  if (!cam) {
-    view.append(el("p", "muted", "Unknown camera."));
-    return;
-  }
-  view.append(el("h2", "", `Motion: ${displayName(cam)}`));
-  view.append(el("div", "muted", `${roomLabel(cam)} · ${SENSITIVITY_LABELS[cam.motion_sensitivity] || "Medium"} sensitivity`));
-
-  const token = ++motionToken;
-  const toggle = el("label", "toggle");
-  const onlyMotion = el("input");
-  onlyMotion.type = "checkbox";
-  onlyMotion.checked = true;
-  toggle.append(onlyMotion, " Only clips with motion");
-  const list = el("div", "", "Loading…");
-  view.append(toggle, list);
-
-  const path = encodeURIComponent(guardId);
-  let segments;
-  let events;
-  try {
-    [segments, events] = await Promise.all([
+// Loads footage and events for the given cameras and merges them, newest first
+async function loadEvents(cams) {
+  const groups = await Promise.all(cams.map(async (cam) => {
+    const path = encodeURIComponent(cam.guard_id);
+    const [segments, events] = await Promise.all([
       api("GET", `/guards/${path}/segments`),
       api("GET", `/guards/${path}/events`),
     ]);
-  } catch (error) {
-    if (token !== motionToken) return;
-    list.textContent = error.status === 401 ? "Log in to the admin panel to see the motion list. " : error.message;
-    if (error.status === 401) list.append(el("a", "", "Open the admin panel"));
-    if (error.status === 401) list.lastChild.href = "/admin";
+    return events.map((event) => ({ cam, event, segments }));
+  }));
+  return groups.flat().sort((a, b) => b.event.started_at - a.event.started_at);
+}
+
+function segmentFor(item) {
+  return item.segments.find((s) => s.started_at < item.event.ended_at && s.ended_at > item.event.started_at) || null;
+}
+
+function eventItem(item, player, showCamera) {
+  const { cam, event } = item;
+  const button_ = el("button", "event");
+  button_.type = "button";
+  const when = el("span", "when", timeText(event.started_at));
+  const meta = [
+    showCamera ? nameOf(cam) : null,
+    `score ${event.score.toFixed(2)}`,
+    durationText(event.ended_at - event.started_at),
+  ].filter(Boolean).join(" · ");
+  button_.append(when, el("span", "meta", meta));
+  button_.addEventListener("click", () => {
+    const segment = segmentFor(item);
+    if (!segment) {
+      player.message(`No footage covers this event from ${nameOf(cam)}. It may have been removed.`);
+      return;
+    }
+    const offset = Math.max(0, event.started_at - segment.started_at - PRE_ROLL_S);
+    player.play(cam.guard_id, segment, offset, `Motion from ${nameOf(cam)} at ${timeText(event.started_at)}`);
+  });
+  return button_;
+}
+
+function footageItem(cam, segment) {
+  const button_ = el("button", "event");
+  button_.type = "button";
+  const motion = segment.motion_events > 0 ? `${segment.motion_events} motion` : "no motion";
+  button_.append(
+    el("span", "when", timeText(segment.started_at)),
+    el("span", "meta", `${nameOf(cam)} · ${durationText(segment.ended_at - segment.started_at)} · ${motion}${segment.watermarked ? " · stamped" : ""}`),
+  );
+  return button_;
+}
+
+function eventsView(container, cams, { showCamera, title }) {
+  container.append(el("h2", "", title));
+  const player = createPlayer();
+  container.append(player.box);
+  const toolbar = el("div", "toolbar");
+  const modes = el("div", "segmented");
+  const details = button("Details", "", () => setMode("details"));
+  const grid = button("Grid", "", () => setMode("grid"));
+  modes.append(details, grid);
+  toolbar.append(modes);
+  container.append(toolbar);
+  const list = el("div", "", "Loading…");
+  container.append(list);
+
+  const token = ++renderToken;
+  let items = [];
+  let loaded = false;
+  const draw = () => {
+    if (!loaded) return;
+    list.textContent = "";
+    if (items.length === 0) {
+      list.append(el("p", "muted", "No motion events yet."));
+      return;
+    }
+    const holder = el("div", eventMode === "grid" ? "event-grid" : "event-list");
+    for (const item of items.slice(0, 200)) holder.append(eventItem(item, player, showCamera));
+    list.append(holder);
+    if (items.length > 200) list.append(el("p", "muted", "Showing the newest 200 events."));
+  };
+  const setMode = (mode) => {
+    eventMode = mode;
+    try { localStorage.setItem("eventMode", mode); } catch (error) { /* storage is optional */ }
+    details.classList.toggle("on", mode === "details");
+    grid.classList.toggle("on", mode === "grid");
+    draw();
+  };
+  setMode(eventMode);
+
+  loadEvents(cams).then((found) => {
+    if (token !== renderToken) return;
+    items = found;
+    loaded = true;
+    draw();
+  }).catch((error) => {
+    if (token !== renderToken) return;
+    list.textContent = error.message;
+    list.className = "status alert";
+  });
+}
+
+function footageView(container, cam) {
+  container.append(el("h2", "", "Footage"));
+  const player = createPlayer();
+  container.append(player.box);
+  const list = el("div", "event-list", "Loading…");
+  container.append(list);
+  const token = ++renderToken;
+  api("GET", `/guards/${encodeURIComponent(cam.guard_id)}/segments`).then((segments) => {
+    if (token !== renderToken) return;
+    list.textContent = "";
+    if (segments.length === 0) {
+      list.append(el("p", "muted", "No footage yet."));
+      return;
+    }
+    for (const segment of segments.slice().reverse().slice(0, 200)) {
+      const row = footageItem(cam, segment);
+      row.addEventListener("click", () => {
+        player.play(cam.guard_id, segment, 0, `${nameOf(cam)} · ${timeText(segment.started_at)}`);
+      });
+      list.append(row);
+    }
+  }).catch((error) => {
+    if (token !== renderToken) return;
+    list.textContent = error.message;
+    list.className = "status alert";
+  });
+}
+
+function renderCamera(guard) {
+  const cam = camera(guard);
+  const back = el("a", "crumb", "← Back");
+  back.href = cam && cam.room_id !== null ? `#/room/${cam.room_id}` : "#/rooms";
+  view.append(back);
+  if (!cam) {
+    view.append(el("p", "muted", "This camera is not available to your account."));
     return;
   }
-  if (token !== motionToken) return;
-  const draw = () => {
-    list.textContent = "";
-    list.append(motionContent(guardId, segments, events, onlyMotion.checked));
+  view.append(el("h2", "", nameOf(cam)));
+  view.append(el("p", "muted", `${roomNameOf(cam)} · ${isOnline(cam) ? "online" : "offline"} · ${sensitivityOf(cam)} sensitivity`));
+  const row = el("div", "toolbar");
+  const live = el("a", "btn secondary", "Live view and controls");
+  live.href = `#/control/${encodeURIComponent(guard)}`;
+  row.append(live);
+  view.append(row);
+
+  const tabs = el("div", "toolbar");
+  const segmented = el("div", "segmented");
+  const eventsTab = button("Motion events", "", () => showTab("events"));
+  const footageTab = button("Footage", "", () => showTab("footage"));
+  segmented.append(eventsTab, footageTab);
+  tabs.append(segmented);
+  view.append(tabs);
+  const content = el("div");
+  view.append(content);
+  const showTab = (tab) => {
+    eventsTab.classList.toggle("on", tab === "events");
+    footageTab.classList.toggle("on", tab === "footage");
+    content.textContent = "";
+    if (tab === "events") {
+      eventsView(content, [cam], { showCamera: false, title: "Motion events" });
+    } else {
+      footageView(content, cam);
+    }
   };
-  onlyMotion.addEventListener("change", draw);
-  draw();
+  showTab("events");
+}
+
+function renderMotion() {
+  view.append(el("h2", "", "Motion"));
+  const cams = layout.cameras;
+  if (cams.length === 0) {
+    view.append(el("p", "muted", "No cameras are shared with your account yet."));
+    return;
+  }
+  const picker = el("div", "toolbar");
+  const select = el("select");
+  select.append(option("", "All cameras"));
+  for (const cam of cams) select.append(option(cam.guard_id, nameOf(cam)));
+  picker.append(select);
+  view.append(picker);
+  const holder = el("div");
+  view.append(holder);
+  const show = () => {
+    holder.textContent = "";
+    const chosen = select.value ? cams.filter((c) => c.guard_id === select.value) : cams;
+    eventsView(holder, chosen, { showCamera: !select.value, title: select.value ? nameOf(cams.find((c) => c.guard_id === select.value)) : "Events from every camera" });
+  };
+  select.addEventListener("change", show);
+  show();
+}
+
+// Live view and controls for one camera. The controls are for admin users only.
+
+function renderControl(guard) {
+  const cam = camera(guard);
+  const back = el("a", "crumb", "← Back");
+  back.href = cam && cam.room_id !== null ? `#/room/${cam.room_id}` : "#/rooms";
+  view.append(back);
+  if (!cam) {
+    view.append(el("p", "muted", "This camera is not available to your account."));
+    return;
+  }
+  view.append(el("h2", "", nameOf(cam)));
+  const frame = el("div", "live-frame");
+  frame.append(isOnline(cam) ? snapshotNode(cam, `${nameOf(cam)} live`) : el("div", "empty", "This camera is offline."));
+  view.append(frame);
+
+  const stats = el("div", "stats");
+  const stat = (label, value) => {
+    const box = el("div", "stat");
+    box.append(el("span", "", label), el("strong", "", value));
+    return box;
+  };
+  stats.append(
+    stat("Connection", isOnline(cam) ? "Online" : "Offline"),
+    stat("Recording", cam.recording === null ? "Unknown" : (cam.recording ? "On" : "Paused")),
+    stat("Movement", cam.moving ? "Phone is moving" : "Still"),
+    stat("Sensitivity", sensitivityOf(cam)),
+    stat("Last motion", cam.last_motion_at ? timeText(cam.last_motion_at) : "None yet"),
+  );
+  view.append(stats);
+
+  if (!isAdmin()) {
+    view.append(el("p", "muted", "Only admin users can change this camera. You can watch its live picture here."));
+    return;
+  }
+  view.append(controlPanel(cam));
+}
+
+function controlPanel(cam) {
+  const panel = el("section", "panel");
+  const state = el("div", "muted", "");
+  const pending = cam.recording !== null && cam.recording !== cam.desired_recording;
+  if (pending) state.textContent = "Waiting for the phone to apply the recording change.";
+
+  const pauseLabel = cam.desired_recording ? "Pause recording" : "Resume recording";
+  const pause = button(pauseLabel, "secondary", async () => {
+    await sendControl(cam.guard_id, { recording: !cam.desired_recording, resolution: cam.desired_resolution }, state,
+      cam.desired_recording ? "Recording pauses within about 30 seconds." : "Recording resumes within about 30 seconds.");
+  });
+
+  const sizeField = el("div", "field");
+  sizeField.append(el("label", "", "Recording size"));
+  const size = el("select");
+  for (const [value, text] of Object.entries(RESOLUTION_LABELS)) size.append(option(value, text));
+  size.value = cam.desired_resolution || "";
+  size.addEventListener("change", () => sendControl(cam.guard_id, {
+    recording: cam.desired_recording,
+    resolution: size.value === "" ? null : size.value,
+  }, state, "Recording size changes within about 30 seconds."));
+  sizeField.append(size);
+
+  const sensitivityField = el("div", "field");
+  sensitivityField.append(el("label", "", "Motion sensitivity"));
+  const sensitivity = el("select");
+  for (const [value, text] of Object.entries(SENSITIVITY_LABELS)) sensitivity.append(option(value, text));
+  sensitivity.value = cam.motion_sensitivity;
+  sensitivity.addEventListener("change", async () => {
+    try {
+      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/sensitivity`, { motion_sensitivity: sensitivity.value });
+      state.textContent = `Sensitivity set to ${SENSITIVITY_LABELS[sensitivity.value]}. The phone applies it within about 30 seconds.`;
+      await loadLayout(true);
+    } catch (error) {
+      state.textContent = error.message;
+    }
+  });
+  sensitivityField.append(sensitivity);
+
+  const setupForm = cameraSetupForm(cam, state);
+  panel.append(el("h2", "", "Controls"), pause, sizeField, sensitivityField, state, el("h2", "", "Camera setup"), setupForm);
+  return panel;
+}
+
+async function sendControl(guard, body, state, doneText) {
+  try {
+    await api("PUT", `/admin/guards/${encodeURIComponent(guard)}/control`, body);
+  } catch (error) {
+    state.textContent = error.message;
+    return;
+  }
+  state.textContent = doneText;
+  await loadLayout(true);
+}
+
+function cameraSetupForm(cam, state) {
+  const form = el("div");
+  const labelField = el("div", "field");
+  labelField.append(el("label", "", "Name"));
+  const labelInput = el("input");
+  labelInput.type = "text";
+  labelInput.maxLength = 40;
+  labelInput.placeholder = "Gate camera";
+  labelInput.value = cam.label || "";
+  labelField.append(labelInput);
+
+  const roomField = el("div", "field");
+  roomField.append(el("label", "", "Room"));
+  const roomSelect = el("select");
+  roomSelect.append(option("", "No room"));
+  for (const room of layout.rooms) roomSelect.append(option(String(room.id), room.name));
+  roomSelect.value = cam.room_id === null ? "" : String(cam.room_id);
+  roomField.append(roomSelect);
+
+  const generalLabel = el("label", "checks");
+  const general = el("input");
+  general.type = "checkbox";
+  general.checked = Boolean(cam.general_view);
+  generalLabel.append(general, " Use as the general view of its room");
+  const syncGeneral = () => {
+    general.disabled = roomSelect.value === "";
+    if (general.disabled) general.checked = false;
+  };
+  roomSelect.addEventListener("change", syncGeneral);
+  syncGeneral();
+
+  const save = button("Save camera", "", async () => {
+    try {
+      await api("PUT", `/admin/guards/${encodeURIComponent(cam.guard_id)}/setup`, {
+        label: labelInput.value.trim(),
+        room_id: roomSelect.value === "" ? null : Number(roomSelect.value),
+        general_view: general.checked,
+      });
+      state.textContent = "Saved.";
+      await loadLayout(true);
+    } catch (error) {
+      state.textContent = error.message;
+    }
+  });
+  const actions = el("div", "toolbar");
+  actions.append(save);
+  form.append(labelField, roomField, generalLabel, actions);
+  return form;
+}
+
+// Admin page: rooms, users and groups
+
+function renderAdmin() {
+  if (!isAdmin()) {
+    view.append(el("p", "muted", "Only admin users can open this page."));
+    return;
+  }
+  const token = ++renderToken;
+  const note = el("div", "status", "");
+  view.append(el("h2", "", "Rooms"), note);
+  const roomsBox = el("div", "", "Loading…");
+  view.append(roomsBox);
+  view.append(el("h2", "", "Viewer accounts"));
+  const usersBox = el("div", "", "Loading…");
+  view.append(usersBox);
+  view.append(el("h2", "", "Groups"));
+  view.append(el("p", "muted", "A group decides which rooms its members see. Viewers see only the rooms of their groups."));
+  const groupsBox = el("div", "", "Loading…");
+  view.append(groupsBox);
+
+  const report = (error) => { note.textContent = error.message; note.className = "status alert"; };
+  const reload = async () => {
+    try {
+      const [rooms, users, groups] = await Promise.all([
+        api("GET", "/admin/rooms"),
+        api("GET", "/admin/users"),
+        api("GET", "/admin/groups"),
+      ]);
+      if (token !== renderToken) return;
+      drawRooms(roomsBox, rooms, reload, report);
+      drawUsers(usersBox, users, reload, report);
+      drawGroups(groupsBox, groups, rooms, users, reload, report);
+    } catch (error) {
+      if (token === renderToken) report(error);
+    }
+  };
+  reload();
+}
+
+function drawRooms(box, rooms, reload, report) {
+  box.textContent = "";
+  const table = el("table");
+  const head = el("tr");
+  head.append(el("th", "", "Room"), el("th", "", ""));
+  const thead = el("thead");
+  thead.append(head);
+  table.append(thead);
+  const body = el("tbody");
+  for (const room of rooms) {
+    const row = el("tr");
+    row.append(el("td", "", room.name));
+    const actions = el("td");
+    actions.append(button("Remove", "danger small", async () => {
+      if (!confirm(`Remove the room "${room.name}"? Its cameras stay paired but lose the room.`)) return;
+      try { await api("DELETE", `/admin/rooms/${room.id}`); await reload(); } catch (error) { report(error); }
+    }));
+    row.append(actions);
+    body.append(row);
+  }
+  table.append(body);
+  box.append(table);
+  const form = el("div", "row toolbar");
+  const input = el("input");
+  input.type = "text";
+  input.maxLength = 40;
+  input.placeholder = "New room name";
+  input.style.maxWidth = "260px";
+  form.append(input, button("Add room", "", async () => {
+    try {
+      await api("POST", "/admin/rooms", { name: input.value.trim() });
+      await reload();
+    } catch (error) { report(error); }
+  }));
+  box.append(form);
+}
+
+function drawUsers(box, users, reload, report) {
+  box.textContent = "";
+  const table = el("table");
+  const head = el("tr");
+  head.append(el("th", "", "Name"), el("th", "", "Role"), el("th", "", "Groups"), el("th", "", ""));
+  const thead = el("thead");
+  thead.append(head);
+  table.append(thead);
+  const body = el("tbody");
+  for (const user of users) {
+    const row = el("tr");
+    row.append(el("td", "", user.username));
+    row.append(el("td", "", user.is_admin ? "Admin" : "Viewer"));
+    row.append(el("td", "", user.groups.map((g) => g.name).join(", ") || "None"));
+    const actions = el("td", "row");
+    actions.append(button(user.is_admin ? "Make viewer" : "Make admin", "secondary small", async () => {
+      try { await api("PUT", `/admin/users/${user.id}`, { is_admin: !user.is_admin }); await reload(); } catch (error) { report(error); }
+    }));
+    actions.append(button("New password", "secondary small", async () => {
+      const password = prompt(`New password for ${user.username} (at least 8 characters)`);
+      if (!password) return;
+      try { await api("PUT", `/admin/users/${user.id}`, { password }); report({ message: "Password changed. The user is signed out." }); } catch (error) { report(error); }
+    }));
+    actions.append(button("Delete", "danger small", async () => {
+      if (!confirm(`Delete the account "${user.username}"?`)) return;
+      try { await api("DELETE", `/admin/users/${user.id}`); await reload(); } catch (error) { report(error); }
+    }));
+    row.append(actions);
+    body.append(row);
+  }
+  table.append(body);
+  box.append(table);
+
+  const form = el("div", "toolbar");
+  const name = el("input");
+  name.type = "text";
+  name.placeholder = "Username";
+  name.maxLength = 40;
+  const password = el("input");
+  password.type = "password";
+  password.placeholder = "Password (8+ characters)";
+  const adminBox = el("input");
+  adminBox.type = "checkbox";
+  const adminLabel = el("label", "checks");
+  adminLabel.append(adminBox, " Admin");
+  form.append(name, password, adminLabel, button("Add account", "", async () => {
+    try {
+      await api("POST", "/admin/users", { username: name.value.trim(), password: password.value, is_admin: adminBox.checked });
+      await reload();
+    } catch (error) { report(error); }
+  }));
+  box.append(form);
+}
+
+function drawGroups(box, groups, rooms, users, reload, report) {
+  box.textContent = "";
+  for (const group of groups) {
+    const panel = el("section", "panel");
+    const name = el("input");
+    name.type = "text";
+    name.maxLength = 40;
+    name.value = group.name;
+    const roomChecks = el("div", "checks");
+    const roomBoxes = rooms.map((room) => {
+      const label = el("label");
+      const box_ = el("input");
+      box_.type = "checkbox";
+      box_.value = String(room.id);
+      box_.checked = group.room_ids.includes(room.id);
+      label.append(box_, " " + room.name);
+      roomChecks.append(label);
+      return box_;
+    });
+    const userChecks = el("div", "checks");
+    const userBoxes = users.map((user) => {
+      const label = el("label");
+      const box_ = el("input");
+      box_.type = "checkbox";
+      box_.value = String(user.id);
+      box_.checked = group.user_ids.includes(user.id);
+      label.append(box_, " " + user.username + (user.is_admin ? " (admin)" : ""));
+      userChecks.append(label);
+      return box_;
+    });
+    const actions = el("div", "row");
+    actions.append(button("Save group", "", async () => {
+      try {
+        await api("PUT", `/admin/groups/${group.id}`, {
+          name: name.value.trim(),
+          room_ids: roomBoxes.filter((b) => b.checked).map((b) => Number(b.value)),
+          user_ids: userBoxes.filter((b) => b.checked).map((b) => Number(b.value)),
+        });
+        await reload();
+      } catch (error) { report(error); }
+    }));
+    actions.append(button("Delete group", "danger", async () => {
+      if (!confirm(`Delete the group "${group.name}"?`)) return;
+      try { await api("DELETE", `/admin/groups/${group.id}`); await reload(); } catch (error) { report(error); }
+    }));
+    panel.append(el("label", "", "Group name"), name, el("label", "", "Rooms"), roomChecks, el("label", "", "Accounts"), userChecks, actions);
+    box.append(panel);
+  }
+  const form = el("div", "toolbar");
+  const newName = el("input");
+  newName.type = "text";
+  newName.maxLength = 40;
+  newName.placeholder = "New group name";
+  form.append(newName, button("Add group", "", async () => {
+    try {
+      await api("POST", "/admin/groups", { name: newName.value.trim() });
+      await reload();
+    } catch (error) { report(error); }
+  }));
+  box.append(form);
+}
+
+// Pages, navigation and session
+
+function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === "room" && parts[1]) return { name: "room", id: Number(parts[1]) };
+  if (parts[0] === "camera" && parts[1]) return { name: "camera", guard: parts[1] };
+  if (parts[0] === "control" && parts[1]) return { name: "control", guard: parts[1] };
+  if (parts[0] === "motion") return { name: "motion" };
+  if (parts[0] === "admin") return { name: "admin" };
+  return { name: "rooms" };
+}
+
+function highlightNav(name) {
+  for (const link of document.querySelectorAll("nav a[data-route]")) {
+    link.classList.toggle("current", link.dataset.route === name);
+  }
 }
 
 function renderPage() {
-  const current = route();
-  if (!layout) {
-    view.textContent = "Loading…";
-    return;
-  }
+  if (!layout) return;
+  closeSheet();
+  renderToken++;
   view.textContent = "";
-  if (current.name === "rooms") {
-    renderRooms();
-  } else if (current.name === "room") {
-    renderRoom(current.id);
-  } else {
-    renderMotion(current.guard);
-  }
-  if (current.name !== "motion" && openMenuFor) openMenu(openMenuFor, true);
+  const current = route();
+  highlightNav(current.name === "camera" || current.name === "control" ? "rooms" : current.name);
+  if (current.name === "rooms") renderRooms();
+  else if (current.name === "room") renderRoom(current.id);
+  else if (current.name === "camera") renderCamera(current.guard);
+  else if (current.name === "control") renderControl(current.guard);
+  else if (current.name === "motion") renderMotion();
+  else renderAdmin();
 }
-
-// Layout polling. Only a real change rebuilds the page, so an open menu keeps its place.
 
 function layoutKeyOf(data) {
   return JSON.stringify({
@@ -606,44 +1029,156 @@ function layoutKeyOf(data) {
       label: c.label,
       room_id: c.room_id,
       general_view: c.general_view,
+      online: c.online,
       motion_sensitivity: c.motion_sensitivity,
       recording: c.recording,
+      moving: c.moving,
       desired_recording: c.desired_recording,
       desired_resolution: c.desired_resolution,
       hasSnapshot: c.snapshot_at !== null,
-      online: isOnline(c),
     })),
   });
+}
+
+function motionKeyOf(data) {
+  return JSON.stringify(data.cameras.map((c) => [c.guard_id, c.last_motion_at]));
+}
+
+function showLogin(message) {
+  me = null;
+  layout = null;
+  $("nav").hidden = true;
+  $("session").hidden = true;
+  view.textContent = "";
+  const box = el("section", "login panel");
+  box.append(el("h2", "", "Log in"));
+  if (message) box.append(el("p", "warn", message));
+  const form = el("form");
+  const user = el("input");
+  user.type = "text";
+  user.name = "username";
+  user.autocomplete = "username";
+  user.value = "admin";
+  user.maxLength = 40;
+  const pass = el("input");
+  pass.type = "password";
+  pass.name = "password";
+  pass.autocomplete = "current-password";
+  pass.placeholder = "Password";
+  const submit = button("Log in", "", () => {});
+  submit.type = "submit";
+  const error = el("div", "status alert", "");
+  form.append(el("label", "", "Username"), user, el("label", "", "Password"), pass, submit, error);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      const reply = await api("POST", "/login", { username: user.value.trim(), password: pass.value });
+      me = { username: reply.username, is_admin: reply.is_admin };
+      sessionEndsAt = reply.expires_at * 1000;
+      showSession();
+      await loadLayout(true);
+      if (!location.hash) location.hash = "#/rooms";
+      else renderPage();
+    } catch (failure) {
+      error.textContent = failure.message;
+      submit.disabled = false;
+    }
+  });
+  box.append(form);
+  view.append(box);
+  setTimeout(() => pass.focus(), 0);
+}
+
+function showSession() {
+  $("nav").hidden = false;
+  $("session").hidden = false;
+  $("nav-admin").hidden = !isAdmin();
+  updateSessionText();
+}
+
+function updateSessionText() {
+  if (!me) return;
+  const left = sessionEndsAt - Date.now();
+  if (left <= 0) {
+    showLogin("Your session ended. Log in again.");
+    return;
+  }
+  const minutes = Math.floor(left / 60000);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const text = hours ? `${hours} h ${rest} min left` : `${rest} min left`;
+  $("session-text").textContent = `${me.username} · ${text}`;
 }
 
 async function loadLayout(force = false) {
   try {
     const next = await api("GET", "/layout");
+    me = next.user;
+    $("nav-admin").hidden = !isAdmin();
     const key = layoutKeyOf(next);
+    const motionKey = motionKeyOf(next);
     const changed = force || key !== layoutKey;
+    const motionChanged = motionKey !== lastMotionKey;
     layout = next;
     layoutKey = key;
-    setNotice("");
-    $("updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
-    if (changed) renderPage();
+    lastMotionKey = motionKey;
+    setStatus(`Updated ${new Date().toLocaleTimeString()}`);
+    const busy = view.querySelector(".sheet") !== null;
+    if (!busy && (changed || motionChanged)) {
+      // A new detection reloads the open event list; other changes rebuild the page
+      const current = route();
+      if (current.name === "motion" || current.name === "room" || current.name === "camera" || changed) renderPage();
+    }
   } catch (error) {
     if (error.status === 401) {
-      showLoginNeeded();
+      showLogin(me ? "Your session ended. Log in again." : "");
     } else {
-      setNotice(error.message, true);
+      setStatus(error.message, true);
     }
   }
 }
 
-window.addEventListener("hashchange", () => {
-  closeMenu();
-  renderPage();
+$("logout").addEventListener("click", async () => {
+  try { await api("POST", "/logout"); } catch (error) { /* the cookie is cleared either way */ }
+  showLogin("You have logged out.");
 });
 
-renderPage();
-loadLayout();
-setInterval(() => loadLayout(), LAYOUT_POLL_MS);
-setInterval(refreshSnapshots, SNAPSHOT_POLL_MS);
+$("extend").addEventListener("click", async () => {
+  try {
+    const reply = await api("POST", "/session/extend");
+    sessionEndsAt = reply.expires_at * 1000;
+    updateSessionText();
+    setStatus("Session extended.");
+  } catch (error) {
+    setStatus(error.message, true);
+    showLogin("Your session ended. Log in again.");
+  }
+});
+
+window.addEventListener("hashchange", renderPage);
+
+async function start() {
+  try {
+    const status = await api("GET", "/admin/status");
+    if (status.logged_in) {
+      me = { username: status.username, is_admin: status.is_admin };
+      sessionEndsAt = status.expires_at * 1000;
+      showSession();
+      if (!location.hash) location.hash = "#/rooms";
+      await loadLayout(true);
+    } else {
+      showLogin("");
+    }
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+start();
+setInterval(() => { if (me) loadLayout(); }, LAYOUT_POLL_MS);
+setInterval(() => { if (me) refreshSnapshots(); }, SNAPSHOT_POLL_MS);
+setInterval(updateSessionText, SESSION_TICK_MS);
 </script>
 </body>
 </html>

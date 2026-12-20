@@ -24,24 +24,40 @@
   .hidden { display: none; }
   td input, td select { width: auto; max-width: 180px; margin: 0; padding: 4px; font-size: 0.9rem; }
   td input[type="checkbox"] { width: auto; }
+  .session { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .session button { margin-top: 0; }
+  .loading { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; color: #bbb; font-size: 0.9rem; }
+  .loading .bar { position: relative; width: 160px; height: 6px; background: #333; border-radius: 3px; overflow: hidden; }
+  .loading .bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 40%; background: #2e6fd8;
+          border-radius: 3px; animation: slide 1.1s linear infinite; }
+  @keyframes slide { from { left: -40%; } to { left: 100%; } }
+  pre.log { background: #0a0a0a; border: 1px solid #333; border-radius: 4px; padding: 10px; max-height: 340px;
+          overflow: auto; font-size: 0.8rem; white-space: pre-wrap; max-width: 960px; }
+  .inline-check { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: #bbb; }
+  .inline-check input { width: auto; max-width: none; margin: 0; }
 </style>
 </head>
 <body>
 <h1>OnlyGuarder admin</h1>
+<p class="muted"><a href="/" style="color:#9ec1ff">Open the viewer</a></p>
 
 <section id="setup" class="hidden">
-  <p>Set the admin password. The setup code is printed in the server log when the server starts.</p>
+  <p>Create the admin account. The setup code is printed in the server log when the server starts.</p>
   <label for="setup-code">Setup code</label>
   <input id="setup-code" autocomplete="off">
+  <label for="setup-username">Admin name</label>
+  <input id="setup-username" value="admin" maxlength="40" autocomplete="username">
   <label for="setup-password">New password (at least 8 characters)</label>
   <input id="setup-password" type="password" autocomplete="new-password">
   <label for="setup-repeat">Repeat password</label>
   <input id="setup-repeat" type="password" autocomplete="new-password">
-  <button id="setup-button">Set password</button>
+  <button id="setup-button">Create admin account</button>
   <div id="setup-message" class="message"></div>
 </section>
 
 <section id="login" class="hidden">
+  <label for="login-username">Name</label>
+  <input id="login-username" value="admin" maxlength="40" autocomplete="username">
   <label for="login-password">Password</label>
   <input id="login-password" type="password" autocomplete="current-password">
   <button id="login-button">Log in</button>
@@ -49,6 +65,11 @@
 </section>
 
 <section id="panel" class="hidden">
+  <div class="session">
+    <span id="session-text" class="muted"></span>
+    <button id="extend-button" class="secondary">Extend session</button>
+  </div>
+
   <h2>Storage and alerts</h2>
   <label for="quota">Storage limit in GB (empty means no limit)</label>
   <input id="quota" type="number" min="0" step="0.1">
@@ -83,7 +104,7 @@
   <div id="room-message" class="message"></div>
 
   <h2>Camera setup</h2>
-  <p class="muted">The label and the room are stamped on every live preview and motion recording. The general view is the camera that represents its room on the room card. Each room has one.</p>
+  <p class="muted">The label and the room are stamped on every live picture and on the footage. The general view is the camera that represents its room on the room card. Each room has one.</p>
   <table>
     <thead><tr><th>Guard</th><th>Label</th><th>Room</th><th>General view</th><th></th></tr></thead>
     <tbody id="camera-setup"></tbody>
@@ -96,6 +117,15 @@
   <button id="pair-button">Create pairing code</button>
   <div id="pair-result"></div>
   <div id="pair-message" class="message"></div>
+
+  <h2>Update the server</h2>
+  <p class="muted">Fetches the newest version from the repository, runs its tests, and restarts the server with it. If the new version does not start, the previous version is restored.</p>
+  <div id="update-installed" class="muted"></div>
+  <button id="update-button">Update server</button>
+  <div id="update-loading" class="loading hidden"><div class="bar"></div><span>Updating. This can take a few minutes.</span></div>
+  <div id="update-message" class="message"></div>
+  <label class="inline-check"><input id="update-logs" type="checkbox"> Show logs</label>
+  <pre id="update-log" class="log hidden"></pre>
 
   <h2>Session</h2>
   <button id="logout-button" class="secondary">Log out</button>
@@ -146,6 +176,7 @@ async function loadPanel() {
   $("telegram-status").textContent = settings.telegram_bot_token_set ? "A bot token is saved." : "No bot token saved.";
   $("telegram-clear").checked = false;
 
+  await loadUpdate().then((running) => { if (running) watchUpdate(); }).catch(() => {});
   const guards = await call("GET", "/admin/guards");
   const body = $("guards");
   body.textContent = "";
@@ -321,17 +352,94 @@ function renderCameraSetup(guards, rooms) {
   }
 }
 
+let sessionEndsAt = 0;
+
+function updateSessionText() {
+  const left = sessionEndsAt - Date.now();
+  if (left <= 0) {
+    show("login");
+    setMessage("login-message", "Your session ended. Log in again.");
+    return;
+  }
+  const minutes = Math.floor(left / 60000);
+  const hours = Math.floor(minutes / 60);
+  $("session-text").textContent = `Session: ${hours ? `${hours} h ` : ""}${minutes % 60} min left`;
+}
+
+function startSession(expiresAt) {
+  sessionEndsAt = expiresAt * 1000;
+  updateSessionText();
+}
+
+let updateTimer = null;
+
+async function loadUpdate() {
+  const includeLog = $("update-logs").checked;
+  const status = await call("GET", `/admin/update?logs=${includeLog ? "true" : "false"}`);
+  $("update-installed").textContent = status.installed_commit
+    ? `Installed version: ${status.installed_commit.slice(0, 7)}`
+    : "Installed version: not recorded yet";
+  const running = status.state === "running";
+  $("update-loading").classList.toggle("hidden", !running);
+  $("update-button").disabled = running;
+  setMessage("update-message", status.message || "", status.state === "success");
+  $("update-log").classList.toggle("hidden", !includeLog);
+  if (includeLog) $("update-log").textContent = status.log || "No log yet.";
+  if (!running && updateTimer !== null) {
+    clearInterval(updateTimer);
+    updateTimer = null;
+  }
+  return running;
+}
+
+function watchUpdate() {
+  if (updateTimer !== null) return;
+  updateTimer = setInterval(() => {
+    loadUpdate().catch((error) => setMessage("update-message", error.message));
+  }, 3000);
+}
+
 async function start() {
   const status = await call("GET", "/admin/status");
-  if (status.logged_in) {
+  if (status.logged_in && status.is_admin) {
+    startSession(status.expires_at);
     show("panel");
     await loadPanel();
+  } else if (status.logged_in) {
+    show("login");
+    setMessage("login-message", "This account is not an admin account. Viewer accounts use the viewer page.");
   } else if (status.configured) {
     show("login");
   } else {
     show("setup");
   }
 }
+
+$("extend-button").addEventListener("click", async () => {
+  try {
+    const reply = await call("POST", "/session/extend");
+    startSession(reply.expires_at);
+    setMessage("settings-message", "Session extended.", true);
+  } catch (error) {
+    setMessage("settings-message", error.message);
+  }
+});
+
+$("update-button").addEventListener("click", async () => {
+  try {
+    await call("POST", "/admin/update");
+    setMessage("update-message", "");
+    await loadUpdate();
+    watchUpdate();
+  } catch (error) {
+    // The server records why the updater did not start, so its message is shown first
+    await loadUpdate().catch(() => setMessage("update-message", error.message));
+  }
+});
+
+$("update-logs").addEventListener("change", () => {
+  loadUpdate().catch((error) => setMessage("update-message", error.message));
+});
 
 $("setup-button").addEventListener("click", async () => {
   const password = $("setup-password").value;
@@ -340,7 +448,12 @@ $("setup-button").addEventListener("click", async () => {
     return;
   }
   try {
-    await call("POST", "/admin/setup", { setup_code: $("setup-code").value.trim(), password });
+    const reply = await call("POST", "/admin/setup", {
+      setup_code: $("setup-code").value.trim(),
+      username: $("setup-username").value.trim(),
+      password,
+    });
+    startSession(reply.expires_at);
     show("panel");
     await loadPanel();
   } catch (error) {
@@ -350,8 +463,17 @@ $("setup-button").addEventListener("click", async () => {
 
 $("login-button").addEventListener("click", async () => {
   try {
-    await call("POST", "/admin/login", { password: $("login-password").value });
+    const reply = await call("POST", "/admin/login", {
+      username: $("login-username").value.trim(),
+      password: $("login-password").value,
+    });
     $("login-password").value = "";
+    if (!reply.is_admin) {
+      await call("POST", "/admin/logout");
+      setMessage("login-message", "This account is not an admin account. Viewer accounts use the viewer page.");
+      return;
+    }
+    startSession(reply.expires_at);
     show("panel");
     await loadPanel();
   } catch (error) {
@@ -425,6 +547,8 @@ $("logout-button").addEventListener("click", async () => {
   await call("POST", "/admin/logout");
   show("login");
 });
+
+setInterval(updateSessionText, 30000);
 
 start().catch((error) => {
   setMessage("login-message", error.message);

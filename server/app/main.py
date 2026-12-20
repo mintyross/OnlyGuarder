@@ -1,14 +1,18 @@
-"""Ingestion, timeline and admin API for the OnlyGuarder server."""
+"""Ingestion, timeline, viewer and admin API for the OnlyGuarder server."""
 
 import hashlib
 import hmac
 import io
 import json
 import logging
+import queue
 import re
 import secrets
 import shutil
 import sqlite3
+import subprocess
+import tempfile
+import threading
 import time
 import urllib.request
 from contextlib import contextmanager
@@ -23,11 +27,13 @@ from pydantic import BaseModel, Field
 
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
 PAIRING_TTL_S = 600
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_WINDOW_S = 600
 SESSION_COOKIE = "onlyguarder_session"
-SESSION_TTL_S = 12 * 3600
+# Admin and viewer sessions last 4 hours, and a button in the panels extends them
+SESSION_TTL_S = 4 * 3600
 MIN_PASSWORD_LENGTH = 8
 PBKDF2_ITERATIONS = 200_000
 DEFAULT_ALERT_SCORE = 0.5
@@ -35,13 +41,20 @@ DEFAULT_ALERT_SCORE = 0.5
 MotionSensitivityLevel = Literal["low", "medium", "high", "maximum"]
 DEFAULT_MOTION_SENSITIVITY = "medium"
 MOVEMENT_ALERT_COOLDOWN_S = 60
+# A phone sends a heartbeat every 30 s, so four missed beats make a camera offline
+ONLINE_WINDOW_S = 120
 # The live preview is a series of snapshots, one JPEG per camera, stamped by the server
 SNAPSHOT_MAX_BYTES = 512 * 1024
 SNAPSHOT_MAX_SIDE = 1920
 SNAPSHOT_QUALITY = 80
 WATERMARK_FONT_SIZE = 22
+# Footage is stamped with ffmpeg in the background. The font is installed by the install script.
+FOOTAGE_FONT_CANDIDATES = (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),)
 ROOM_NAME_MAX = 40
 CAMERA_LABEL_MAX = 40
+GROUP_NAME_MAX = 40
+UPDATE_UNIT = "onlyguarder-update.service"
+UPDATE_STALE_S = 30 * 60
 DEFAULT_DATA_DIR = Path("./data")
 ROOT_DIR = Path(__file__).resolve().parents[2]
 VIEWER_DIR = ROOT_DIR / "viewer"
@@ -56,6 +69,7 @@ CREATE TABLE IF NOT EXISTS segments (
     size_bytes INTEGER NOT NULL,
     path TEXT NOT NULL,
     uploaded_at REAL NOT NULL,
+    watermarked INTEGER NOT NULL DEFAULT 0,
     UNIQUE (guard_id, started_at)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -94,7 +108,8 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
-    expires_at REAL NOT NULL
+    expires_at REAL NOT NULL,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS heartbeats (
     guard_id TEXT PRIMARY KEY,
@@ -103,6 +118,27 @@ CREATE TABLE IF NOT EXISTS heartbeats (
     queue_size INTEGER NOT NULL,
     recording INTEGER NOT NULL DEFAULT 1,
     moving INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS viewer_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS viewer_group_members (
+    group_id INTEGER NOT NULL REFERENCES viewer_groups(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS viewer_group_rooms (
+    group_id INTEGER NOT NULL REFERENCES viewer_groups(id) ON DELETE CASCADE,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, room_id)
 );
 """
 
@@ -152,12 +188,39 @@ class MovementEvent(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    # The owner's account is called admin, so the older login without a name still works
+    username: str = Field(default="admin", min_length=1, max_length=40, pattern=USERNAME_PATTERN)
     password: str = Field(min_length=1, max_length=200)
 
 
 class SetupRequest(BaseModel):
     setup_code: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
+    username: str = Field(default="admin", min_length=1, max_length=40, pattern=USERNAME_PATTERN)
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=1, max_length=40, pattern=USERNAME_PATTERN)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
+    is_admin: bool = False
+
+
+class UserUpdate(BaseModel):
+    username: Optional[str] = Field(default=None, min_length=1, max_length=40, pattern=USERNAME_PATTERN)
+    # A new password signs the user out everywhere
+    password: Optional[str] = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=200)
+    is_admin: Optional[bool] = None
+
+
+class GroupCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=GROUP_NAME_MAX)
+
+
+class GroupUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=GROUP_NAME_MAX)
+    # The rooms the group can see, and the accounts in it. Both are replaced as a whole.
+    room_ids: list[int] = Field(default_factory=list)
+    user_ids: list[int] = Field(default_factory=list)
 
 
 class RoomRequest(BaseModel):
@@ -175,6 +238,13 @@ class MotionEvent(BaseModel):
     started_at: float
     ended_at: float
     score: float = Field(ge=0, le=1)
+
+
+class DeviceSetup(BaseModel):
+    # The phone's setup screen sends the name only when the owner typed one, so the saved name is kept otherwise
+    label: Optional[str] = Field(default=None, max_length=CAMERA_LABEL_MAX)
+    # Null means the camera is not placed in any room. A room left out of the request keeps the saved room.
+    room_id: Optional[int] = None
 
 
 def hash_token(token: str) -> str:
@@ -258,16 +328,86 @@ def draw_watermark(image: Image.Image, top_line: str, time_line: str) -> Image.I
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
+def stamp_video(source: Path, top_line: str, time_line: str) -> bool:
+    """
+    Burns the camera label and room at the top and the footage time at the bottom into a clip.
+    The text goes through text files, so no label can break the ffmpeg command. When ffmpeg fails
+    the original clip stays in place and False is returned.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        log.warning("ffmpeg is not installed, footage is kept without the watermark")
+        return False
+    font = next((str(path) for path in FOOTAGE_FONT_CANDIDATES if path.exists()), None)
+
+    with tempfile.TemporaryDirectory(dir=source.parent) as work:
+        work_dir = Path(work)
+        top_file = work_dir / "top.txt"
+        time_file = work_dir / "time.txt"
+        top_file.write_text(top_line, encoding="utf-8")
+        time_file.write_text(time_line, encoding="utf-8")
+        output = work_dir / "stamped.mp4"
+
+        def text_filter(text_file: Path, y: str) -> str:
+            options = [
+                f"textfile={text_file}",
+                "x=12",
+                f"y={y}",
+                "fontsize=24",
+                "fontcolor=white",
+                "box=1",
+                "boxcolor=black@0.6",
+                "boxborderw=6",
+            ]
+            if font is not None:
+                options.insert(0, f"fontfile={font}")
+            return "drawtext=" + ":".join(options)
+
+        video_filter = ",".join([text_filter(top_file, "12"), text_filter(time_file, "h-th-12")])
+        command = [
+            ffmpeg,
+            "-y",
+            "-loglevel",
+            "error",
+            "-i",
+            str(source),
+            "-vf",
+            video_filter,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "26",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(output),
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=900)
+        if result.returncode != 0 or not output.exists():
+            log.warning("ffmpeg could not stamp a clip: %s", result.stderr[-300:].decode("utf-8", "replace"))
+            return False
+        if not source.exists():
+            # The quota removed the clip while it was being stamped
+            return False
+        shutil.move(str(output), str(source))
+    return True
+
+
 def create_app(
     data_dir: Optional[Path] = None,
     guard_tokens: Optional[dict] = None,
     admin_password: Optional[str] = None,
     notify: Optional[Callable[[str, str], None]] = None,
     pairing_ttl_s: int = PAIRING_TTL_S,
+    watermark: bool = True,
+    update_starter: Optional[Callable[[], None]] = None,
 ) -> FastAPI:
     """
     Builds the app. Everything the owner changes is stored in the database and set from the admin panel.
-    The parameters guard_tokens, admin_password and notify exist for tests only.
+    The parameters guard_tokens, admin_password, notify, watermark and update_starter exist for tests only.
     """
     data_dir = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
 
@@ -275,26 +415,29 @@ def create_app(
     db_path = data_dir / "onlyguarder.sqlite3"
     setup = sqlite3.connect(db_path)
     setup.executescript(SCHEMA)
-    # Databases created before the recording flag existed get the column added
-    heartbeat_columns = {row[1] for row in setup.execute("PRAGMA table_info(heartbeats)")}
-    if "recording" not in heartbeat_columns:
-        setup.execute("ALTER TABLE heartbeats ADD COLUMN recording INTEGER NOT NULL DEFAULT 1")
-    if "moving" not in heartbeat_columns:
-        setup.execute("ALTER TABLE heartbeats ADD COLUMN moving INTEGER NOT NULL DEFAULT 0")
-    device_columns = {row[1] for row in setup.execute("PRAGMA table_info(devices)")}
-    if "motion_sensitivity" not in device_columns:
-        setup.execute("ALTER TABLE devices ADD COLUMN motion_sensitivity TEXT NOT NULL DEFAULT 'medium'")
-    if "label" not in device_columns:
-        setup.execute("ALTER TABLE devices ADD COLUMN label TEXT NOT NULL DEFAULT ''")
-    if "room_id" not in device_columns:
-        setup.execute("ALTER TABLE devices ADD COLUMN room_id INTEGER")
-    if "general_view" not in device_columns:
-        setup.execute("ALTER TABLE devices ADD COLUMN general_view INTEGER NOT NULL DEFAULT 0")
-    # What the owner asked for on the phone. The phone reads it from the heartbeat reply and applies it.
-    if "desired_recording" not in device_columns:
-        setup.execute("ALTER TABLE devices ADD COLUMN desired_recording INTEGER NOT NULL DEFAULT 1")
-    if "desired_resolution" not in device_columns:
-        setup.execute("ALTER TABLE devices ADD COLUMN desired_resolution TEXT")
+    # Databases created before a column existed get it added
+    migrations = {
+        "heartbeats": {
+            "recording": "INTEGER NOT NULL DEFAULT 1",
+            "moving": "INTEGER NOT NULL DEFAULT 0",
+        },
+        "devices": {
+            "motion_sensitivity": "TEXT NOT NULL DEFAULT 'medium'",
+            "label": "TEXT NOT NULL DEFAULT ''",
+            "room_id": "INTEGER",
+            "general_view": "INTEGER NOT NULL DEFAULT 0",
+            # What the owner asked for on the phone. The phone reads it from the heartbeat reply and applies it.
+            "desired_recording": "INTEGER NOT NULL DEFAULT 1",
+            "desired_resolution": "TEXT",
+        },
+        "segments": {"watermarked": "INTEGER NOT NULL DEFAULT 0"},
+        "sessions": {"user_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE"},
+    }
+    for table, columns in migrations.items():
+        existing = {row[1] for row in setup.execute(f"PRAGMA table_info({table})")}
+        for column, definition in columns.items():
+            if column not in existing:
+                setup.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
     setup.commit()
     setup.close()
 
@@ -302,6 +445,8 @@ def create_app(
     def connect() -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(db_path)
         try:
+            # Deleting a room or a user also removes its links in groups and sessions
+            conn.execute("PRAGMA foreign_keys = ON")
             with conn:
                 yield conn
         finally:
@@ -330,25 +475,41 @@ def create_app(
         if row is None or not hmac.compare_digest(row[0], hash_token(token)):
             raise HTTPException(status_code=401, detail="invalid device token")
 
-    def is_logged_in(request: Request) -> bool:
+    # Accounts and sessions
+
+    def session_user(request: Request) -> Optional[dict]:
         token = request.cookies.get(SESSION_COOKIE)
         if not token:
-            return False
+            return None
         with connect() as db:
             row = db.execute(
-                "SELECT expires_at FROM sessions WHERE token_hash = ?", (hash_token(token),)
+                "SELECT u.id, u.username, u.is_admin, s.expires_at FROM sessions s "
+                "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+                (hash_token(token),),
             ).fetchone()
-        return row is not None and row[0] > time.time()
+        if row is None or row[3] <= time.time():
+            return None
+        return {"id": row[0], "username": row[1], "is_admin": bool(row[2]), "expires_at": row[3]}
 
-    def require_session(request: Request) -> None:
-        if not is_logged_in(request):
-            raise HTTPException(status_code=401, detail="log in to the admin panel")
+    def require_session(request: Request) -> dict:
+        user = session_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="log in to continue")
+        return user
 
-    def start_session(response: Response, db: sqlite3.Connection) -> None:
+    def require_admin(request: Request) -> dict:
+        user = require_session(request)
+        if not user["is_admin"]:
+            raise HTTPException(status_code=403, detail="only admin users can do this")
+        return user
+
+    def start_session(response: Response, db: sqlite3.Connection, user_id: int) -> float:
         token = secrets.token_urlsafe(32)
+        expires_at = time.time() + SESSION_TTL_S
+        db.execute("DELETE FROM sessions WHERE expires_at <= ?", (time.time(),))
         db.execute(
-            "INSERT INTO sessions (token_hash, expires_at) VALUES (?, ?)",
-            (hash_token(token), time.time() + SESSION_TTL_S),
+            "INSERT INTO sessions (token_hash, expires_at, user_id) VALUES (?, ?, ?)",
+            (hash_token(token), expires_at, user_id),
         )
         # No Secure flag, because the home LAN is served over plain HTTP.
         response.set_cookie(
@@ -359,6 +520,33 @@ def create_app(
             samesite="strict",
             path="/",
         )
+        return expires_at
+
+    def admin_count(db: sqlite3.Connection) -> int:
+        return db.execute("SELECT COUNT(*) FROM users WHERE is_admin = 1").fetchone()[0]
+
+    def visible_room_ids(user: dict) -> Optional[set]:
+        """Admin users see every room, so None means no limit. Viewers see the rooms of their groups."""
+        if user["is_admin"]:
+            return None
+        with connect() as db:
+            rows = db.execute(
+                "SELECT DISTINCT gr.room_id FROM viewer_group_members gm "
+                "JOIN viewer_group_rooms gr ON gr.group_id = gm.group_id WHERE gm.user_id = ?",
+                (user["id"],),
+            ).fetchall()
+        return {row[0] for row in rows}
+
+    def require_camera_access(user: dict, guard_id: str) -> None:
+        """Viewers get the same answer for a camera they cannot see as for one that does not exist."""
+        validate_guard_id(guard_id)
+        rooms = visible_room_ids(user)
+        if rooms is None:
+            return
+        with connect() as db:
+            row = db.execute("SELECT room_id FROM devices WHERE guard_id = ?", (guard_id,)).fetchone()
+        if row is None or row[0] not in rooms:
+            raise HTTPException(status_code=404, detail="not found")
 
     def get_quota(db: sqlite3.Connection) -> Optional[int]:
         value = get_setting(db, "storage_quota_bytes")
@@ -392,24 +580,35 @@ def create_app(
         }
 
     with connect() as db:
+        # A password saved by an older version becomes the owner's account
+        legacy_hash = get_setting(db, "admin_password_hash")
+        if legacy_hash is not None and admin_count(db) == 0:
+            db.execute(
+                "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('admin', ?, 1, ?)",
+                (legacy_hash, time.time()),
+            )
+        db.execute("DELETE FROM settings WHERE key = 'admin_password_hash'")
         # Tests can set the password directly. In a real install the owner sets it with the setup code.
-        if admin_password is not None and get_setting(db, "admin_password_hash") is None:
-            set_setting(db, "admin_password_hash", hash_password(admin_password))
+        if admin_password is not None and admin_count(db) == 0:
+            db.execute(
+                "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('admin', ?, 1, ?)",
+                (hash_password(admin_password), time.time()),
+            )
         # Devices given in tests are paired without a code
         for seeded_id, seeded_token in (guard_tokens or {}).items():
             db.execute(
                 "INSERT OR REPLACE INTO devices (guard_id, token_hash, created_at) VALUES (?, ?, ?)",
                 (seeded_id, hash_token(seeded_token), time.time()),
             )
-        needs_setup = get_setting(db, "admin_password_hash") is None
+        needs_setup = admin_count(db) == 0
 
-    # The setup code is printed at each start until the password is set, so only someone
+    # The setup code is printed at each start until the owner's account exists, so only someone
     # with access to the server's log can take the first setup.
     setup_state = {"code": None}
     if needs_setup:
         setup_state["code"] = secrets.token_urlsafe(9)
         log.warning(
-            "No admin password is set yet. Open /admin and enter this setup code: %s",
+            "No admin account is set yet. Open /admin and enter this setup code: %s",
             setup_state["code"],
         )
 
@@ -440,53 +639,139 @@ def create_app(
                 # Only the error type is logged, so the bot token never reaches the log
                 log.warning("Could not send the alert to Telegram (%s)", type(error).__name__)
 
+    # Footage watermark, done one clip at a time in the background so uploads never wait for ffmpeg
+
+    stamp_queue: "queue.Queue[tuple]" = queue.Queue()
+
+    def stamp_worker() -> None:
+        while True:
+            segment_id, path, top_line, time_line = stamp_queue.get()
+            try:
+                target = Path(path)
+                if target.exists() and stamp_video(target, top_line, time_line):
+                    with connect() as db:
+                        db.execute(
+                            "UPDATE segments SET size_bytes = ?, watermarked = 1 WHERE id = ?",
+                            (target.stat().st_size, segment_id),
+                        )
+                    enforce_quota()
+            except Exception:
+                log.exception("Could not watermark a clip")
+            finally:
+                stamp_queue.task_done()
+
+    if watermark:
+        threading.Thread(target=stamp_worker, name="footage-watermark", daemon=True).start()
+
+    def queue_watermark(segment_id: int, guard_id: str, path: str, started_at: float) -> None:
+        with connect() as db:
+            row = db.execute(
+                "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id WHERE d.guard_id = ?",
+                (guard_id,),
+            ).fetchone()
+        label, room_name = row if row else ("", None)
+        top_line = " · ".join(part for part in (label or guard_id, room_name) if part)
+        time_line = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started_at))
+        stamp_queue.put((segment_id, path, top_line, time_line))
+
+    # Software update, run by a root service that the web service starts through one sudo rule
+
+    update_dir = data_dir / "update"
+    update_status_file = update_dir / "status.json"
+    update_log_file = update_dir / "update.log"
+    installed_commit_file = update_dir / "installed_commit"
+
+    def read_update_status() -> dict:
+        try:
+            return json.loads(update_status_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"state": "idle", "message": "No update has run yet."}
+
+    def write_update_status(state: str, message: str) -> dict:
+        update_dir.mkdir(parents=True, exist_ok=True)
+        status = {"state": state, "message": message, "updated_at": time.time()}
+        partial = update_status_file.with_name(update_status_file.name + ".part")
+        partial.write_text(json.dumps(status), encoding="utf-8")
+        partial.replace(update_status_file)
+        return status
+
+    def start_updater() -> None:
+        # Only this exact command is allowed in the sudo rule that the install script writes
+        subprocess.run(
+            ["sudo", "-n", "/usr/bin/systemctl", "start", "--no-block", UPDATE_UNIT],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+    starter = update_starter if update_starter is not None else start_updater
+
     app = FastAPI(title="OnlyGuarder server")
     app.state.setup_code = setup_state["code"]
 
-    # Admin panel and login
+    # Sessions and login. Owners and viewers use the same login.
 
     @app.get("/admin")
     def admin_page():
         return FileResponse(ADMIN_PAGE, media_type="text/html")
 
+    def describe_session(user: dict) -> dict:
+        return {"username": user["username"], "is_admin": user["is_admin"], "expires_at": user["expires_at"]}
+
     @app.get("/admin/status")
     def admin_status(request: Request):
         with connect() as db:
-            configured = get_setting(db, "admin_password_hash") is not None
-        return {"configured": configured, "logged_in": is_logged_in(request)}
+            configured = admin_count(db) > 0
+        user = session_user(request)
+        return {
+            "configured": configured,
+            "logged_in": user is not None,
+            **(describe_session(user) if user else {"username": None, "is_admin": False, "expires_at": None}),
+        }
 
     @app.post("/admin/setup")
     def admin_setup(body: SetupRequest, response: Response):
         with connect() as db:
-            if get_setting(db, "admin_password_hash") is not None:
-                raise HTTPException(status_code=409, detail="the admin password is already set")
+            if admin_count(db) > 0:
+                raise HTTPException(status_code=409, detail="the admin account is already set up")
         expected = setup_state["code"]
         if expected is None or not hmac.compare_digest(expected, body.setup_code):
             raise HTTPException(status_code=401, detail="wrong setup code")
         with connect() as db:
-            set_setting(db, "admin_password_hash", hash_password(body.password))
-            start_session(response, db)
+            try:
+                cursor = db.execute(
+                    "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES (?, ?, 1, ?)",
+                    (body.username, hash_password(body.password), time.time()),
+                )
+            except sqlite3.IntegrityError:
+                raise HTTPException(status_code=409, detail="that username already exists")
+            expires_at = start_session(response, db, cursor.lastrowid)
         setup_state["code"] = None
         app.state.setup_code = None
-        return {"ok": True}
+        return {"ok": True, "username": body.username, "is_admin": True, "expires_at": expires_at}
 
+    @app.post("/login")
     @app.post("/admin/login")
-    def admin_login(body: LoginRequest, response: Response):
+    def login(body: LoginRequest, response: Response):
         now = time.time()
         # Repeated wrong passwords lock logins for a while, so the password cannot be guessed
         failed_logins[:] = [t for t in failed_logins if now - t < LOCKOUT_WINDOW_S]
         if len(failed_logins) >= MAX_FAILED_ATTEMPTS:
             raise HTTPException(status_code=429, detail="too many failed attempts, try later")
         with connect() as db:
-            stored = get_setting(db, "admin_password_hash")
-            if stored is None or not verify_password(body.password, stored):
+            row = db.execute(
+                "SELECT id, username, password_hash, is_admin FROM users WHERE username = ?",
+                (body.username,),
+            ).fetchone()
+            if row is None or not verify_password(body.password, row[2]):
                 failed_logins.append(now)
-                raise HTTPException(status_code=401, detail="wrong password")
-            start_session(response, db)
-        return {"ok": True}
+                raise HTTPException(status_code=401, detail="wrong username or password")
+            expires_at = start_session(response, db, row[0])
+        return {"ok": True, "username": row[1], "is_admin": bool(row[3]), "expires_at": expires_at}
 
+    @app.post("/logout")
     @app.post("/admin/logout")
-    def admin_logout(request: Request, response: Response):
+    def logout(request: Request, response: Response):
         token = request.cookies.get(SESSION_COOKIE)
         if token:
             with connect() as db:
@@ -494,12 +779,33 @@ def create_app(
         response.delete_cookie(SESSION_COOKIE, path="/")
         return {"ok": True}
 
-    @app.get("/admin/settings", dependencies=[Depends(require_session)])
+    @app.post("/session/extend")
+    def extend_session(request: Request, response: Response, user: dict = Depends(require_session)):
+        token = request.cookies.get(SESSION_COOKIE)
+        expires_at = time.time() + SESSION_TTL_S
+        with connect() as db:
+            db.execute(
+                "UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
+                (expires_at, hash_token(token)),
+            )
+        response.set_cookie(
+            SESSION_COOKIE,
+            token,
+            max_age=SESSION_TTL_S,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+        return {"expires_at": expires_at, "session_seconds": SESSION_TTL_S}
+
+    # Admin settings, guards and rooms
+
+    @app.get("/admin/settings", dependencies=[Depends(require_admin)])
     def get_admin_settings():
         with connect() as db:
             return read_settings(db)
 
-    @app.put("/admin/settings", dependencies=[Depends(require_session)])
+    @app.put("/admin/settings", dependencies=[Depends(require_admin)])
     def put_admin_settings(body: AdminSettings):
         with connect() as db:
             set_setting(db, "storage_quota_bytes", "" if body.quota_bytes is None else str(body.quota_bytes))
@@ -512,7 +818,7 @@ def create_app(
         with connect() as db:
             return read_settings(db)
 
-    @app.get("/admin/guards", dependencies=[Depends(require_session)])
+    @app.get("/admin/guards", dependencies=[Depends(require_admin)])
     def list_guards():
         with connect() as db:
             rows = db.execute(
@@ -541,7 +847,7 @@ def create_app(
             for r in rows
         ]
 
-    @app.put("/admin/guards/{guard_id}/sensitivity", dependencies=[Depends(require_session)])
+    @app.put("/admin/guards/{guard_id}/sensitivity", dependencies=[Depends(require_admin)])
     def admin_sensitivity(guard_id: str, body: SensitivityRequest):
         validate_guard_id(guard_id)
         with connect() as db:
@@ -553,13 +859,13 @@ def create_app(
                 raise HTTPException(status_code=404, detail="unknown guard")
         return {"motion_sensitivity": body.motion_sensitivity}
 
-    @app.get("/admin/rooms", dependencies=[Depends(require_session)])
+    @app.get("/admin/rooms", dependencies=[Depends(require_admin)])
     def list_rooms():
         with connect() as db:
             rows = db.execute("SELECT id, name FROM rooms ORDER BY name COLLATE NOCASE").fetchall()
         return [{"id": r[0], "name": r[1]} for r in rows]
 
-    @app.post("/admin/rooms", dependencies=[Depends(require_session)])
+    @app.post("/admin/rooms", dependencies=[Depends(require_admin)])
     def create_room(body: RoomRequest):
         name = body.name.strip()
         if not name:
@@ -571,7 +877,7 @@ def create_app(
                 raise HTTPException(status_code=409, detail="a room with this name already exists")
         return {"id": cursor.lastrowid, "name": name}
 
-    @app.delete("/admin/rooms/{room_id}", dependencies=[Depends(require_session)])
+    @app.delete("/admin/rooms/{room_id}", dependencies=[Depends(require_admin)])
     def delete_room(room_id: int):
         with connect() as db:
             cursor = db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
@@ -583,7 +889,7 @@ def create_app(
             )
         return {"removed": room_id}
 
-    @app.put("/admin/guards/{guard_id}/setup", dependencies=[Depends(require_session)])
+    @app.put("/admin/guards/{guard_id}/setup", dependencies=[Depends(require_admin)])
     def camera_setup(guard_id: str, body: CameraSetup):
         validate_guard_id(guard_id)
         label = body.label.strip()
@@ -612,7 +918,7 @@ def create_app(
             "general_view": body.general_view,
         }
 
-    @app.put("/admin/guards/{guard_id}/control", dependencies=[Depends(require_session)])
+    @app.put("/admin/guards/{guard_id}/control", dependencies=[Depends(require_admin)])
     def admin_control(guard_id: str, body: ControlRequest):
         validate_guard_id(guard_id)
         with connect() as db:
@@ -624,7 +930,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail="unknown guard")
         return {"recording": body.recording, "resolution": body.resolution}
 
-    @app.delete("/admin/guards/{guard_id}", dependencies=[Depends(require_session)])
+    @app.delete("/admin/guards/{guard_id}", dependencies=[Depends(require_admin)])
     def remove_guard(guard_id: str):
         validate_guard_id(guard_id)
         with connect() as db:
@@ -638,7 +944,7 @@ def create_app(
         (data_dir / "snapshots" / f"{guard_id}.jpg").unlink(missing_ok=True)
         return {"removed": guard_id}
 
-    @app.post("/admin/pairing-codes", dependencies=[Depends(require_session)])
+    @app.post("/admin/pairing-codes", dependencies=[Depends(require_admin)])
     def create_pairing_code(body: PairingRequest):
         validate_guard_id(body.guard_id)
         code = f"{secrets.randbelow(1_000_000):06d}"
@@ -649,6 +955,192 @@ def create_app(
                 (code, body.guard_id, time.time() + pairing_ttl_s),
             )
         return {"code": code, "expires_in_seconds": pairing_ttl_s}
+
+    @app.delete("/admin/guards/{guard_id}/segments/{segment_id}", dependencies=[Depends(require_admin)])
+    def delete_footage(guard_id: str, segment_id: int):
+        validate_guard_id(guard_id)
+        with connect() as db:
+            row = db.execute(
+                "SELECT path FROM segments WHERE id = ? AND guard_id = ?", (segment_id, guard_id)
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="segment not found")
+            db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
+        Path(row[0]).unlink(missing_ok=True)
+        return {"removed": segment_id}
+
+    # Viewer accounts and groups, managed by admin users
+
+    def user_rows(db: sqlite3.Connection, where: str = "", params: tuple = ()) -> list:
+        rows = db.execute(
+            "SELECT id, username, is_admin FROM users " + where + " ORDER BY username COLLATE NOCASE",
+            params,
+        ).fetchall()
+        result = []
+        for user_id, username, is_admin in rows:
+            groups = db.execute(
+                "SELECT g.id, g.name FROM viewer_group_members m JOIN viewer_groups g ON g.id = m.group_id "
+                "WHERE m.user_id = ? ORDER BY g.name COLLATE NOCASE",
+                (user_id,),
+            ).fetchall()
+            result.append(
+                {
+                    "id": user_id,
+                    "username": username,
+                    "is_admin": bool(is_admin),
+                    "groups": [{"id": g[0], "name": g[1]} for g in groups],
+                }
+            )
+        return result
+
+    @app.get("/admin/users", dependencies=[Depends(require_admin)])
+    def list_users():
+        with connect() as db:
+            return user_rows(db)
+
+    @app.post("/admin/users", dependencies=[Depends(require_admin)])
+    def create_user(body: UserCreate):
+        with connect() as db:
+            try:
+                cursor = db.execute(
+                    "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?)",
+                    (body.username, hash_password(body.password), int(body.is_admin), time.time()),
+                )
+            except sqlite3.IntegrityError:
+                raise HTTPException(status_code=409, detail="that username already exists")
+            return {"id": cursor.lastrowid, "username": body.username, "is_admin": body.is_admin}
+
+    @app.put("/admin/users/{user_id}", dependencies=[Depends(require_admin)])
+    def update_user(user_id: int, body: UserUpdate):
+        with connect() as db:
+            row = db.execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="unknown user")
+            if body.is_admin is False and row[0] and admin_count(db) <= 1:
+                raise HTTPException(status_code=409, detail="the last admin user cannot be made a viewer")
+            try:
+                if body.username is not None:
+                    db.execute("UPDATE users SET username = ? WHERE id = ?", (body.username, user_id))
+                if body.is_admin is not None:
+                    db.execute("UPDATE users SET is_admin = ? WHERE id = ?", (int(body.is_admin), user_id))
+            except sqlite3.IntegrityError:
+                raise HTTPException(status_code=409, detail="that username already exists")
+            if body.password is not None:
+                db.execute(
+                    "UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(body.password), user_id)
+                )
+                # A new password signs the user out everywhere, so the old one cannot keep a session
+                db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            return user_rows(db, "WHERE id = ?", (user_id,))[0]
+
+    @app.delete("/admin/users/{user_id}", dependencies=[Depends(require_admin)])
+    def delete_user(user_id: int):
+        with connect() as db:
+            row = db.execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="unknown user")
+            if row[0] and admin_count(db) <= 1:
+                raise HTTPException(status_code=409, detail="the last admin user cannot be deleted")
+            db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        return {"removed": user_id}
+
+    def group_rows(db: sqlite3.Connection, where: str = "", params: tuple = ()) -> list:
+        groups = db.execute(
+            "SELECT id, name FROM viewer_groups " + where + " ORDER BY name COLLATE NOCASE", params
+        ).fetchall()
+        result = []
+        for group_id, name in groups:
+            rooms = db.execute(
+                "SELECT room_id FROM viewer_group_rooms WHERE group_id = ? ORDER BY room_id", (group_id,)
+            ).fetchall()
+            members = db.execute(
+                "SELECT user_id FROM viewer_group_members WHERE group_id = ? ORDER BY user_id", (group_id,)
+            ).fetchall()
+            result.append(
+                {
+                    "id": group_id,
+                    "name": name,
+                    "room_ids": [r[0] for r in rooms],
+                    "user_ids": [m[0] for m in members],
+                }
+            )
+        return result
+
+    def replace_group_links(db: sqlite3.Connection, group_id: int, room_ids: list, user_ids: list) -> None:
+        for room_id in set(room_ids):
+            if db.execute("SELECT 1 FROM rooms WHERE id = ?", (room_id,)).fetchone() is None:
+                raise HTTPException(status_code=422, detail="unknown room")
+        for user_id in set(user_ids):
+            if db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
+                raise HTTPException(status_code=422, detail="unknown user")
+        db.execute("DELETE FROM viewer_group_rooms WHERE group_id = ?", (group_id,))
+        db.execute("DELETE FROM viewer_group_members WHERE group_id = ?", (group_id,))
+        for room_id in set(room_ids):
+            db.execute("INSERT INTO viewer_group_rooms (group_id, room_id) VALUES (?, ?)", (group_id, room_id))
+        for user_id in set(user_ids):
+            db.execute("INSERT INTO viewer_group_members (group_id, user_id) VALUES (?, ?)", (group_id, user_id))
+
+    @app.get("/admin/groups", dependencies=[Depends(require_admin)])
+    def list_groups():
+        with connect() as db:
+            return group_rows(db)
+
+    @app.post("/admin/groups", dependencies=[Depends(require_admin)])
+    def create_group(body: GroupCreate):
+        with connect() as db:
+            try:
+                cursor = db.execute("INSERT INTO viewer_groups (name) VALUES (?)", (body.name.strip(),))
+            except sqlite3.IntegrityError:
+                raise HTTPException(status_code=409, detail="a group with this name already exists")
+            return {"id": cursor.lastrowid, "name": body.name.strip()}
+
+    @app.put("/admin/groups/{group_id}", dependencies=[Depends(require_admin)])
+    def update_group(group_id: int, body: GroupUpdate):
+        with connect() as db:
+            if db.execute("SELECT 1 FROM viewer_groups WHERE id = ?", (group_id,)).fetchone() is None:
+                raise HTTPException(status_code=404, detail="unknown group")
+            try:
+                db.execute("UPDATE viewer_groups SET name = ? WHERE id = ?", (body.name.strip(), group_id))
+            except sqlite3.IntegrityError:
+                raise HTTPException(status_code=409, detail="a group with this name already exists")
+            replace_group_links(db, group_id, body.room_ids, body.user_ids)
+            return group_rows(db, "WHERE id = ?", (group_id,))[0]
+
+    @app.delete("/admin/groups/{group_id}", dependencies=[Depends(require_admin)])
+    def delete_group(group_id: int):
+        with connect() as db:
+            cursor = db.execute("DELETE FROM viewer_groups WHERE id = ?", (group_id,))
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="unknown group")
+        return {"removed": group_id}
+
+    # Software update
+
+    @app.get("/admin/update", dependencies=[Depends(require_admin)])
+    def get_update(logs: bool = False):
+        status = read_update_status()
+        installed = installed_commit_file.read_text(encoding="utf-8").strip() if installed_commit_file.exists() else None
+        result = {**status, "installed_commit": installed}
+        if logs:
+            text = update_log_file.read_text(encoding="utf-8", errors="replace") if update_log_file.exists() else ""
+            result["log"] = "\n".join(text.splitlines()[-300:])
+        return result
+
+    @app.post("/admin/update", status_code=202, dependencies=[Depends(require_admin)])
+    def start_update():
+        current = read_update_status()
+        if current.get("state") == "running" and time.time() - current.get("updated_at", 0) < UPDATE_STALE_S:
+            raise HTTPException(status_code=409, detail="an update is already running")
+        write_update_status("running", "Starting the updater")
+        try:
+            starter()
+        except Exception:
+            log.exception("Could not start the updater")
+            write_update_status(
+                "error", "The updater could not be started. Run the install script once to set it up."
+            )
+            raise HTTPException(status_code=500, detail="the updater could not be started")
+        return {"state": "running"}
 
     # Device pairing and ingestion
 
@@ -713,6 +1205,8 @@ def create_app(
             )
         segment_id = cursor.lastrowid
         enforce_quota()
+        if watermark:
+            queue_watermark(segment_id, guard_id, str(target), started_at)
         return {"id": segment_id, "duplicate": False}
 
     @app.post("/guards/{guard_id}/events")
@@ -776,6 +1270,46 @@ def create_app(
             "recording": recording,
             "resolution": resolution,
         }
+
+    @app.get("/guards/{guard_id}/setup")
+    def device_get_setup(
+        guard_id: str,
+        x_guard_token: Optional[str] = Header(default=None),
+    ):
+        check_guard(guard_id, x_guard_token)
+        with connect() as db:
+            row = db.execute("SELECT label, room_id FROM devices WHERE guard_id = ?", (guard_id,)).fetchone()
+            rooms = db.execute("SELECT id, name FROM rooms ORDER BY name COLLATE NOCASE").fetchall()
+        return {
+            "label": row[0],
+            "room_id": row[1],
+            "rooms": [{"id": r[0], "name": r[1]} for r in rooms],
+        }
+
+    @app.put("/guards/{guard_id}/setup")
+    def device_set_setup(
+        guard_id: str,
+        body: DeviceSetup,
+        x_guard_token: Optional[str] = Header(default=None),
+    ):
+        # The phone can name itself and choose its room during setup. The general view is cleared when the room changes.
+        check_guard(guard_id, x_guard_token)
+        with connect() as db:
+            current = db.execute("SELECT label, room_id FROM devices WHERE guard_id = ?", (guard_id,)).fetchone()
+            if current is None:
+                raise HTTPException(status_code=404, detail="unknown guard")
+            label = current[0] if body.label is None else body.label.strip()
+            # The phone leaves room_id out when the room list could not be loaded, which keeps the saved room
+            room_id = body.room_id if "room_id" in body.model_fields_set else current[1]
+            if room_id is not None and db.execute("SELECT 1 FROM rooms WHERE id = ?", (room_id,)).fetchone() is None:
+                raise HTTPException(status_code=422, detail="unknown room")
+            room_changed = current[1] != room_id
+            db.execute(
+                "UPDATE devices SET label = ?, room_id = ?, general_view = CASE WHEN ? THEN 0 ELSE general_view END "
+                "WHERE guard_id = ?",
+                (label, room_id, int(room_changed), guard_id),
+            )
+        return {"label": label, "room_id": room_id}
 
     @app.put("/guards/{guard_id}/sensitivity")
     def device_sensitivity(
@@ -859,24 +1393,33 @@ def create_app(
         partial.replace(target)  # rename is atomic, so a half-written image is never served
         return {"ok": True}
 
-    # Viewer read endpoints. These need the admin login, so footage is not open to the whole LAN.
+    # Viewer read endpoints. These need a login, and viewers only see the rooms of their groups.
 
-    @app.get("/layout", dependencies=[Depends(require_session)])
-    def get_layout():
+    @app.get("/layout")
+    def get_layout(user: dict = Depends(require_session)):
+        rooms_filter = visible_room_ids(user)
         with connect() as db:
             rooms = db.execute("SELECT id, name FROM rooms ORDER BY name COLLATE NOCASE").fetchall()
             cameras = db.execute(
                 "SELECT d.guard_id, d.label, d.room_id, d.general_view, h.last_seen, h.recording, "
-                "h.moving, d.motion_sensitivity, d.desired_recording, d.desired_resolution "
+                "h.moving, d.motion_sensitivity, d.desired_recording, d.desired_resolution, "
+                "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_motion "
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
             ).fetchall()
+
+        now = time.time()
 
         def snapshot_time(guard_id: str) -> Optional[int]:
             path = data_dir / "snapshots" / f"{guard_id}.jpg"
             return int(path.stat().st_mtime) if path.exists() else None
 
+        visible_rooms = [r for r in rooms if rooms_filter is None or r[0] in rooms_filter]
+        visible_cameras = [
+            c for c in cameras if rooms_filter is None or (c[2] is not None and c[2] in rooms_filter)
+        ]
         return {
-            "rooms": [{"id": r[0], "name": r[1]} for r in rooms],
+            "user": {"username": user["username"], "is_admin": user["is_admin"]},
+            "rooms": [{"id": r[0], "name": r[1]} for r in visible_rooms],
             "cameras": [
                 {
                     "guard_id": c[0],
@@ -884,31 +1427,34 @@ def create_app(
                     "room_id": c[2],
                     "general_view": bool(c[3]),
                     "last_seen": c[4],
+                    "online": c[4] is not None and now - c[4] <= ONLINE_WINDOW_S,
                     "recording": None if c[5] is None else bool(c[5]),
                     "moving": None if c[6] is None else bool(c[6]),
                     "motion_sensitivity": c[7],
                     "desired_recording": bool(c[8]),
                     "desired_resolution": c[9],
                     "snapshot_at": snapshot_time(c[0]),
+                    # The viewer reloads a camera's motion list when this changes
+                    "last_motion_at": c[10],
                 }
-                for c in cameras
+                for c in visible_cameras
             ],
         }
 
-    @app.get("/guards/{guard_id}/snapshot", dependencies=[Depends(require_session)])
-    def get_snapshot(guard_id: str):
-        validate_guard_id(guard_id)
+    @app.get("/guards/{guard_id}/snapshot")
+    def get_snapshot(guard_id: str, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
         target = data_dir / "snapshots" / f"{guard_id}.jpg"
         if not target.exists():
             raise HTTPException(status_code=404, detail="no snapshot yet")
         return FileResponse(target, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
-    @app.get("/guards/{guard_id}/segments", dependencies=[Depends(require_session)])
-    def list_segments(guard_id: str):
-        validate_guard_id(guard_id)
+    @app.get("/guards/{guard_id}/segments")
+    def list_segments(guard_id: str, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
         with connect() as db:
             rows = db.execute(
-                "SELECT s.id, s.started_at, s.ended_at, s.size_bytes, "
+                "SELECT s.id, s.started_at, s.ended_at, s.size_bytes, s.watermarked, "
                 "(SELECT COUNT(*) FROM events e WHERE e.guard_id = s.guard_id "
                 " AND e.started_at < s.ended_at AND e.ended_at > s.started_at) AS motion_events "
                 "FROM segments s WHERE s.guard_id = ? ORDER BY s.started_at",
@@ -920,14 +1466,15 @@ def create_app(
                 "started_at": r[1],
                 "ended_at": r[2],
                 "size_bytes": r[3],
-                "motion_events": r[4],
+                "watermarked": bool(r[4]),
+                "motion_events": r[5],
             }
             for r in rows
         ]
 
-    @app.get("/guards/{guard_id}/events", dependencies=[Depends(require_session)])
-    def list_events(guard_id: str):
-        validate_guard_id(guard_id)
+    @app.get("/guards/{guard_id}/events")
+    def list_events(guard_id: str, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
         with connect() as db:
             rows = db.execute(
                 "SELECT id, started_at, ended_at, score FROM events WHERE guard_id = ? ORDER BY started_at",
@@ -935,9 +1482,9 @@ def create_app(
             ).fetchall()
         return [{"id": r[0], "started_at": r[1], "ended_at": r[2], "score": r[3]} for r in rows]
 
-    @app.get("/guards/{guard_id}/segments/{segment_id}/video", dependencies=[Depends(require_session)])
-    def get_video(guard_id: str, segment_id: int):
-        validate_guard_id(guard_id)
+    @app.get("/guards/{guard_id}/segments/{segment_id}/video")
+    def get_video(guard_id: str, segment_id: int, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
         with connect() as db:
             row = db.execute(
                 "SELECT path FROM segments WHERE id = ? AND guard_id = ?",
