@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var previewFrame: FrameLayout
     private lateinit var resolutionNote: TextView
     private val resolutionButtons = LinkedHashMap<VideoResolution, Button>()
+    private lateinit var rotationButton: Button
 
     // Setup screen state
     private lateinit var serverUrl: EditText
@@ -68,6 +69,18 @@ class MainActivity : Activity() {
     private lateinit var setupStatus: TextView
     private lateinit var pairButton: Button
     private lateinit var backButton: Button
+
+    // Setup steps after pairing: step 2 names the camera, step 3 picks its room
+    private lateinit var nameRoot: View
+    private lateinit var roomRoot: View
+    private lateinit var nameInput: EditText
+    private lateinit var nameStatus: TextView
+    private lateinit var roomList: LinearLayout
+    private lateinit var roomStatus: TextView
+    private val roomButtons = LinkedHashMap<Int?, Button>()
+    // The name and room saved on the server, or null when they could not be read
+    private var loadedSetup: GuardSetup? = null
+    private var chosenRoomId: Int? = null
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -115,6 +128,8 @@ class MainActivity : Activity() {
         window.statusBarColor = BACKGROUND
         window.navigationBarColor = BACKGROUND
         setupRoot = buildSetupScreen()
+        nameRoot = buildNameScreen()
+        roomRoot = buildRoomScreen()
         liveRoot = buildLiveScreen()
         if (GuardConfig.load(this).isComplete) showLive() else showSetup()
     }
@@ -158,8 +173,41 @@ class MainActivity : Activity() {
         updatePreviewSize(chosen)
         updateResolutionButtons(chosen)
         updateSensitivityButtons()
+        updateRotationButton()
         updateControls()
         if (visible) bindGuard(create = false)
+    }
+
+    private fun buildNameScreen(): View {
+        nameInput = styledEdit("Camera name, e.g. Kitchen window")
+        nameStatus = textView("", 14f, MUTED)
+        val column = screenColumn()
+        column.addView(textView("Step 2 of 3: name this camera", 22f, TEXT))
+        column.addView(textView("Optional. The name is shown in the viewer and the admin panel.", 14f, MUTED), matchWidth(top = 8))
+        column.addView(nameInput, matchWidth(top = 16))
+        column.addView(button("Next") { onNameNext() }, matchWidth(top = 12))
+        column.addView(button("Back to pairing") { showSetup() }, matchWidth(top = 8))
+        column.addView(nameStatus, matchWidth(top = 12))
+        return ScrollView(this).apply {
+            setBackgroundColor(BACKGROUND)
+            addView(column)
+        }
+    }
+
+    private fun buildRoomScreen(): View {
+        roomList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        roomStatus = textView("", 14f, MUTED)
+        val column = screenColumn()
+        column.addView(textView("Step 3 of 3: choose the room", 22f, TEXT))
+        column.addView(textView("The room decides which camera the room card shows.", 14f, MUTED), matchWidth(top = 8))
+        column.addView(roomList, matchWidth(top = 12))
+        column.addView(roomStatus, matchWidth(top = 8))
+        column.addView(button("Save and start") { onSaveSetupPressed() }, matchWidth(top = 16))
+        column.addView(button("Back") { setContentView(nameRoot) }, matchWidth(top = 8))
+        return ScrollView(this).apply {
+            setBackgroundColor(BACKGROUND)
+            addView(column)
+        }
     }
 
     private fun buildSetupScreen(): View {
@@ -172,11 +220,11 @@ class MainActivity : Activity() {
             filters = arrayOf<InputFilter>(InputFilter.LengthFilter(6))
         }
         setupStatus = textView("", 14f, MUTED)
-        pairButton = button("Pair and start") { onPairPressed() }
+        pairButton = button("Pair and continue") { onPairPressed() }
         backButton = button("Back to the live view") { showLive() }
 
         val column = screenColumn()
-        column.addView(textView("OnlyGuarder setup", 22f, TEXT))
+        column.addView(textView("Step 1 of 3: pair this phone", 22f, TEXT))
         column.addView(serverUrl, matchWidth(top = 16))
         column.addView(guardId, matchWidth(top = 8))
         column.addView(pairingCode, matchWidth(top = 8))
@@ -191,7 +239,6 @@ class MainActivity : Activity() {
 
     private fun buildLiveScreen(): View {
         val column = screenColumn()
-        column.addView(textView("OnlyGuarder", 22f, TEXT))
         statusLine = textView("", 14f, MUTED)
         column.addView(statusLine, matchWidth(top = 4))
 
@@ -242,6 +289,10 @@ class MainActivity : Activity() {
         resolutionNote = textView("", 13f, MUTED)
         column.addView(resolutionNote, matchWidth(top = 4))
 
+        column.addView(textView("Picture rotation", 14f, MUTED), matchWidth(top = 16))
+        rotationButton = button("") { onRotationPressed() }
+        column.addView(rotationButton, matchWidth(top = 6))
+
         audioSwitch = Switch(this).apply {
             text = "Live audio"
             setTextColor(TEXT)
@@ -281,8 +332,7 @@ class MainActivity : Activity() {
             saved.serverUrl == url && saved.guardId == id
         if (canReuse) {
             GuardConfig.save(this, GuardConfig(url, id, saved.deviceToken, saved.motionSensitivity))
-            showLive()
-            ensurePermissionsThenStart()
+            showNameStep()
             return
         }
 
@@ -317,8 +367,7 @@ class MainActivity : Activity() {
                     val keep = GuardConfig.load(this).motionSensitivity
                     GuardConfig.save(this, GuardConfig(url, id, paired, keep))
                     pairingCode.setText("")
-                    showLive()
-                    ensurePermissionsThenStart()
+                    showNameStep()
                 } else {
                     setupStatus.text = error ?: "Pairing failed."
                 }
@@ -326,7 +375,127 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    // ---- Setup steps 2 and 3 ----
+
+    private fun showNameStep() {
+        loadedSetup = null
+        nameInput.setText("")
+        nameStatus.text = "Loading the saved name..."
+        setContentView(nameRoot)
+        loadSetup {
+            loadedSetup?.let { nameInput.setText(it.label) }
+            nameStatus.text = if (loadedSetup == null) {
+                "The server cannot be reached right now, so the saved name stays as it is."
+            } else {
+                ""
+            }
+        }
+    }
+
+    private fun onNameNext() {
+        if (loadedSetup != null) {
+            showRoomStep()
+            return
+        }
+        nameStatus.text = "Loading..."
+        loadSetup { showRoomStep() }
+    }
+
+    private fun showRoomStep() {
+        val setup = loadedSetup
+        chosenRoomId = setup?.roomId
+        buildRoomButtons(setup)
+        roomStatus.text = if (setup == null) "The rooms could not be loaded, so the camera keeps its room." else ""
+        setContentView(roomRoot)
+    }
+
+    private fun buildRoomButtons(setup: GuardSetup?) {
+        roomList.removeAllViews()
+        roomButtons.clear()
+        if (setup != null) {
+            addRoomButton(null, "No room")
+            for ((id, name) in setup.rooms) addRoomButton(id, name)
+        }
+        updateRoomButtons()
+    }
+
+    private fun addRoomButton(roomId: Int?, label: String) {
+        roomButtons[roomId] = button(label) { onRoomPressed(roomId) }
+        roomList.addView(roomButtons.getValue(roomId), matchWidth(top = 6))
+    }
+
+    private fun onRoomPressed(roomId: Int?) {
+        chosenRoomId = roomId
+        updateRoomButtons()
+    }
+
+    private fun updateRoomButtons() {
+        val known = loadedSetup != null
+        for ((id, choice) in roomButtons) {
+            val selected = known && id == chosenRoomId
+            choice.setBackgroundColor(if (selected) SELECTED else CARD)
+            choice.setTextColor(if (selected) TEXT else MUTED)
+        }
+    }
+
+    /**
+     * Saves the name and room, then starts recording. A failure is shown, but the phone still starts,
+     * because the owner can change the name and room later with Change pairing.
+     */
+    private fun onSaveSetupPressed() {
+        val config = GuardConfig.load(this)
+        val typed = nameInput.text.toString().trim()
+        val label = if (typed.isEmpty()) null else typed
+        val roomsKnown = loadedSetup != null
+        val room = chosenRoomId
+        roomStatus.text = "Saving..."
+        Thread {
+            val saved = try {
+                ServerClient(config).sendSetup(label, roomsKnown, room)
+            } catch (e: IOException) {
+                false
+            }
+            runOnUiThread {
+                showLive()
+                ensurePermissionsThenStart()
+                if (!saved) {
+                    showMessage("The name and room could not be saved. Change them later with Change pairing.")
+                }
+            }
+        }.start()
+    }
+
+    /** Reads the saved name and room on a background thread. The callback runs on the main thread either way. */
+    private fun loadSetup(then: () -> Unit) {
+        val config = GuardConfig.load(this)
+        Thread {
+            val setup = try {
+                ServerClient(config).fetchSetup()
+            } catch (e: IOException) {
+                null
+            } catch (e: JSONException) {
+                null
+            }
+            runOnUiThread {
+                loadedSetup = setup
+                then()
+            }
+        }.start()
+    }
+
     // ---- Live actions ----
+
+    private fun onRotationPressed() {
+        val next = (GuardConfig.loadRotation(this) + 90) % 360
+        GuardConfig.saveRotation(this, next)
+        updateRotationButton()
+        showMessage("Picture rotation set to $next degrees. It applies from the next minute of footage.")
+    }
+
+    private fun updateRotationButton() {
+        if (!::rotationButton.isInitialized) return
+        rotationButton.text = "Rotation ${GuardConfig.loadRotation(this)} degrees, tap to turn 90 more"
+    }
 
     private fun onSensitivityPressed(level: MotionSensitivity) {
         val config = GuardConfig.load(this)
@@ -445,6 +614,8 @@ class MainActivity : Activity() {
 
     private fun updateStatus() {
         if (!::statusLine.isInitialized || liveRoot.parent == null) return
+        // Read from the saved settings on every refresh, so a change made in the admin panel shows at once
+        updateSensitivityButtons()
         val current = binder?.status()
         lastStatus = current
         val threshold = GuardConfig.load(this).motionSensitivity.changedFraction

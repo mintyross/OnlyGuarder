@@ -9,6 +9,9 @@ import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
 
+/** The camera name and room saved on the server, with the rooms the owner can choose from. */
+data class GuardSetup(val label: String, val roomId: Int?, val rooms: List<Pair<Int, String>>)
+
 /** Sends segments and heartbeats to the server with the device token. */
 class ServerClient(private val config: GuardConfig) {
 
@@ -84,7 +87,54 @@ class ServerClient(private val config: GuardConfig) {
         }.code
     }
 
+    /** Reads the saved camera name, its room and the rooms the server has. Throws IOException when the server cannot be reached or refuses. */
+    fun fetchSetup(): GuardSetup {
+        val reply = get("/guards/${config.guardId}/setup")
+        if (reply.code !in 200..299) throw IOException("The server refused the setup (HTTP ${reply.code})")
+        val json = JSONObject(reply.body)
+        val rooms = json.getJSONArray("rooms")
+        return GuardSetup(
+            label = json.optString("label", ""),
+            roomId = if (json.isNull("room_id")) null else json.getInt("room_id"),
+            rooms = (0 until rooms.length()).map { index ->
+                val room = rooms.getJSONObject(index)
+                room.getInt("id") to room.getString("name")
+            },
+        )
+    }
+
+    /**
+     * Saves the camera name and, when changeRoom is true, the room (null means no room).
+     * A null label and an unchanged room are left out of the request, so the saved values stay.
+     * Returns true when the server accepted it. Throws IOException when the server is unreachable.
+     */
+    fun sendSetup(label: String?, changeRoom: Boolean, roomId: Int?): Boolean {
+        val fields = JSONObject()
+        if (label != null) fields.put("label", label)
+        if (changeRoom) fields.put("room_id", roomId ?: JSONObject.NULL)
+        return post("/guards/${config.guardId}/setup", "application/json", method = "PUT") { out ->
+            out.writeBytes(fields.toString())
+        }.code in 200..299
+    }
+
     private class Reply(val code: Int, val body: String)
+
+    // A GET has no body, so it does not open an output stream the way post does
+    private fun get(path: String): Reply {
+        val connection = URL(config.serverUrl + path).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 60_000
+        connection.setRequestProperty("X-Guard-Token", config.deviceToken)
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            return Reply(code, body)
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     private fun send(
         path: String,

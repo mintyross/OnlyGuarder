@@ -39,6 +39,13 @@ data class GuardConfig(
             preferences(context).edit().putString("resolution", value.name).apply()
         }
 
+        /** The rotation written into the recording on this phone: 0, 90, 180 or 270 degrees. */
+        fun loadRotation(context: Context): Int = preferences(context).getInt("rotation", 0)
+
+        fun saveRotation(context: Context, degrees: Int) {
+            preferences(context).edit().putInt("rotation", degrees).apply()
+        }
+
         /**
          * False after the owner stops the service, so a reboot does not start it again.
          * Missing means true, which keeps an install from before this flag recording after a reboot.
