@@ -252,13 +252,15 @@ The label and the room are stamped on every live picture and every recording, so
 > If a camera shows **Waiting for the first picture from this camera**, the phone has not sent its first picture yet. Give it a minute, then check *Trouble?* below.
 
 > [!NOTE]
-> Two controls from the viewer are not yet applied on the phone: the **recording pause** and the **recording size**. The phone's own buttons still work. The new sensitivity may also not show on the phone's screen yet, although the phone uses it.
+> Two controls from the viewer are not yet applied on the phone: the **recording pause** and the **recording size**. The phone's own buttons still work.
 
 ---
 
 ## 🔁 Updating later
 
-Run these on the server after each new version is released:
+The easiest way is the **Update the server** button in the admin panel at `/admin`. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. The panel shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
+
+The button works after the install script has been run once with this version. It is a one-time step, because the script sets up the permission the button needs:
 
 ```bash
 cd ~/OnlyGuarder
@@ -266,7 +268,7 @@ git pull --ff-only
 sudo ./server/install.sh --port 8000
 ```
 
-The script copies the new server and viewer, updates the Python packages, and restarts the service. Your footage and settings stay in `/var/lib/onlyguarder`.
+The same script can also be run by hand at any time. It copies the new server and viewer, updates the Python packages and restarts the service. Your footage and settings stay in `/var/lib/onlyguarder`.
 
 For the phones, install the newest APK over the old one. Your pairing stays in place.
 
