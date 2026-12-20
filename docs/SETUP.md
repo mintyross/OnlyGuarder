@@ -1,0 +1,336 @@
+<div align="center">
+
+# 🧭 OnlyGuarder setup guide
+
+### From an empty computer to your first motion alert
+
+This guide is for someone who has never set up a server or an Android app. Follow it in order. Every step says what you should see, so you know you are on track.
+
+[**Before you start**](#-before-you-start) · [**Server**](#-part-1-the-server) · [**Phones**](#-part-2-the-guard-phones) · [**Cameras**](#-part-3-rooms-and-cameras) · [**Test it**](#-part-4-test-it) · [**Trouble?**](#-trouble)
+
+</div>
+
+> [!WARNING]
+> **Early development.** OnlyGuarder is not yet approved for real use. Check the rules on video surveillance and audio recording where you live before you record anyone.
+
+---
+
+## 🧾 Before you start
+
+### What you need
+
+| | Item | Notes |
+| :-: | --- | --- |
+| 🖥️ | **A server computer** | Tested on a Dell Inspiron 3537 with Debian stable. It stays on, so keep it plugged in and use a good power source. |
+| 📱 | **One Android phone per camera** | Android 7.0 or newer. Tested on a Samsung Galaxy J5 (2017) with LineageOS 7.1.2. Tests on a Poco M4 Pro 4G are in progress. |
+| 📶 | **Your Wi-Fi router** | Phones and server must be on the same home network. |
+| 💻 | **Any device with a browser** | For the admin panel and the viewer. |
+| ⌨️ | **A keyboard and a screen** | For the server computer during installation. You can unplug them afterwards. |
+
+### What you need to know
+
+You only need to be able to open a terminal, paste a line, press Enter, and read the output. Every command is given in full below.
+
+> [!TIP]
+> Write down three things as you go: the **server address** (for example `192.168.1.50`), the **admin password** you choose, and the **guard names** you use. You will need them on every phone.
+
+---
+
+## 🖥️ Part 1: The server
+
+### 1.1 Install Debian
+
+1. Download **Debian stable** (the *netinst* image) from [debian.org](https://www.debian.org/distrib/).
+2. Write it to a USB stick. On Linux or macOS, the `dd` tool does this. On Windows, use [Rufus](https://rufus.ie).
+3. Boot the server computer from the USB stick and follow the installer.
+4. When it asks what software to install, tick **SSH server** and **standard system utilities**. Untick the desktop environment if you do not need one.
+5. Finish the installation and let the computer restart.
+
+You should see a login prompt, or a desktop, on the server.
+
+### 1.2 Find the server address
+
+Log in on the server and run:
+
+```bash
+hostname -I
+```
+
+The first address printed is the **server address** (for example `192.168.1.50`). Write it down.
+
+> [!NOTE]
+> Give the server a fixed address in your router's settings, so the address does not change after a restart. Your router's manual shows how.
+
+### 1.3 Download the project
+
+Install `git`, then download the project:
+
+```bash
+sudo apt update
+sudo apt install -y git
+git clone https://github.com/mintyross/OnlyGuarder.git
+cd OnlyGuarder
+```
+
+You should see a folder named `OnlyGuarder` appear, and the `cd` command should move you into it without an error.
+
+### 1.4 Run the install script
+
+```bash
+sudo ./server/install.sh --port 8000
+```
+
+The first run can take a while, because it downloads the Python packages. It shows a numbered step from 1 to 7, and it may print dots while it waits. This is normal.
+
+When it finishes, it prints three things:
+
+- The address of the admin panel, such as `http://192.168.1.50:8000/admin`.
+- A line that starts with **First start: enter this setup code**.
+- The server answers, and the service starts at every boot.
+
+> [!IMPORTANT]
+> Copy the **setup code** exactly. It is needed in the next step, and it is printed only until you set the admin password.
+
+<details>
+<summary><b>I missed the setup code</b></summary>
+
+Run this on the server to see the last one that was printed:
+
+```bash
+sudo journalctl -u onlyguarder --no-pager -n 200 | grep 'setup code' | tail -n 1
+```
+
+The code is the last word on the line.
+
+</details>
+
+### 1.5 Set the admin password
+
+1. On another device on your network, open the admin address from the installer, for example `http://192.168.1.50:8000/admin`.
+2. You should see the heading **OnlyGuarder admin** and the sentence *Set the admin password.*
+3. Type the **setup code** into **Setup code**.
+4. Choose a password of at least 8 characters and type it twice.
+5. Tap **Set password**.
+
+The page then shows the login form. Log in with the password you just chose.
+
+> [!NOTE]
+> The admin password is the key to everything in the system. Write it down somewhere safe.
+
+---
+
+### 1.6 Remote access (development only)
+
+> [!WARNING]
+> Tailscale is used for **development only** for now. A different solution for remote access is planned for production and is not built yet. Do not rely on it to keep your home secure.
+
+Tailscale lets you open the viewer from outside your home, without opening anything on your router. It is optional, and the phones never use it. The Guard phones stay on your home Wi-Fi.
+
+1. On the server, install Tailscale by following the steps on the [official Linux page](https://tailscale.com/download/linux).
+2. On the server, run:
+
+   ```bash
+   sudo tailscale up
+   ```
+
+   Open the link it prints and sign in.
+3. On the device you watch from, install Tailscale from its official page and sign in with the **same account**.
+4. On the server, find its Tailscale address:
+
+   ```bash
+   tailscale ip -4
+   ```
+
+5. On the watching device, open `http://<tailscale address>:8000/`. The viewer should load as it does at home.
+
+> [!NOTE]
+> The Tailscale address works only while both devices are online and signed in to the same account.
+
+---
+
+## 📱 Part 2: The Guard phones
+
+Each phone becomes one **Guard**. Repeat these steps for every phone.
+
+### 2.1 Install the Guard app
+
+The Guard app is published as an APK file on the project's **GitHub Releases** page.
+
+1. On the phone, open the release page in a browser and download the newest APK file.
+2. Open the downloaded file. Android will ask whether you allow installs from this source. Allow it for the browser or file manager you used, then install.
+
+> [!WARNING]
+> **Releases are not published yet.** Until the first release, the APK must be built from the `guard/` folder. The steps are in the expandable section below.
+
+<details>
+<summary><b>Build the APK yourself (until the first release)</b></summary>
+
+1. On any computer, install [Android Studio](https://developer.android.com/studio).
+2. Open the `guard/` folder from the project as a project.
+3. Choose **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
+4. Copy the APK from the `app/build/outputs/apk/` folder to the phone.
+
+Android Studio is needed only for this build. Once releases are published, you do not need it.
+
+</details>
+
+### 2.2 Place the phone
+
+Where the phone sits decides what it sees, so choose the spot before you pair it.
+
+| Do | Don't |
+| --- | --- |
+| 📐 Mount it high, about 2 metres or more, so it is out of reach | 🪟 Point it at a window or a bright lamp, because the glare hides the picture |
+| 🎯 Aim it at the place you want to see, with a clear view of the door or the room | 🌞 Leave it in direct sunlight or next to a heater, because the phone overheats |
+| 📶 Check that the phone has a good Wi-Fi signal where it sits | 🏘️ Point it at your neighbours' property or a public street |
+| 🔌 Put it within reach of a power socket and a short, tidy cable | 🧱 Hide it behind a curtain or a plant, because it cannot see through them |
+
+> [!TIP]
+> Test the spot before you fix it. After you pair the phone, look at its picture in the viewer at different times of day, and move the phone until the picture is clear.
+
+> [!NOTE]
+> The live preview stops when the phone's screen turns off, because the Guard app does not keep the screen on. The phone is designed to keep recording with the screen off. Check this on your own phone before you rely on it.
+
+### 2.3 Keep the phone running
+
+- Plug the phone in and keep it plugged in. It records all the time.
+- Turn off battery optimization for OnlyGuarder if your phone has it. Phones made by Xiaomi, Poco and some other brands stop background apps unless you allow them to run in the background.
+- Allow OnlyGuarder to start automatically after a reboot, where your phone has that setting.
+
+### 2.4 Pair the phone
+
+1. Open **OnlyGuarder** on the phone.
+2. Allow **camera**, **microphone** and **notifications** when the app asks.
+3. On the admin panel, go to **Pair a phone**. Type a name for this phone in **Guard id, as typed on the phone**, for example `guard-1`. Tap **Create pairing code**.
+4. The panel shows a six-digit **pairing code**. It is valid for 10 minutes.
+5. On the phone, fill in the three boxes:
+   - **Server**: the address from the admin panel, such as `http://192.168.1.50:8000`.
+   - **Guard id**: the same name you typed on the admin panel, such as `guard-1`.
+   - **Pairing code**: the six digits.
+6. Tap **Pair and start**.
+
+The live view opens, with a motion meter. The phone also appears in the admin panel's **Guards** list.
+
+> [!TIP]
+> Give each phone its own guard name (`guard-1`, `guard-2`, and so on), so you can tell the cameras apart in the admin panel.
+
+---
+
+## 🏠 Part 3: Rooms and cameras
+
+Each camera gets a **label**, a **room**, and a **general view**. The general view is the camera that represents its room on the room card in the viewer.
+
+### 3.1 Create the rooms
+
+1. In the admin panel, go to **Rooms**.
+2. Type the room name, such as `Kitchen`, and tap **Add room**.
+3. Repeat for each room.
+
+### 3.2 Set up each camera
+
+1. In the admin panel, go to **Camera setup**.
+2. In the row for the camera, type a **label** (for example `Sink`), choose its **room**, and tick **General view of its room** if this camera should represent the room.
+3. Tap **Save**.
+
+> [!NOTE]
+> Each room can have only one general view. Ticking the box on one camera clears it on the others in the same room.
+
+The label and the room are stamped on every live picture and every recording, so choose names you will recognize later.
+
+---
+
+## ✅ Part 4: Test it
+
+1. Open the viewer on any device on your network: `http://192.168.1.50:8000/`.
+2. You should see a card for each room. The card shows the general view of that room.
+3. Walk in front of a camera.
+4. Give it a few seconds, then single-click the camera's preview. You should see its **motion events** and **clips** appear. A single click opens the motion list.
+5. Double-click a preview to open its action menu. You can change its sensitivity, set up the camera, and pause or resume recording.
+6. Optional: in the admin panel, set up **push alerts**. Enter an **ntfy topic address** under **Storage and alerts**, or a **Telegram chat id** and **bot token**. Walk in front of the camera again and check that the alert arrives.
+
+> [!IMPORTANT]
+> If a camera shows **Waiting for the first picture from this camera**, the phone has not sent its first picture yet. Give it a minute, then check *Trouble?* below.
+
+> [!NOTE]
+> Two controls from the viewer are not yet applied on the phone: the **recording pause** and the **recording size**. The phone's own buttons still work. The new sensitivity may also not show on the phone's screen yet, although the phone uses it.
+
+---
+
+## 🔁 Updating later
+
+Run these on the server after each new version is released:
+
+```bash
+cd ~/OnlyGuarder
+git pull --ff-only
+sudo ./server/install.sh --port 8000
+```
+
+The script copies the new server and viewer, updates the Python packages, and restarts the service. Your footage and settings stay in `/var/lib/onlyguarder`.
+
+For the phones, install the newest APK over the old one. Your pairing stays in place.
+
+---
+
+## 🛠️ Trouble?
+
+<details>
+<summary><b>The admin panel does not open</b></summary>
+
+- Check that the server is on and that the address and port are right, for example `http://192.168.1.50:8000/admin`.
+- Check that your device is on the same Wi-Fi network as the server.
+- On the server, check that the service is running:
+
+  ```bash
+  sudo systemctl status onlyguarder
+  ```
+
+</details>
+
+<details>
+<summary><b>The phone says "Server unreachable"</b></summary>
+
+- The server must be on and reachable from the phone's network. Test by opening the admin panel address in the phone's browser.
+- If the phone says "Server refused the change (HTTP …)", the server is older than the app. Run the install script again on the server, as described in *Updating later*.
+
+</details>
+
+<details>
+<summary><b>The pairing code does not work</b></summary>
+
+Pairing codes expire after 10 minutes, and each one works once. Create a new code in the admin panel and try again.
+
+If the phone says **too many failed attempts**, wait a few minutes before you try again.
+
+</details>
+
+<details>
+<summary><b>The phone stops recording in the background</b></summary>
+
+Turn off battery optimization for OnlyGuarder, and allow it to start automatically after a reboot. On Xiaomi, Poco and some other phones, look for **Autostart** and **Battery saver** settings.
+
+</details>
+
+<details>
+<summary><b>The server was switched off or lost power</b></summary>
+
+Power the computer on by hand. The service starts at boot, and the phones resume uploading when the server is back. Nothing is lost while the server is off, but footage waits on the phone until the server answers.
+
+</details>
+
+<details>
+<summary><b>I forgot the admin password</b></summary>
+
+The admin panel has no password reset yet. Keep the password written down, in a safe place.
+
+</details>
+
+---
+
+<div align="center">
+
+*Take your time. Every step is one you can undo.*
+
+[⬆ Back to the README](../README.md)
+
+</div>
