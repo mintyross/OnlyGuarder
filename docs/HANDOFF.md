@@ -15,6 +15,15 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
+## 2026-12-21, viewer fixes merged, viewer redesign scope written (commit 2200711)
+
+Done: fixes merged to main as 2200711: the extend-session prompt appears only in the last 30 minutes (viewer and admin panel); laptop layout at 900 px and wider; a removed guard gets "guard removed" from the server, clears its pairing and returns to the pairing screen; automatic picture rotation from gravity and the camera mounting, with the manual button removed; square equal motion tiles and a pop-up footage player. The viewer redesign scope is written in `docs/UI_SCOPE.md` (added in the commit after 2200711). The Notion Roadmap has the decisions in "Decisions 2026-12-21".
+Verified: server suite 169 passing (the removal test now checks the "guard removed" reply); pure JVM Guard tests 35 passing (8 new for rotation); viewer and admin scripts pass `node --check`.
+Not verified: the Android app was not compiled (no SDK in the sandbox); removal, rotation direction and the pairing message are untested on the Poco; the viewer was not run in a browser after the changes; the Dell update button has not been run.
+Pending: the seven slices in `docs/UI_SCOPE.md` section 7 (Roadmap: "Viewer redesign: owner decisions (2026-12-21)"); bug to verify, `/layout` returns `last_motion_at` from phone movements, so a new detection may not refresh an open event list; device tests for removal and rotation; refresh of the open view only (Roadmap, Review 2026-12-20); seamless playback is a future goal.
+Next step: run `/resume`, then build slice 1 of `docs/UI_SCOPE.md` (routes with queries, sidebar and bottom bar, Cameras page, removal of the gesture menu and the Server panel link, Settings with the merged admin tools) after the owner confirms.
+Open question: the eight proposed defaults in `docs/UI_SCOPE.md` section 9 await the owner's confirmation; event-gated watermarking from the previous entry is still undecided.
+
 ## 2026-12-21, guard refactor, setup and handoff workflow (commit 22e1978)
 
 Done: accounts, groups and sessions on the server; footage watermark on the server; in-app server update through the admin panel; continuous recording on the phone; picture rotation; one app title; three-step phone setup; setup guide updated.
