@@ -39,11 +39,25 @@ data class GuardConfig(
             preferences(context).edit().putString("resolution", value.name).apply()
         }
 
-        /** The rotation written into the recording on this phone: 0, 90, 180 or 270 degrees. */
-        fun loadRotation(context: Context): Int = preferences(context).getInt("rotation", 0)
+        /**
+         * Forgets the server address, guard id and token after the owner removed this phone, and remembers
+         * that it was removed, so the pairing screen can say so once.
+         */
+        fun clearPairing(context: Context) {
+            preferences(context).edit()
+                .remove("server_url")
+                .remove("guard_id")
+                .remove("device_token")
+                .putBoolean("removed_notice", true)
+                .apply()
+        }
 
-        fun saveRotation(context: Context, degrees: Int) {
-            preferences(context).edit().putInt("rotation", degrees).apply()
+        /** True once after the owner removed this phone. Reading it clears it. */
+        fun takeRemovedNotice(context: Context): Boolean {
+            val prefs = preferences(context)
+            val removed = prefs.getBoolean("removed_notice", false)
+            if (removed) prefs.edit().putBoolean("removed_notice", false).apply()
+            return removed
         }
 
         /**

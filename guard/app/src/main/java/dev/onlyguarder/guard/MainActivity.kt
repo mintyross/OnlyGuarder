@@ -60,7 +60,6 @@ class MainActivity : Activity() {
     private lateinit var previewFrame: FrameLayout
     private lateinit var resolutionNote: TextView
     private val resolutionButtons = LinkedHashMap<VideoResolution, Button>()
-    private lateinit var rotationButton: Button
 
     // Setup screen state
     private lateinit var serverUrl: EditText
@@ -159,10 +158,11 @@ class MainActivity : Activity() {
         serverUrl.setText(config.serverUrl)
         guardId.setText(config.guardId)
         backButton.visibility = if (config.isComplete) View.VISIBLE else View.GONE
-        setupStatus.text = if (config.isComplete) {
-            "Paired. Enter a new code only to pair with another server."
-        } else {
-            "Not paired. Enter a pairing code from the server owner."
+        val removed = GuardConfig.takeRemovedNotice(this)
+        setupStatus.text = when {
+            removed -> "The owner removed this phone from the server. Enter a new pairing code to connect it again."
+            config.isComplete -> "Paired. Enter a new code only to pair with another server."
+            else -> "Not paired. Enter a pairing code from the server owner."
         }
         setContentView(setupRoot)
     }
@@ -173,7 +173,6 @@ class MainActivity : Activity() {
         updatePreviewSize(chosen)
         updateResolutionButtons(chosen)
         updateSensitivityButtons()
-        updateRotationButton()
         updateControls()
         if (visible) bindGuard(create = false)
     }
@@ -288,10 +287,6 @@ class MainActivity : Activity() {
         column.addView(resolutionRow, matchWidth(top = 6))
         resolutionNote = textView("", 13f, MUTED)
         column.addView(resolutionNote, matchWidth(top = 4))
-
-        column.addView(textView("Picture rotation", 14f, MUTED), matchWidth(top = 16))
-        rotationButton = button("") { onRotationPressed() }
-        column.addView(rotationButton, matchWidth(top = 6))
 
         audioSwitch = Switch(this).apply {
             text = "Live audio"
@@ -485,18 +480,6 @@ class MainActivity : Activity() {
 
     // ---- Live actions ----
 
-    private fun onRotationPressed() {
-        val next = (GuardConfig.loadRotation(this) + 90) % 360
-        GuardConfig.saveRotation(this, next)
-        updateRotationButton()
-        showMessage("Picture rotation set to $next degrees. It applies from the next minute of footage.")
-    }
-
-    private fun updateRotationButton() {
-        if (!::rotationButton.isInitialized) return
-        rotationButton.text = "Rotation ${GuardConfig.loadRotation(this)} degrees, tap to turn 90 more"
-    }
-
     private fun onSensitivityPressed(level: MotionSensitivity) {
         val config = GuardConfig.load(this)
         if (!config.isComplete || level == config.motionSensitivity) return
@@ -614,6 +597,11 @@ class MainActivity : Activity() {
 
     private fun updateStatus() {
         if (!::statusLine.isInitialized || liveRoot.parent == null) return
+        // The owner removed this phone while the live screen was open, so the pairing screen takes over
+        if (!GuardConfig.load(this).isComplete) {
+            showSetup()
+            return
+        }
         // Read from the saved settings on every refresh, so a change made in the admin panel shows at once
         updateSensitivityButtons()
         val current = binder?.status()

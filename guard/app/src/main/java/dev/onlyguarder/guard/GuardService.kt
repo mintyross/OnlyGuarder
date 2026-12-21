@@ -79,11 +79,15 @@ class GuardService : Service() {
         onEnd = { startedAtMs, endedAtMs -> onMovementEnd(startedAtMs, endedAtMs) },
     )
 
+    // How far the phone is turned now, from gravity. The recorder reads it when each new segment starts
+    @Volatile private var latestDeviceRotation = 0
+
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val x = event.values[0].toDouble()
             val y = event.values[1].toDouble()
             val z = event.values[2].toDouble()
+            latestDeviceRotation = PictureRotation.deviceRotation(x, y, latestDeviceRotation)
             movementTracker.onSample(System.currentTimeMillis(), sqrt(x * x + y * y + z * z))
         }
 
@@ -94,7 +98,6 @@ class GuardService : Service() {
     private val preferencesListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             "motion_sensitivity" -> recorder?.updateSensitivity(GuardConfig.load(this).motionSensitivity)
-            "rotation" -> recorder?.setRotation(GuardConfig.loadRotation(this))
         }
     }
 
@@ -113,6 +116,10 @@ class GuardService : Service() {
                     )
                     serverReachable = true
                     applyServerSensitivity(wanted)
+                } catch (e: DeviceRemovedException) {
+                    // The loop ends here, because the service stops itself after the pairing is cleared
+                    onRemovedFromServer()
+                    return
                 } catch (e: IOException) {
                     serverReachable = false
                     Log.w(TAG, "Heartbeat failed, server unreachable")
@@ -170,7 +177,7 @@ class GuardService : Service() {
             sensitivity = config.motionSensitivity,
             onMotion = { event -> queueMotionEvent(event) },
             resolution = GuardConfig.loadResolution(this),
-            rotationDegrees = GuardConfig.loadRotation(this),
+            deviceRotationDegrees = { latestDeviceRotation },
         ).also { it.start() }
         recording = true
         useConnection(config)
@@ -200,6 +207,22 @@ class GuardService : Service() {
         queue = null
         client = null
         activeConfig = null
+    }
+
+    /**
+     * The server refused this phone's token, so the owner removed it. Recording stops, the queued footage and
+     * events are dropped because they belong to the old server, the pairing is cleared and the service stops.
+     * The open screen then shows the pairing screen. Runs on the worker thread.
+     */
+    private fun onRemovedFromServer() {
+        Log.w(TAG, "The server removed this phone, pairing is cleared")
+        stopRecording()
+        pendingEvents.clear()
+        pendingMovements.clear()
+        PendingEvents.save(filesDir, pendingEvents)
+        segmentsDir.listFiles()?.forEach { it.delete() }
+        GuardConfig.clearPairing(this)
+        stopSelf()
     }
 
     /** Writes the unsent events to disk and waits for the write, so stopping the service cannot lose them. */

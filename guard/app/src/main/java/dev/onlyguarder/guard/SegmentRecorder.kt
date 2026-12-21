@@ -34,7 +34,8 @@ class SegmentRecorder(
     private val onMotion: (MotionEventRecord) -> Unit,
     private val segmentMs: Long = SEGMENT_MS,
     resolution: VideoResolution = VideoResolution.DEFAULT,
-    rotationDegrees: Int = 0,
+    // Asked for each new segment, so the picture is turned to match how the phone stands at that moment
+    private val deviceRotationDegrees: () -> Int = { 0 },
 ) {
     private val thread = HandlerThread("segment-recorder").apply { start() }
     private val handler = Handler(thread.looper)
@@ -59,8 +60,8 @@ class SegmentRecorder(
     // Read on the recorder thread for every frame, so a change applies without restarting the segment
     @Volatile private var motionSensitivity = sensitivity
 
-    // Written into each new recording, so players show the picture the right way up
-    @Volatile private var orientationHint = rotationDegrees
+    // How the back camera is mounted on the phone, read when the camera opens
+    @Volatile private var sensorOrientation = DEFAULT_SENSOR_ORIENTATION
 
     /** Set once the phone is connected to a server. Null means no pictures are sent. */
     @Volatile var snapshots: SnapshotSender? = null
@@ -84,6 +85,8 @@ class SegmentRecorder(
                 Log.e(TAG, "No camera found")
                 return@post
             }
+            sensorOrientation = cameraManager.getCameraCharacteristics(cameraId)
+                .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: DEFAULT_SENSOR_ORIENTATION
             if (analysisReader == null) {
                 analysisReader = ImageReader.newInstance(VIDEO_WIDTH, VIDEO_HEIGHT, ImageFormat.YUV_420_888, 2)
                     .also { reader -> reader.setOnImageAvailableListener({ onAnalysisFrame(it) }, handler) }
@@ -241,7 +244,7 @@ class SegmentRecorder(
             rec.setVideoEncodingBitRate(effectiveResolution.bitrate)
             rec.setAudioEncodingBitRate(AUDIO_BITRATE)
             rec.setAudioSamplingRate(AUDIO_SAMPLE_RATE)
-            rec.setOrientationHint(orientationHint)
+            rec.setOrientationHint(PictureRotation.orientationHint(sensorOrientation, deviceRotationDegrees()))
             rec.prepare()
             recorder = rec
             recorderStarted = false
@@ -324,11 +327,6 @@ class SegmentRecorder(
         captureSession = null
     }
 
-    /** Sets the rotation written into the recording. It applies from the next segment, so no segment is cut for it. */
-    fun setRotation(degrees: Int) {
-        orientationHint = degrees
-    }
-
     private fun rotateSegment() {
         if (!running) return
         stopCurrentSegment()
@@ -389,6 +387,8 @@ class SegmentRecorder(
         private const val RETRY_MS = 5_000L
         private const val STOP_TIMEOUT_MS = 3_000L
         private const val SETTLE_MS = 2_000L
+        // Most phones mount the back camera this way, used only if the camera does not report its mounting
+        private const val DEFAULT_SENSOR_ORIENTATION = 90
 
         // Low settings suit the test phone and keep the Dell's CPU load small
         private const val VIDEO_WIDTH = 640

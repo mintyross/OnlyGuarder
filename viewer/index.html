@@ -22,6 +22,7 @@
     --radius: 10px;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.4; }
   a { color: var(--text); }
   h1, h2, h3 { margin: 0; font-weight: 600; }
@@ -35,7 +36,9 @@
   nav a { padding: 6px 10px; border-radius: 6px; text-decoration: none; color: var(--muted); }
   nav a:hover { color: var(--text); background: var(--secondary); }
   nav a.current { color: var(--text); background: var(--secondary); }
-  .session { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: .85rem; color: var(--muted); flex-wrap: wrap; }
+  #logout { margin-left: auto; }
+  /* The session prompt pops up over the page only in the last 30 minutes */
+  .session-prompt { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); font-size: .9rem; color: var(--text); max-width: calc(100vw - 32px); }
 
   main { padding: 16px; max-width: 1200px; margin: 0 auto; }
   .status { min-height: 1.3em; color: var(--muted); font-size: .85rem; margin-bottom: 8px; }
@@ -84,17 +87,24 @@
   .stat { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
   .stat span { display: block; color: var(--muted); font-size: .78rem; }
 
-  .player { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; margin-bottom: 14px; }
-  .player video { display: block; width: 100%; max-height: 62vh; background: #000; border-radius: 6px; }
-  .player .caption { font-size: .88rem; color: var(--muted); margin: 8px 0; }
+  /* The footage player pops up over the page when an event or clip is chosen */
+  .modal-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .75); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .modal { width: min(100%, 760px); max-height: 92vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; display: grid; gap: 8px; }
+  .modal-head { display: flex; align-items: center; gap: 10px; }
+  .modal-head .caption { flex: 1; font-size: .9rem; color: var(--muted); }
+  .modal video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
 
   .event-list { display: grid; gap: 6px; }
   .event { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; cursor: pointer; text-align: left; color: var(--text); font: inherit; width: 100%; }
   .event:hover { border-color: var(--accent); }
   .event .when { font-weight: 600; }
   .event .meta { color: var(--muted); font-size: .86rem; }
+  /* Motion tiles are squares of equal size; the picture of the event, when there is one, sits behind the text */
   .event-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 10px; }
-  .event-grid .event { flex-direction: column; align-items: flex-start; }
+  .event.tile { position: relative; aspect-ratio: 1 / 1; padding: 0; overflow: hidden; display: block; background: linear-gradient(160deg, #222a35, #11161d); }
+  .tile-text { position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 10px 9px; background: linear-gradient(transparent, rgba(0, 0, 0, .82)); display: grid; gap: 2px; }
+  .tile-text .when { display: block; font-weight: 600; color: var(--text); font-size: .9rem; }
+  .tile-text .meta { display: block; color: var(--muted); font-size: .8rem; }
 
   table { width: 100%; border-collapse: collapse; font-size: .9rem; }
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -108,6 +118,19 @@
 
   .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: flex; align-items: flex-end; justify-content: center; z-index: 20; }
   .overlay .panel { width: min(100%, 520px); margin: 0 0 0 0; border-radius: 14px 14px 0 0; max-height: 80vh; overflow: auto; }
+
+  /* Laptop and desktop screens: wider content, more columns, larger player */
+  @media (min-width: 900px) {
+    .bar { padding: 12px 28px; }
+    main { max-width: 1440px; padding: 24px 28px; }
+    h2 { font-size: 1.2rem; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
+    .event-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+    .modal { width: min(100%, 1100px); padding: 16px; }
+    .modal video { max-height: 74vh; }
+    .live-frame { max-width: 960px; }
+    .stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+  }
 </style>
 </head>
 <body>
@@ -119,24 +142,25 @@
       <a href="#/motion" data-route="motion">Motion</a>
       <a href="#/admin" data-route="admin" id="nav-admin" hidden>Admin</a>
       <a href="/admin">Server panel</a>
-    </nav>
-    <div class="session" id="session" hidden>
-      <span id="session-text"></span>
-      <button class="secondary small" id="extend">Extend</button>
       <button class="secondary small" id="logout">Log out</button>
-    </div>
+    </nav>
   </div>
 </header>
 <main>
   <div id="status" class="status"></div>
   <div id="view">Loading…</div>
 </main>
+<div class="session-prompt" id="session" hidden role="status" aria-live="polite">
+  <span id="session-text"></span>
+  <button class="secondary small" id="extend">Extend</button>
+</div>
 
 <script>
 const CLICK_DELAY_MS = 300;
 const LAYOUT_POLL_MS = 10000;
 const SNAPSHOT_POLL_MS = 2000;
-const SESSION_TICK_MS = 30000;
+const SESSION_TICK_MS = 10000;
+const SESSION_PROMPT_MS = 30 * 60 * 1000;   // the extend prompt appears in the last 30 minutes only
 const SENSITIVITY_LABELS = { low: "Low", medium: "Medium", high: "High", maximum: "Maximum" };
 const RESOLUTION_LABELS = { "": "Keep the current size", SD: "480p", HD: "720p", FULL_HD: "1080p" };
 const PRE_ROLL_S = 2;
@@ -420,16 +444,39 @@ function renderRoom(roomId) {
 
 // Motion events and footage
 
+// One footage player for the whole page. It pops up over the page and is closed with its button, a click outside it or Escape
+let footagePlayer = null;
+
 function createPlayer() {
-  const box = el("div", "player");
+  if (footagePlayer) return footagePlayer;
+  const backdrop = el("div", "modal-backdrop");
+  backdrop.hidden = true;
+  const box = el("div", "modal");
+  const head = el("div", "modal-head");
+  const caption = el("div", "caption", "");
   const video = el("video");
   video.controls = true;
   video.preload = "metadata";
-  const caption = el("div", "caption", "Choose an event or a clip to play it here.");
   const actions = el("div", "row");
-  box.append(video, caption, actions);
-  return {
-    box,
+  const hide = () => {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    actions.textContent = "";
+    backdrop.hidden = true;
+  };
+  head.append(caption, button("Close", "secondary small", () => hide()));
+  box.append(head, video, actions);
+  backdrop.append(box);
+  document.body.append(backdrop);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) hide();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !backdrop.hidden) hide();
+  });
+
+  footagePlayer = {
     play(guard, segment, offsetSeconds, text) {
       video.onloadedmetadata = () => {
         if (offsetSeconds > 0) video.currentTime = offsetSeconds;
@@ -451,14 +498,18 @@ function createPlayer() {
           }
         }));
       }
+      backdrop.hidden = false;
     },
     message(text) {
       video.removeAttribute("src");
       video.load();
       caption.textContent = text;
       actions.textContent = "";
+      backdrop.hidden = false;
     },
+    hide,
   };
+  return footagePlayer;
 }
 
 // Loads footage and events for the given cameras and merges them, newest first
@@ -478,9 +529,9 @@ function segmentFor(item) {
   return item.segments.find((s) => s.started_at < item.event.ended_at && s.ended_at > item.event.started_at) || null;
 }
 
-function eventItem(item, player, showCamera) {
+function eventItem(item, player, showCamera, asTile) {
   const { cam, event } = item;
-  const button_ = el("button", "event");
+  const button_ = el("button", asTile ? "event tile" : "event");
   button_.type = "button";
   const when = el("span", "when", timeText(event.started_at));
   const meta = [
@@ -488,7 +539,14 @@ function eventItem(item, player, showCamera) {
     `score ${event.score.toFixed(2)}`,
     durationText(event.ended_at - event.started_at),
   ].filter(Boolean).join(" · ");
-  button_.append(when, el("span", "meta", meta));
+  if (asTile) {
+    // The text sits over the bottom of the square, on top of the event's picture
+    const text = el("span", "tile-text");
+    text.append(when, el("span", "meta", meta));
+    button_.append(text);
+  } else {
+    button_.append(when, el("span", "meta", meta));
+  }
   button_.addEventListener("click", () => {
     const segment = segmentFor(item);
     if (!segment) {
@@ -515,7 +573,6 @@ function footageItem(cam, segment) {
 function eventsView(container, cams, { showCamera, title }) {
   container.append(el("h2", "", title));
   const player = createPlayer();
-  container.append(player.box);
   const toolbar = el("div", "toolbar");
   const modes = el("div", "segmented");
   const details = button("Details", "", () => setMode("details"));
@@ -537,7 +594,7 @@ function eventsView(container, cams, { showCamera, title }) {
       return;
     }
     const holder = el("div", eventMode === "grid" ? "event-grid" : "event-list");
-    for (const item of items.slice(0, 200)) holder.append(eventItem(item, player, showCamera));
+    for (const item of items.slice(0, 200)) holder.append(eventItem(item, player, showCamera, eventMode === "grid"));
     list.append(holder);
     if (items.length > 200) list.append(el("p", "muted", "Showing the newest 200 events."));
   };
@@ -565,7 +622,6 @@ function eventsView(container, cams, { showCamera, title }) {
 function footageView(container, cam) {
   container.append(el("h2", "", "Footage"));
   const player = createPlayer();
-  container.append(player.box);
   const list = el("div", "event-list", "Loading…");
   container.append(list);
   const token = ++renderToken;
@@ -1047,6 +1103,7 @@ function motionKeyOf(data) {
 function showLogin(message) {
   me = null;
   layout = null;
+  if (footagePlayer) footagePlayer.hide();
   $("nav").hidden = true;
   $("session").hidden = true;
   view.textContent = "";
@@ -1092,7 +1149,6 @@ function showLogin(message) {
 
 function showSession() {
   $("nav").hidden = false;
-  $("session").hidden = false;
   $("nav-admin").hidden = !isAdmin();
   updateSessionText();
 }
@@ -1109,6 +1165,8 @@ function updateSessionText() {
   const rest = minutes % 60;
   const text = hours ? `${hours} h ${rest} min left` : `${rest} min left`;
   $("session-text").textContent = `${me.username} · ${text}`;
+  // The extend prompt pops up only when the session is close to its end
+  $("session").hidden = left > SESSION_PROMPT_MS;
 }
 
 async function loadLayout(force = false) {
@@ -1156,7 +1214,10 @@ $("extend").addEventListener("click", async () => {
   }
 });
 
-window.addEventListener("hashchange", renderPage);
+window.addEventListener("hashchange", () => {
+  if (footagePlayer) footagePlayer.hide();
+  renderPage();
+});
 
 async function start() {
   try {

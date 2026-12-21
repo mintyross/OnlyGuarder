@@ -24,8 +24,11 @@
   .hidden { display: none; }
   td input, td select { width: auto; max-width: 180px; margin: 0; padding: 4px; font-size: 0.9rem; }
   td input[type="checkbox"] { width: auto; }
+  [hidden] { display: none !important; }
   .session { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
   .session button { margin-top: 0; }
+  /* The extend prompt pops up over the page only in the last 30 minutes of the session */
+  .session-prompt { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 40; margin: 0; padding: 10px 14px; background: #1e1e1e; border: 1px solid #333; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); max-width: calc(100vw - 32px); }
   .loading { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; color: #bbb; font-size: 0.9rem; }
   .loading .bar { position: relative; width: 160px; height: 6px; background: #333; border-radius: 3px; overflow: hidden; }
   .loading .bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 40%; background: #2e6fd8;
@@ -65,7 +68,7 @@
 </section>
 
 <section id="panel" class="hidden">
-  <div class="session">
+  <div class="session session-prompt" id="session-bar" hidden role="status" aria-live="polite">
     <span id="session-text" class="muted"></span>
     <button id="extend-button" class="secondary">Extend session</button>
   </div>
@@ -353,6 +356,7 @@ function renderCameraSetup(guards, rooms) {
 }
 
 let sessionEndsAt = 0;
+const SESSION_PROMPT_MS = 30 * 60 * 1000;
 
 function updateSessionText() {
   const left = sessionEndsAt - Date.now();
@@ -364,6 +368,8 @@ function updateSessionText() {
   const minutes = Math.floor(left / 60000);
   const hours = Math.floor(minutes / 60);
   $("session-text").textContent = `Session: ${hours ? `${hours} h ` : ""}${minutes % 60} min left`;
+  // The extend prompt pops up only in the last 30 minutes of the session
+  $("session-bar").hidden = left > SESSION_PROMPT_MS;
 }
 
 function startSession(expiresAt) {
@@ -548,7 +554,7 @@ $("logout-button").addEventListener("click", async () => {
   show("login");
 });
 
-setInterval(updateSessionText, 30000);
+setInterval(updateSessionText, 10000);
 
 start().catch((error) => {
   setMessage("login-message", error.message);

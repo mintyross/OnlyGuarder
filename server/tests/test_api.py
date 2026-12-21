@@ -500,7 +500,9 @@ def test_admin_removes_a_guard_and_revokes_its_token(admin_client):
         json={"battery": 80, "queue_size": 0},
         headers={"X-Guard-Token": TOKEN},
     )
-    assert refused.status_code != 200
+    assert refused.status_code == 401
+    # The phone reads this detail and goes back to its pairing screen
+    assert refused.json()["detail"] == "guard removed"
 
 
 def test_removing_an_unknown_guard_is_not_found(admin_client):

@@ -12,6 +12,12 @@ import java.util.UUID
 /** The camera name and room saved on the server, with the rooms the owner can choose from. */
 data class GuardSetup(val label: String, val roomId: Int?, val rooms: List<Pair<Int, String>>)
 
+/**
+ * The server refused the device token, which happens when the owner removed this phone.
+ * It is an IOException so existing callers keep the data queued, and the heartbeat checks for it to clear the pairing.
+ */
+class DeviceRemovedException : IOException("The server no longer accepts this phone")
+
 /** Sends segments and heartbeats to the server with the device token. */
 class ServerClient(private val config: GuardConfig) {
 
@@ -128,6 +134,7 @@ class ServerClient(private val config: GuardConfig) {
         connection.setRequestProperty("X-Guard-Token", config.deviceToken)
         try {
             val code = connection.responseCode
+            if (code == HTTP_UNAUTHORIZED) throw DeviceRemovedException()
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
             return Reply(code, body)
@@ -159,6 +166,7 @@ class ServerClient(private val config: GuardConfig) {
         try {
             DataOutputStream(connection.outputStream).use(writeBody)
             val code = connection.responseCode
+            if (code == HTTP_UNAUTHORIZED) throw DeviceRemovedException()
             // Error replies have no input stream, so the error stream is read for them
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
@@ -166,6 +174,10 @@ class ServerClient(private val config: GuardConfig) {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private companion object {
+        const val HTTP_UNAUTHORIZED = 401
     }
 
     // The server reads times in seconds. Locale.US keeps the decimal point on every phone.

@@ -472,7 +472,10 @@ def create_app(
             raise HTTPException(status_code=401, detail="invalid device token")
         with connect() as db:
             row = db.execute("SELECT token_hash FROM devices WHERE guard_id = ?", (guard_id,)).fetchone()
-        if row is None or not hmac.compare_digest(row[0], hash_token(token)):
+        # A removed phone has no row left, so the phone is told it was removed and goes back to pairing
+        if row is None:
+            raise HTTPException(status_code=401, detail="guard removed")
+        if not hmac.compare_digest(row[0], hash_token(token)):
             raise HTTPException(status_code=401, detail="invalid device token")
 
     # Accounts and sessions
