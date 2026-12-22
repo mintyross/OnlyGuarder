@@ -133,3 +133,74 @@ def test_stamp_time_is_the_footage_time(tmp_path, monkeypatch):
             break
         time.sleep(0.02)
     assert calls == [time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(1000.0))]
+
+
+def test_footage_of_a_removed_camera_stays_reachable(client):
+    upload(client)
+    assert client.delete("/admin/guards/guard-1").status_code == 200
+    cameras = client.get("/layout").json()["cameras"]
+    assert [(c["guard_id"], c["removed"]) for c in cameras] == [("guard-1", True)]
+    assert len(client.get("/guards/guard-1/segments").json()) == 1
+
+
+def test_event_clip_endpoint_extracts_exact_duration_and_caches(client, monkeypatch):
+    upload(client, started_at=1000.0)
+    event_id = client.post(
+        "/guards/guard-1/events",
+        json={"started_at": 1020.0, "ended_at": 1023.0, "score": 0.9},
+        headers={"X-Guard-Token": TOKEN},
+    ).json()["id"]
+
+    calls = []
+
+    def fake_clip(parts, output):
+        calls.append(parts)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"clipped-mp4")
+        return True
+
+    monkeypatch.setattr(main, "clip_video", fake_clip)
+    first = client.get(f"/guards/guard-1/events/{event_id}/video")
+    assert first.status_code == 200
+    assert first.content == b"clipped-mp4"
+    assert len(calls) == 1
+    assert len(calls[0]) == 1
+    assert calls[0][0][1] == pytest.approx(20.0)
+    assert calls[0][0][2] == pytest.approx(3.0)
+
+    # Second request uses the cached clip without calling ffmpeg again
+    second = client.get(f"/guards/guard-1/events/{event_id}/video")
+    assert second.status_code == 200
+    assert len(calls) == 1
+
+
+def test_event_clip_returns_404_when_no_footage_covers_the_event(client):
+    event_id = client.post(
+        "/guards/guard-1/events",
+        json={"started_at": 1020.0, "ended_at": 1023.0, "score": 0.9},
+        headers={"X-Guard-Token": TOKEN},
+    ).json()["id"]
+    assert client.get(f"/guards/guard-1/events/{event_id}/video").status_code == 404
+
+
+def test_event_clip_with_real_ffmpeg_has_exact_event_length(client, tmp_path):
+    clip = tmp_path / "source.mp4"
+    make_real_video(clip, seconds=6)
+    upload(client, started_at=1000.0, payload=clip.read_bytes())
+    event_id = client.post(
+        "/guards/guard-1/events",
+        json={"started_at": 1002.0, "ended_at": 1003.0, "score": 0.8},
+        headers={"X-Guard-Token": TOKEN},
+    ).json()["id"]
+    response = client.get(f"/guards/guard-1/events/{event_id}/video")
+    assert response.status_code == 200
+    out = tmp_path / "out.mp4"
+    out.write_bytes(response.content)
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    duration = float(probe.stdout.strip())
+    assert 0.7 <= duration <= 1.3

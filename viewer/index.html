@@ -29,8 +29,9 @@
   h2 { font-size: 1.05rem; margin: 22px 0 10px; }
   h2:first-child { margin-top: 0; }
 
-  .topbar { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 16px; }
+  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; min-height: 51px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 16px; }
   .brand { font-weight: 700; font-size: 1rem; }
+  .nav-brand { display: none; }
   /* A bar along the bottom on phones, and a sidebar on wider screens */
   .nav { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; background: var(--surface); border-top: 1px solid var(--line); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
   .nav a, .nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; font-size: .76rem; color: var(--muted); background: none; border: 0; border-radius: 8px; text-decoration: none; }
@@ -67,7 +68,7 @@
   button.danger { background: #8e2b2b; border-color: #8e2b2b; }
   button.small { padding: 4px 9px; font-size: .84rem; }
   button:disabled { opacity: .5; cursor: default; }
-  input[type="text"], input[type="password"], input[type="url"], input[type="number"], select { width: 100%; }
+  input[type="text"], input[type="password"], input[type="url"], input[type="number"], input[type="date"], select { width: 100%; }
   input[type="checkbox"] { width: auto; }
   label { display: block; font-size: .85rem; color: var(--muted); }
   .field { display: grid; gap: 4px; margin-bottom: 8px; }
@@ -92,14 +93,17 @@
   .modal video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
 
   .event-list { display: grid; gap: 6px; }
-  .event { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; cursor: pointer; text-align: left; color: var(--text); font: inherit; width: 100%; }
+  .event { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; cursor: pointer; text-align: left; color: var(--text); font: inherit; width: 100%; }
   .event:hover { border-color: var(--accent); }
   .event .when { font-weight: 600; }
   .event .meta { color: var(--muted); font-size: .86rem; }
+  .event-thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 5px; background: #0b0e13; flex: 0 0 auto; }
+  .event-details { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; flex: 1; min-width: 0; }
   /* Motion tiles are squares of equal size; the picture of the event, when there is one, sits behind the text */
   .event-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 10px; }
   .event.tile { position: relative; aspect-ratio: 1 / 1; padding: 0; overflow: hidden; display: block; background: linear-gradient(160deg, #222a35, #11161d); }
-  .tile-text { position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 10px 9px; background: linear-gradient(transparent, rgba(0, 0, 0, .82)); display: grid; gap: 2px; }
+  .event.tile .tile-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile-text { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; padding: 26px 10px 9px; background: linear-gradient(transparent, rgba(0, 0, 0, .86)); display: grid; gap: 2px; }
   .tile-text .when { display: block; font-weight: 600; color: var(--text); font-size: .9rem; }
   .tile-text .meta { display: block; color: var(--muted); font-size: .8rem; }
 
@@ -146,7 +150,9 @@
   @media (min-width: 900px) {
     body.signed-in { padding-left: 204px; }
     .topbar { padding: 14px 28px; }
-    .nav { top: 0; right: auto; width: 204px; flex-direction: column; border-top: 0; border-right: 1px solid var(--line); padding: 56px 12px 12px; }
+    body.signed-in .topbar .brand { display: none; }
+    .nav { top: 0; right: auto; width: 204px; flex-direction: column; border-top: 0; border-right: 1px solid var(--line); padding: 0 12px 12px; }
+    .nav-brand { display: flex; align-items: center; min-height: 51px; padding: 14px 20px; margin: 0 -12px 10px; border-bottom: 1px solid var(--line); }
     .nav a, .nav button { flex: 0 0 auto; flex-direction: row; gap: 10px; padding: 10px 12px; font-size: .95rem; }
     .nav button { margin-top: auto; }
     main { max-width: 1440px; padding: 24px 28px; }
@@ -170,6 +176,7 @@
   <span class="brand">OnlyGuarder</span>
 </header>
 <nav id="nav" class="nav" aria-label="Main" hidden>
+  <div class="nav-brand"><span class="brand">OnlyGuarder</span></div>
   <a href="#/cameras" data-route="cameras">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>
     <span>Cameras</span>
@@ -338,6 +345,7 @@ function snapshotNode(cam, alt) {
 
 // A room's general view that is offline borrows the picture of another online camera of the room
 function tilePicture(cam) {
+  if (cam.removed) return { shown: null, note: "This camera was removed. Its recorded footage remains." };
   if (isOnline(cam)) return { shown: cam, note: null };
   if (!cam.general_view || cam.room_id === null) return { shown: null, note: "This camera is offline." };
   const other = camerasOfRoom(cam.room_id).find((c) => isOnline(c)) || null;
@@ -353,9 +361,11 @@ function cameraCard(cam) {
   box.append(picture.shown
     ? snapshotNode(picture.shown, `${nameOf(picture.shown)} picture`)
     : el("div", "empty", picture.note));
-  box.append(el("span", isOnline(cam) ? "badge live" : "badge", isOnline(cam) ? "Live" : "Offline"));
+  const badgeClass = cam.removed ? "badge" : (isOnline(cam) ? "badge live" : "badge");
+  const badgeLabel = cam.removed ? "Removed" : (isOnline(cam) ? "Live" : "Offline");
+  box.append(el("span", badgeClass, badgeLabel));
   const body = el("div", "card-body");
-  body.append(el("strong", "", nameOf(cam)), el("span", "", `${sensitivityOf(cam)} sensitivity`));
+  body.append(el("strong", "", nameOf(cam)), el("span", "", cam.removed ? "Removed camera" : `${sensitivityOf(cam)} sensitivity`));
   if (picture.shown && picture.note) body.append(el("span", "warn", picture.note));
   card.append(box, body);
   return card;
@@ -363,9 +373,12 @@ function cameraCard(cam) {
 
 function renderCameras() {
   view.append(el("h1", "page-title", "Cameras"));
-  const sections = layout.rooms.map((room) => ({ room, title: room.name, cameras: camerasOfRoom(room.id) }));
-  const loose = layout.cameras.filter((c) => c.room_id === null || roomById(c.room_id) === null);
+  const active = layout.cameras.filter((c) => !c.removed);
+  const removed = layout.cameras.filter((c) => c.removed);
+  const sections = layout.rooms.map((room) => ({ room, title: room.name, cameras: active.filter((c) => c.room_id === room.id) }));
+  const loose = active.filter((c) => c.room_id === null || roomById(c.room_id) === null);
   if (loose.length > 0) sections.push({ room: null, title: "Not in a room", cameras: loose });
+  if (removed.length > 0) sections.push({ room: null, title: "Removed cameras", cameras: removed });
   if (sections.length === 0) {
     view.append(el("p", "muted", isAdmin()
       ? "No cameras yet. Pair a phone in Settings, under Cameras and rooms."
@@ -412,6 +425,8 @@ function createPlayer() {
   const actions = el("div", "row");
   const hide = () => {
     video.pause();
+    video.onerror = null;
+    video.onloadedmetadata = null;
     video.removeAttribute("src");
     video.load();
     actions.textContent = "";
@@ -428,31 +443,54 @@ function createPlayer() {
     if (event.key === "Escape" && !backdrop.hidden) hide();
   });
 
+  const attachDelete = (guard, segment) => {
+    if (!isAdmin() || !segment) return;
+    actions.append(button("Delete this footage", "danger small", async () => {
+      if (!confirm("Delete this footage for good? It cannot be undone.")) return;
+      try {
+        await api("DELETE", `/admin/guards/${encodeURIComponent(guard)}/segments/${segment.id}`);
+        video.removeAttribute("src");
+        video.load();
+        caption.textContent = "The footage was deleted.";
+        actions.textContent = "";
+      } catch (error) {
+        setStatus(error.message, true);
+      }
+    }));
+  };
+
   footagePlayer = {
     play(guard, segment, offsetSeconds, text) {
+      video.onerror = null;
       video.onloadedmetadata = () => {
         if (offsetSeconds > 0) video.currentTime = offsetSeconds;
       };
       video.src = `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/video`;
       caption.textContent = text;
       actions.textContent = "";
-      if (isAdmin()) {
-        actions.append(button("Delete this footage", "danger small", async () => {
-          if (!confirm("Delete this footage for good? It cannot be undone.")) return;
-          try {
-            await api("DELETE", `/admin/guards/${encodeURIComponent(guard)}/segments/${segment.id}`);
-            video.removeAttribute("src");
-            video.load();
-            caption.textContent = "The footage was deleted.";
-            actions.textContent = "";
-          } catch (error) {
-            setStatus(error.message, true);
-          }
-        }));
-      }
+      attachDelete(guard, segment);
+      backdrop.hidden = false;
+    },
+    playIncident(guard, incident, fallbackSegment, fallbackOffset, text) {
+      const clipQuery = incident.event_count > 1 ? `?to=${encodeURIComponent(incident.ended_at)}` : "";
+      video.onloadedmetadata = null;
+      video.onerror = () => {
+        video.onerror = null;
+        if (!fallbackSegment) return;
+        video.onloadedmetadata = () => {
+          if (fallbackOffset > 0) video.currentTime = fallbackOffset;
+        };
+        video.src = `/guards/${encodeURIComponent(guard)}/segments/${fallbackSegment.id}/video`;
+      };
+      video.src = `/guards/${encodeURIComponent(guard)}/events/${incident.id}/video${clipQuery}`;
+      caption.textContent = text;
+      actions.textContent = "";
+      attachDelete(guard, fallbackSegment);
       backdrop.hidden = false;
     },
     message(text) {
+      video.onerror = null;
+      video.onloadedmetadata = null;
       video.removeAttribute("src");
       video.load();
       caption.textContent = text;
@@ -464,49 +502,91 @@ function createPlayer() {
   return footagePlayer;
 }
 
-// Loads footage and events for the given cameras and merges them, newest first
-async function loadEvents(cams) {
-  const groups = await Promise.all(cams.map(async (cam) => {
-    const path = encodeURIComponent(cam.guard_id);
-    const [segments, events] = await Promise.all([
-      api("GET", `/guards/${path}/segments`),
-      api("GET", `/guards/${path}/events`),
-    ]);
-    return events.map((event) => ({ cam, event, segments }));
+function localDayStart(value) {
+  if (/^\d+(\.\d+)?$/.test(value)) return Number(value);
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(y, m - 1, d, 0, 0, 0, 0).getTime() / 1000;
+}
+
+function localDayEnd(value) {
+  if (/^\d+(\.\d+)?$/.test(value)) return Number(value);
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(y, m - 1, d, 23, 59, 59, 999).getTime() / 1000;
+}
+
+function todayDateText() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+async function loadIncidents(cams, filters = {}) {
+  const params = new URLSearchParams({ limit: "200" });
+  if (filters.camera) params.set("guard_id", filters.camera);
+  if (filters.room) params.set("room_id", filters.room);
+  if (filters.from) params.set("from", String(localDayStart(filters.from)));
+  if (filters.to) params.set("to", String(localDayEnd(filters.to)));
+  if (filters.min_score !== undefined && filters.min_score !== "") params.set("min_score", String(filters.min_score));
+
+  const [incidents, segmentsByGuard] = await Promise.all([
+    api("GET", `/incidents?${params}`),
+    Promise.all(cams.map(async (cam) => [cam.guard_id, await api("GET", `/guards/${encodeURIComponent(cam.guard_id)}/segments`)])),
+  ]);
+  const segmentMap = Object.fromEntries(segmentsByGuard);
+  return incidents.map((incident) => ({
+    cam: camera(incident.guard_id) || { guard_id: incident.guard_id, label: "", room_id: null },
+    incident,
+    segments: segmentMap[incident.guard_id] || [],
   }));
-  return groups.flat().sort((a, b) => b.event.started_at - a.event.started_at);
 }
 
 function segmentFor(item) {
-  return item.segments.find((s) => s.started_at < item.event.ended_at && s.ended_at > item.event.started_at) || null;
+  return item.segments.find((s) => s.started_at < item.incident.ended_at && s.ended_at > item.incident.started_at) || null;
 }
 
 function eventItem(item, player, showCamera, asTile) {
-  const { cam, event } = item;
+  const { cam, incident } = item;
   const button_ = el("button", asTile ? "event tile" : "event");
   button_.type = "button";
-  const when = el("span", "when", timeText(event.started_at));
+  const when = el("span", "when", timeText(incident.started_at));
   const meta = [
     showCamera ? nameOf(cam) : null,
-    `score ${event.score.toFixed(2)}`,
-    durationText(event.ended_at - event.started_at),
+    incident.event_count > 1 ? `${incident.event_count} events` : null,
+    `score ${incident.max_score.toFixed(2)}`,
+    durationText(incident.ended_at - incident.started_at),
   ].filter(Boolean).join(" · ");
+  const picSrc = `/guards/${encodeURIComponent(cam.guard_id)}/events/${incident.picture_event_id}/picture`;
+
   if (asTile) {
     // The text sits over the bottom of the square, on top of the event's picture
+    const pic = el("img", "tile-pic");
+    pic.loading = "lazy";
+    pic.alt = "";
+    pic.src = picSrc;
+    pic.addEventListener("error", () => pic.remove());
     const text = el("span", "tile-text");
     text.append(when, el("span", "meta", meta));
-    button_.append(text);
+    button_.append(pic, text);
   } else {
-    button_.append(when, el("span", "meta", meta));
+    const thumb = el("img", "event-thumb");
+    thumb.loading = "lazy";
+    thumb.alt = "";
+    thumb.src = picSrc;
+    thumb.addEventListener("error", () => { thumb.hidden = true; });
+    const details = el("span", "event-details");
+    details.append(when, el("span", "meta", meta));
+    button_.append(thumb, details);
   }
   button_.addEventListener("click", () => {
     const segment = segmentFor(item);
     if (!segment) {
-      player.message(`No footage covers this event from ${nameOf(cam)}. It may have been removed.`);
+      player.message(`No footage covers this incident from ${nameOf(cam)}. It may have been removed.`);
       return;
     }
-    const offset = Math.max(0, event.started_at - segment.started_at - PRE_ROLL_S);
-    player.play(cam.guard_id, segment, offset, `Motion from ${nameOf(cam)} at ${timeText(event.started_at)}`);
+    const offset = Math.max(0, incident.started_at - segment.started_at - PRE_ROLL_S);
+    player.playIncident(cam.guard_id, incident, segment, offset, `Motion from ${nameOf(cam)} at ${timeText(incident.started_at)}`);
   });
   return button_;
 }
@@ -522,7 +602,7 @@ function footageItem(cam, segment) {
   return button_;
 }
 
-function eventsView(container, cams, { showCamera, title }) {
+function eventsView(container, cams, { showCamera, title, filters = {} }) {
   container.append(el("h2", "", title));
   const player = createPlayer();
   const toolbar = el("div", "toolbar");
@@ -542,13 +622,13 @@ function eventsView(container, cams, { showCamera, title }) {
     if (!loaded) return;
     list.textContent = "";
     if (items.length === 0) {
-      list.append(el("p", "muted", "No motion events yet."));
+      list.append(el("p", "muted", "No incidents match this filter."));
       return;
     }
     const holder = el("div", eventMode === "grid" ? "event-grid" : "event-list");
     for (const item of items.slice(0, 200)) holder.append(eventItem(item, player, showCamera, eventMode === "grid"));
     list.append(holder);
-    if (items.length > 200) list.append(el("p", "muted", "Showing the newest 200 events."));
+    if (items.length > 200) list.append(el("p", "muted", "Showing the newest 200 incidents."));
   };
   const setMode = (mode) => {
     eventMode = mode;
@@ -559,7 +639,7 @@ function eventsView(container, cams, { showCamera, title }) {
   };
   setMode(eventMode);
 
-  loadEvents(cams).then((found) => {
+  loadIncidents(cams, filters).then((found) => {
     if (token !== renderToken) return;
     items = found;
     loaded = true;
@@ -608,12 +688,16 @@ function renderCamera(guard) {
     return;
   }
   view.append(el("h1", "page-title", nameOf(cam)));
-  view.append(el("p", "muted", `${roomNameOf(cam)} · ${isOnline(cam) ? "online" : "offline"}`));
+  view.append(el("p", "muted", cam.removed
+    ? "Removed camera · recorded footage only"
+    : `${roomNameOf(cam)} · ${isOnline(cam) ? "online" : "offline"}`));
 
   const page = el("div", "camera-page");
   const live = el("div", "cam-live");
   const frame = el("div", "live-frame");
-  frame.append(isOnline(cam) ? snapshotNode(cam, `${nameOf(cam)} live`) : el("div", "empty", "This camera is offline."));
+  frame.append(cam.removed
+    ? el("div", "empty", "This camera was removed. Recorded footage and events remain below.")
+    : (isOnline(cam) ? snapshotNode(cam, `${nameOf(cam)} live`) : el("div", "empty", "This camera is offline.")));
   live.append(frame);
 
   const side = el("aside", "cam-side");
@@ -624,19 +708,30 @@ function renderCamera(guard) {
     box.append(el("span", "", label), el("strong", "", value));
     return box;
   };
-  stats.append(
-    stat("Connection", isOnline(cam) ? "Online" : "Offline"),
-    stat("Recording", cam.recording === null ? "Unknown" : (cam.recording ? "On" : "Paused")),
-    stat("Phone", cam.moving ? "Moving" : "Still"),
-    stat("Sensitivity", sensitivityOf(cam)),
-    // The layout reports when the phone itself last moved, not when motion was last seen
-    stat("Last phone movement", cam.last_motion_at ? timeText(cam.last_motion_at) : "None yet"),
-  );
+  if (cam.removed) {
+    stats.append(
+      stat("Status", "Removed"),
+      stat("Last event", cam.last_event_at ? timeText(cam.last_event_at) : "None"),
+    );
+  } else {
+    stats.append(
+      stat("Connection", isOnline(cam) ? "Online" : "Offline"),
+      stat("Recording", cam.recording === null ? "Unknown" : (cam.recording ? "On" : "Paused")),
+      stat("Phone", cam.moving ? "Moving" : "Still"),
+      stat("Sensitivity", sensitivityOf(cam)),
+      // The layout reports when the phone itself last moved, not when motion was last seen
+      stat("Last phone movement", cam.last_motion_at ? timeText(cam.last_motion_at) : "None yet"),
+    );
+  }
   info.append(el("h2", "", "Camera"), stats);
   side.append(info);
-  side.append(isAdmin()
-    ? controlPanel(cam)
-    : el("p", "muted", "Only admin users can change this camera."));
+  if (cam.removed) {
+    side.append(el("p", "muted", "This camera was removed. Its recorded footage stays until deleted or cleared by the storage limit."));
+  } else {
+    side.append(isAdmin()
+      ? controlPanel(cam)
+      : el("p", "muted", "Only admin users can change this camera."));
+  }
 
   const lists = el("div", "cam-lists");
   const tabs = el("div", "toolbar");
@@ -654,7 +749,7 @@ function renderCamera(guard) {
     footageTab.classList.toggle("on", tab === "footage");
     content.textContent = "";
     if (tab === "events") {
-      eventsView(content, [cam], { showCamera: false, title: "Motion events" });
+      eventsView(content, [cam], { showCamera: false, title: "Motion events", filters: { camera: cam.guard_id } });
     } else {
       footageView(content, cam);
     }
@@ -671,25 +766,59 @@ function renderEvents(query) {
     view.append(el("p", "muted", "No cameras are shared with your account yet."));
     return;
   }
+  const day = query.get("day");
+  const today = day === "today" ? todayDateText() : "";
   const chosenCamera = query.get("camera") || "";
   const chosenRoom = query.get("room") || "";
+  const chosenFrom = query.get("from") || today;
+  const chosenTo = query.get("to") || today;
+  const chosenMinScore = query.get("min_score") || "";
+
   const cameraSelect = el("select");
   cameraSelect.append(option("", "All cameras"));
-  for (const cam of cams) cameraSelect.append(option(cam.guard_id, nameOf(cam)));
+  for (const cam of cams) cameraSelect.append(option(cam.guard_id, cam.removed ? `${nameOf(cam)} (removed)` : nameOf(cam)));
   cameraSelect.value = chosenCamera;
+
   const roomSelect = el("select");
   roomSelect.append(option("", "All rooms"));
   for (const room of layout.rooms) roomSelect.append(option(String(room.id), room.name));
   roomSelect.value = chosenRoom;
+
+  const fromInput = textInput("date", chosenFrom);
+  const toInput = textInput("date", chosenTo);
+  const scoreInput = textInput("number", chosenMinScore, "0");
+  scoreInput.min = "0";
+  scoreInput.max = "1";
+  scoreInput.step = "0.05";
+
   // The filters are kept in the address, so a filtered list can be linked to and survives a reload.
   // Choosing a camera clears the room and the other way round, so the two never contradict each other.
-  const go = (name, value) => {
-    location.hash = value ? `#/events?${new URLSearchParams({ [name]: value })}` : "#/events";
+  const applyFilters = (changed) => {
+    const next = new URLSearchParams();
+    const camVal = changed === "room" ? "" : cameraSelect.value;
+    const roomVal = changed === "camera" ? "" : roomSelect.value;
+    if (camVal) next.set("camera", camVal);
+    if (roomVal) next.set("room", roomVal);
+    if (fromInput.value) next.set("from", fromInput.value);
+    if (toInput.value) next.set("to", toInput.value);
+    if (scoreInput.value !== "") next.set("min_score", scoreInput.value);
+    const qs = next.toString();
+    location.hash = qs ? `#/events?${qs}` : "#/events";
   };
-  cameraSelect.addEventListener("change", () => go("camera", cameraSelect.value));
-  roomSelect.addEventListener("change", () => go("room", roomSelect.value));
+  cameraSelect.addEventListener("change", () => applyFilters("camera"));
+  roomSelect.addEventListener("change", () => applyFilters("room"));
+  fromInput.addEventListener("change", () => applyFilters("from"));
+  toInput.addEventListener("change", () => applyFilters("to"));
+  scoreInput.addEventListener("change", () => applyFilters("min_score"));
+
   const picker = el("div", "toolbar filters");
-  picker.append(field("Camera", cameraSelect), field("Room", roomSelect));
+  picker.append(
+    field("Camera", cameraSelect),
+    field("Room", roomSelect),
+    field("From day", fromInput),
+    field("To day", toInput),
+    field("Min score", scoreInput),
+  );
   view.append(picker);
 
   const chosen = cams.filter((c) => (!chosenCamera || c.guard_id === chosenCamera)
@@ -702,7 +831,17 @@ function renderEvents(query) {
   view.append(holder);
   const room = chosenRoom ? roomById(Number(chosenRoom)) : null;
   const title = chosenCamera ? nameOf(chosen[0]) : (room ? `Events in ${room.name}` : "Events from every camera");
-  eventsView(holder, chosen, { showCamera: !chosenCamera, title });
+  eventsView(holder, chosen, {
+    showCamera: !chosenCamera,
+    title,
+    filters: {
+      camera: chosenCamera,
+      room: chosenRoom,
+      from: chosenFrom,
+      to: chosenTo,
+      min_score: chosenMinScore,
+    },
+  });
 }
 
 function controlPanel(cam) {
@@ -819,6 +958,10 @@ async function settingsStorage(box, say, token) {
   score.min = "0";
   score.max = "1";
   score.step = "0.05";
+  const incidentGap = textInput("number", String(settings.incident_gap_seconds));
+  incidentGap.min = "0";
+  incidentGap.max = "3600";
+  incidentGap.step = "1";
   const chat = textInput("text", settings.telegram_chat_id, "123456789");
   chat.inputMode = "numeric";
   const tokenInput = textInput("password", "");
@@ -830,6 +973,7 @@ async function settingsStorage(box, say, token) {
       quota_bytes: quotaText === "" ? null : Math.round(Number(quotaText) * 1e9),
       ntfy_url: ntfy.value.trim(),
       alert_min_score: Number(score.value),
+      incident_gap_seconds: Math.max(0, Math.round(Number(incidentGap.value))),
       telegram_chat_id: chat.value.trim(),
     };
     // The token is only sent when a new one is typed or removal is ticked, so the saved one is otherwise kept
@@ -852,6 +996,7 @@ async function settingsStorage(box, say, token) {
     el("p", "muted", `Used: ${(settings.used_bytes / 1e9).toFixed(2)} GB`),
     field("Push alerts: ntfy topic address (empty turns alerts off)", ntfy),
     field("Alert from motion score (0 to 1)", score),
+    field("Incident gap in seconds (closer events are grouped)", incidentGap),
     field("Telegram chat id (used when ntfy is off or fails; empty turns it off)", chat),
     field("Telegram bot token (type a new one to replace the saved one)", tokenInput),
     el("p", "muted", settings.telegram_bot_token_set ? "A bot token is saved." : "No bot token saved."),
@@ -1246,18 +1391,20 @@ function layoutKeyOf(data) {
       room_id: c.room_id,
       general_view: c.general_view,
       online: c.online,
+      removed: Boolean(c.removed),
       motion_sensitivity: c.motion_sensitivity,
       recording: c.recording,
       moving: c.moving,
       desired_recording: c.desired_recording,
       desired_resolution: c.desired_resolution,
       hasSnapshot: c.snapshot_at !== null,
+      last_event_at: c.last_event_at,
     })),
   });
 }
 
 function motionKeyOf(data) {
-  return JSON.stringify(data.cameras.map((c) => [c.guard_id, c.last_motion_at]));
+  return JSON.stringify(data.cameras.map((c) => [c.guard_id, c.last_event_at, c.last_motion_at]));
 }
 
 function showLogin(message, needsSetup = false) {

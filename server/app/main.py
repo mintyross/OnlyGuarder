@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator, Literal, Optional
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
@@ -37,6 +37,7 @@ SESSION_TTL_S = 4 * 3600
 MIN_PASSWORD_LENGTH = 8
 PBKDF2_ITERATIONS = 200_000
 DEFAULT_ALERT_SCORE = 0.5
+DEFAULT_INCIDENT_GAP_S = 60
 # Motion sensitivity positions the phones understand, set in the admin panel
 MotionSensitivityLevel = Literal["low", "medium", "high", "maximum"]
 DEFAULT_MOTION_SENSITIVITY = "medium"
@@ -165,6 +166,7 @@ class AdminSettings(BaseModel):
     quota_bytes: Optional[int] = Field(default=None, ge=0)
     ntfy_url: str = Field(default="", max_length=300, pattern=r"^(https?://\S+)?$")
     alert_min_score: float = Field(default=DEFAULT_ALERT_SCORE, ge=0, le=1)
+    incident_gap_seconds: Optional[int] = Field(default=None, ge=0, le=3600)
     # Omitted means keep the saved token; an empty string removes it
     telegram_bot_token: Optional[str] = Field(
         default=None, max_length=100, pattern=r"^(\d+:[A-Za-z0-9_-]{20,})?$"
@@ -396,6 +398,130 @@ def stamp_video(source: Path, top_line: str, time_line: str) -> bool:
     return True
 
 
+def extract_event_picture(source: Path, offset_s: float, output: Path) -> bool:
+    """Extracts one JPEG frame from a segment at [offset_s] seconds and caches it atomically."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        return False
+    output.parent.mkdir(parents=True, exist_ok=True)
+    partial = output.with_name(output.name + ".part.jpg")
+    command = [
+        ffmpeg,
+        "-y",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{max(0.0, offset_s):.3f}",
+        "-i",
+        str(source),
+        "-frames:v",
+        "1",
+        "-q:v",
+        "3",
+        str(partial),
+    ]
+    result = subprocess.run(command, capture_output=True, timeout=60)
+    if result.returncode != 0 or not partial.exists():
+        partial.unlink(missing_ok=True)
+        return False
+    partial.replace(output)
+    return True
+
+
+def clip_video(parts: list[tuple[Path, float, float]], output: Path) -> bool:
+    """Extracts an exact-duration MP4 clip spanning one or more (source, offset_s, duration_s) pieces."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None or not parts:
+        return False
+    output.parent.mkdir(parents=True, exist_ok=True)
+    partial = output.with_name(output.name + ".part.mp4")
+
+    def encode_piece(source: Path, offset_s: float, duration_s: float, dest: Path) -> bool:
+        command = [
+            ffmpeg,
+            "-y",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{max(0.0, offset_s):.3f}",
+            "-i",
+            str(source),
+            "-t",
+            f"{max(0.1, duration_s):.3f}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "26",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(dest),
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=120)
+        return result.returncode == 0 and dest.exists()
+
+    if len(parts) == 1:
+        source, offset_s, duration_s = parts[0]
+        if not encode_piece(source, offset_s, duration_s, partial):
+            partial.unlink(missing_ok=True)
+            return False
+        partial.replace(output)
+        return True
+
+    with tempfile.TemporaryDirectory(dir=output.parent) as work:
+        work_dir = Path(work)
+        list_lines = []
+        for idx, (source, offset_s, duration_s) in enumerate(parts):
+            piece = work_dir / f"piece_{idx}.mp4"
+            if not encode_piece(source, offset_s, duration_s, piece):
+                return False
+            list_lines.append(f"file '{piece.as_posix()}'\n")
+        concat_file = work_dir / "list.txt"
+        concat_file.write_text("".join(list_lines), encoding="utf-8")
+        command = [
+            ffmpeg,
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(concat_file),
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(partial),
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=120)
+        if result.returncode != 0 or not partial.exists():
+            partial.unlink(missing_ok=True)
+            return False
+    partial.replace(output)
+    return True
+
+
+def validate_jpeg_upload(data: bytes, max_bytes: int, max_side: int, label: str) -> Image.Image:
+    """Validates an uploaded JPEG payload for size, format and dimensions."""
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail=f"{label} is too large")
+    try:
+        image = Image.open(io.BytesIO(data))
+        if image.format != "JPEG":
+            raise ValueError("not a JPEG")
+        if max(image.size) > max_side:
+            raise ValueError(f"{label} is too large in pixels")
+        image.load()
+        return image
+    except Exception:
+        raise HTTPException(status_code=422, detail=f"{label} must be a JPEG image")
+
+
 def create_app(
     data_dir: Optional[Path] = None,
     guard_tokens: Optional[dict] = None,
@@ -572,11 +698,13 @@ def create_app(
 
     def read_settings(db: sqlite3.Connection) -> dict:
         used = db.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM segments").fetchone()[0]
+        gap_raw = get_setting(db, "incident_gap_seconds")
         return {
             "quota_bytes": get_quota(db),
             "used_bytes": used,
             "ntfy_url": get_setting(db, "ntfy_url") or "",
             "alert_min_score": float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE),
+            "incident_gap_seconds": int(gap_raw) if gap_raw not in (None, "") else DEFAULT_INCIDENT_GAP_S,
             "telegram_chat_id": get_setting(db, "telegram_chat_id") or "",
             # The token itself is never sent back, only whether one is saved
             "telegram_bot_token_set": bool(get_setting(db, "telegram_bot_token")),
@@ -814,6 +942,8 @@ def create_app(
             set_setting(db, "storage_quota_bytes", "" if body.quota_bytes is None else str(body.quota_bytes))
             set_setting(db, "ntfy_url", body.ntfy_url.strip())
             set_setting(db, "alert_min_score", str(body.alert_min_score))
+            if body.incident_gap_seconds is not None:
+                set_setting(db, "incident_gap_seconds", str(body.incident_gap_seconds))
             if body.telegram_bot_token is not None:
                 set_setting(db, "telegram_bot_token", body.telegram_bot_token.strip())
             set_setting(db, "telegram_chat_id", body.telegram_chat_id.strip())
@@ -1367,17 +1497,7 @@ def create_app(
     ):
         check_guard(guard_id, x_guard_token)
         data = await request.body()
-        if len(data) > SNAPSHOT_MAX_BYTES:
-            raise HTTPException(status_code=413, detail="snapshot is too large")
-        try:
-            image = Image.open(io.BytesIO(data))
-            if image.format != "JPEG":
-                raise ValueError("not a JPEG")
-            if max(image.size) > SNAPSHOT_MAX_SIDE:
-                raise ValueError("snapshot is too large in pixels")
-            image.load()
-        except Exception:
-            raise HTTPException(status_code=422, detail="snapshot must be a JPEG image")
+        image = validate_jpeg_upload(data, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_SIDE, "snapshot")
         with connect() as db:
             row = db.execute(
                 "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id "
@@ -1396,7 +1516,63 @@ def create_app(
         partial.replace(target)  # rename is atomic, so a half-written image is never served
         return {"ok": True}
 
+    def event_picture_path(guard_id: str, started_at: float) -> Path:
+        return data_dir / "event_pictures" / f"{guard_id}_{started_at:.3f}.jpg"
+
+    @app.post("/guards/{guard_id}/events/{started_at}/picture")
+    async def upload_event_picture(
+        guard_id: str,
+        started_at: float,
+        request: Request,
+        x_guard_token: Optional[str] = Header(default=None),
+    ):
+        check_guard(guard_id, x_guard_token)
+        data = await request.body()
+        validate_jpeg_upload(data, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_SIDE, "event picture")
+        target = event_picture_path(guard_id, started_at)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(target.name + ".part")
+        partial.write_bytes(data)
+        partial.replace(target)
+        return {"ok": True}
+
     # Viewer read endpoints. These need a login, and viewers only see the rooms of their groups.
+
+    def group_incidents(db: sqlite3.Connection, guard_ids: list[str]) -> list[dict]:
+        if not guard_ids:
+            return []
+        gap_raw = get_setting(db, "incident_gap_seconds")
+        gap_s = int(gap_raw) if gap_raw not in (None, "") else DEFAULT_INCIDENT_GAP_S
+        placeholders = ",".join("?" for _ in guard_ids)
+        rows = db.execute(
+            f"SELECT id, guard_id, started_at, ended_at, score FROM events "
+            f"WHERE guard_id IN ({placeholders}) ORDER BY guard_id, started_at, id",
+            tuple(guard_ids),
+        ).fetchall()
+        incidents: list[dict] = []
+        current: Optional[dict] = None
+        for event_id, g_id, started_at, ended_at, score in rows:
+            if current is None or current["guard_id"] != g_id or started_at - current["ended_at"] > gap_s:
+                if current is not None:
+                    incidents.append(current)
+                current = {
+                    "id": event_id,
+                    "guard_id": g_id,
+                    "started_at": started_at,
+                    "ended_at": ended_at,
+                    "event_count": 1,
+                    "max_score": score,
+                    "picture_event_id": event_id,
+                }
+            else:
+                current["ended_at"] = max(current["ended_at"], ended_at)
+                current["event_count"] += 1
+                if score > current["max_score"]:
+                    current["max_score"] = score
+                    current["picture_event_id"] = event_id
+        if current is not None:
+            incidents.append(current)
+        return incidents
 
     @app.get("/layout")
     def get_layout(user: dict = Depends(require_session)):
@@ -1406,9 +1582,20 @@ def create_app(
             cameras = db.execute(
                 "SELECT d.guard_id, d.label, d.room_id, d.general_view, h.last_seen, h.recording, "
                 "h.moving, d.motion_sensitivity, d.desired_recording, d.desired_resolution, "
-                "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_motion "
+                "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_motion, "
+                "(SELECT MAX(e.started_at) FROM events e WHERE e.guard_id = d.guard_id) AS last_event "
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
             ).fetchall()
+            recorded = [] if rooms_filter is not None else [
+                (
+                    r[0],
+                    db.execute("SELECT MAX(started_at) FROM events WHERE guard_id = ?", (r[0],)).fetchone()[0],
+                )
+                for r in db.execute(
+                    "SELECT DISTINCT guard_id FROM segments "
+                    "WHERE guard_id NOT IN (SELECT guard_id FROM devices) ORDER BY guard_id"
+                )
+            ]
 
         now = time.time()
 
@@ -1420,29 +1607,105 @@ def create_app(
         visible_cameras = [
             c for c in cameras if rooms_filter is None or (c[2] is not None and c[2] in rooms_filter)
         ]
+        items = [
+            {
+                "guard_id": c[0],
+                "label": c[1],
+                "room_id": c[2],
+                "general_view": bool(c[3]),
+                "last_seen": c[4],
+                "online": c[4] is not None and now - c[4] <= ONLINE_WINDOW_S,
+                "removed": False,
+                "recording": None if c[5] is None else bool(c[5]),
+                "moving": None if c[6] is None else bool(c[6]),
+                "motion_sensitivity": c[7],
+                "desired_recording": bool(c[8]),
+                "desired_resolution": c[9],
+                "snapshot_at": snapshot_time(c[0]),
+                # The viewer reloads a camera's motion list when this changes
+                "last_motion_at": c[10],
+                "last_event_at": c[11],
+            }
+            for c in visible_cameras
+        ]
+        for guard_id, last_event_at in recorded:
+            items.append(
+                {
+                    "guard_id": guard_id,
+                    "label": "",
+                    "room_id": None,
+                    "general_view": False,
+                    "last_seen": None,
+                    "online": False,
+                    "removed": True,
+                    "recording": None,
+                    "moving": None,
+                    "motion_sensitivity": DEFAULT_MOTION_SENSITIVITY,
+                    "desired_recording": False,
+                    "desired_resolution": None,
+                    "snapshot_at": None,
+                    "last_motion_at": None,
+                    "last_event_at": last_event_at,
+                }
+            )
         return {
             "user": {"username": user["username"], "is_admin": user["is_admin"]},
             "rooms": [{"id": r[0], "name": r[1]} for r in visible_rooms],
-            "cameras": [
-                {
-                    "guard_id": c[0],
-                    "label": c[1],
-                    "room_id": c[2],
-                    "general_view": bool(c[3]),
-                    "last_seen": c[4],
-                    "online": c[4] is not None and now - c[4] <= ONLINE_WINDOW_S,
-                    "recording": None if c[5] is None else bool(c[5]),
-                    "moving": None if c[6] is None else bool(c[6]),
-                    "motion_sensitivity": c[7],
-                    "desired_recording": bool(c[8]),
-                    "desired_resolution": c[9],
-                    "snapshot_at": snapshot_time(c[0]),
-                    # The viewer reloads a camera's motion list when this changes
-                    "last_motion_at": c[10],
-                }
-                for c in visible_cameras
-            ],
+            "cameras": items,
         }
+
+    @app.get("/incidents")
+    def list_incidents(
+        guard_id: Optional[str] = None,
+        room_id: Optional[int] = None,
+        from_ts: Optional[float] = Query(default=None, alias="from"),
+        to_ts: Optional[float] = Query(default=None, alias="to"),
+        min_score: Optional[float] = Query(default=None, ge=0, le=1),
+        limit: int = Query(default=200, ge=1, le=500),
+        before: Optional[float] = None,
+        user: dict = Depends(require_session),
+    ):
+        rooms_filter = visible_room_ids(user)
+        if guard_id is not None:
+            require_camera_access(user, guard_id)
+        if room_id is not None and rooms_filter is not None and room_id not in rooms_filter:
+            return []
+        with connect() as db:
+            devices = db.execute("SELECT guard_id, room_id FROM devices ORDER BY guard_id").fetchall()
+            device_room = {g: r for g, r in devices}
+            if guard_id is not None:
+                if room_id is not None and device_room.get(guard_id) != room_id:
+                    return []
+                guard_ids = [guard_id]
+            elif room_id is not None:
+                guard_ids = [g for g, r in devices if r == room_id]
+            elif rooms_filter is not None:
+                guard_ids = [g for g, r in devices if r is not None and r in rooms_filter]
+            else:
+                extra = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT DISTINCT guard_id FROM events "
+                        "WHERE guard_id NOT IN (SELECT guard_id FROM devices) ORDER BY guard_id"
+                    )
+                ]
+                guard_ids = [g for g, _ in devices] + extra
+
+            incidents = group_incidents(db, guard_ids)
+
+        filtered = []
+        for inc in incidents:
+            if from_ts is not None and inc["ended_at"] < from_ts:
+                continue
+            if to_ts is not None and inc["started_at"] > to_ts:
+                continue
+            if min_score is not None and inc["max_score"] < min_score:
+                continue
+            if before is not None and inc["started_at"] >= before:
+                continue
+            filtered.append(inc)
+        filtered.sort(key=lambda inc: (inc["started_at"], inc["id"]), reverse=True)
+        return filtered[:limit]
 
     @app.get("/guards/{guard_id}/snapshot")
     def get_snapshot(guard_id: str, user: dict = Depends(require_session)):
@@ -1484,6 +1747,73 @@ def create_app(
                 (guard_id,),
             ).fetchall()
         return [{"id": r[0], "started_at": r[1], "ended_at": r[2], "score": r[3]} for r in rows]
+
+    @app.get("/guards/{guard_id}/events/{event_id}/picture")
+    def get_event_picture(guard_id: str, event_id: int, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
+        with connect() as db:
+            event = db.execute(
+                "SELECT started_at, ended_at FROM events WHERE id = ? AND guard_id = ?",
+                (event_id, guard_id),
+            ).fetchone()
+            if event is None:
+                raise HTTPException(status_code=404, detail="event not found")
+            phone_pic = event_picture_path(guard_id, event[0])
+            if phone_pic.exists():
+                return FileResponse(phone_pic, media_type="image/jpeg")
+            seg = db.execute(
+                "SELECT path, started_at FROM segments "
+                "WHERE guard_id = ? AND started_at < ? AND ended_at > ? ORDER BY started_at LIMIT 1",
+                (guard_id, event[1], event[0]),
+            ).fetchone()
+        if seg is None or not Path(seg[0]).exists():
+            raise HTTPException(status_code=404, detail="no footage covers this event")
+        cached = data_dir / "event_pictures" / f"event_{event_id}.jpg"
+        if cached.exists():
+            return FileResponse(cached, media_type="image/jpeg")
+        offset_s = max(0.0, (event[0] + event[1]) / 2.0 - seg[1])
+        if not extract_event_picture(Path(seg[0]), offset_s, cached):
+            raise HTTPException(status_code=404, detail="could not extract event picture")
+        return FileResponse(cached, media_type="image/jpeg")
+
+    @app.get("/guards/{guard_id}/events/{event_id}/video")
+    def get_event_video(
+        guard_id: str,
+        event_id: int,
+        to_ts: Optional[float] = Query(default=None, alias="to"),
+        user: dict = Depends(require_session),
+    ):
+        require_camera_access(user, guard_id)
+        with connect() as db:
+            event = db.execute(
+                "SELECT started_at, ended_at FROM events WHERE id = ? AND guard_id = ?",
+                (event_id, guard_id),
+            ).fetchone()
+            if event is None:
+                raise HTTPException(status_code=404, detail="event not found")
+            clip_start = event[0]
+            clip_end = max(event[1], to_ts) if to_ts is not None else event[1]
+            rows = db.execute(
+                "SELECT path, started_at, ended_at FROM segments "
+                "WHERE guard_id = ? AND started_at < ? AND ended_at > ? ORDER BY started_at",
+                (guard_id, clip_end, clip_start),
+            ).fetchall()
+        parts = []
+        for seg_path, seg_start, seg_end in rows:
+            path = Path(seg_path)
+            if not path.exists():
+                continue
+            piece_start = max(clip_start, seg_start)
+            piece_end = min(clip_end, seg_end)
+            if piece_end > piece_start:
+                parts.append((path, piece_start - seg_start, piece_end - piece_start))
+        if not parts:
+            raise HTTPException(status_code=404, detail="no footage covers this event")
+        cache_name = f"event_{event_id}_{clip_end:.3f}.mp4" if to_ts is not None else f"event_{event_id}.mp4"
+        cached = data_dir / "event_clips" / cache_name
+        if not cached.exists() and not clip_video(parts, cached):
+            raise HTTPException(status_code=503, detail="could not prepare event clip")
+        return FileResponse(cached, media_type="video/mp4")
 
     @app.get("/guards/{guard_id}/segments/{segment_id}/video")
     def get_video(guard_id: str, segment_id: int, user: dict = Depends(require_session)):

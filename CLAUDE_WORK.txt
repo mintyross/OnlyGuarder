@@ -1,0 +1,1062 @@
+# QA Test Report
+
+## Bugs & Issues
+
+### 1. Camera Preview Freezes Over Time
+* Device: Phone (Guard App)
+* Steps: Left the camera preview running for an extended period, then tilted the phone sideways.
+* Actual: The preview eventually froze into a still picture. Tilting the phone sideways reset the preview and made it work normally again.
+* Expected: The live preview should run continuously without freezing.
+
+### 2. Setup Input Fields Wipe on Screen Off
+* Device: Phone (Guard App)
+* Steps: Started setting up the guard, entered fields (Guard ID, passcode, etc.), and let the screen turn off.
+* Actual: When waking the screen back up, all entered input fields were wiped.
+* Expected: Entered input fields should remain intact after the screen turns off.
+
+### 3. Preview Does Not Rotate or Resize in Landscape
+* Device: Phone (Guard App)
+* Steps: Turned the phone on its side while viewing the camera preview.
+* Actual: The preview did not rotate to match the phone's orientation and stayed locked at 640x480. *(Note: Rotation works properly in the Viewer App).*
+* Expected: The preview should rotate to match the device's orientation and resize accordingly.
+
+### 4. Recorded Footage Inaccessible Without Active Cameras
+* Device: Viewer App
+* Steps: Tried to view already recorded footage when no cameras were connected.
+* Actual: Cannot access or see any previously recorded footage.
+* Expected: Already recorded footage should be viewable even when no cameras are currently connected.
+
+### 5. Event Playback Timeline Shows Full Minute Instead of Event Length
+* Device: Viewer App
+* Steps: Opened playback for a 1-second recorded event.
+* Actual: The timeline displayed a full 1-minute segment with playback positioned inside it (e.g., at 0:46).
+* Expected: If an event is 1 second long, the playback timeline should show an exact total excerpt length of 1 second.
+
+### 6. Missing Preview Pictures in Event List
+* Device: Viewer App
+* Steps: Viewed the event list.
+* Actual: Event list items have no preview pictures.
+* Expected: Event list items should display preview pictures.
+
+---
+
+## UI Change Request
+
+### 7. Brand Title Placement
+* Device: Viewer / Main UI
+* Current: The "OnlyGuarder" title is located in the main top header bar.
+* Expected: Move the "OnlyGuarder" title into the top-left header of the left navigation sidebar, positioned above the navigation links and vertically aligned with the top bar.
+
+---
+
+## Question
+
+### 8. "Phone: Still" Status Indicator
+* Device: Phone (Guard App)
+* Observation: Observed the "Phone: Still" label. Moving the phone or leaving it rotated does not change this text.
+* Question: What does "Phone: Still" mean, and is it intended to show phone orientation or movement?
+
+---
+
+## Future Scope (For Later)
+* Add icons and color maps to buttons, fields, and UI elements to make them easier to understand.
+* Implement Bitwarden integration (passkeys, logins).
+
+---
+
+## Passed / Working as Expected
+* App Update: Update ran correctly; everything works.
+* Session Management: Session extend prompt shows correctly.
+* Guard Deauth: Guard deauthorization works properly.
+* Viewer Rotation: Screen rotation works properly in the Viewer App.
+
+The results are in, so I'll fix these on a branch and stop before slice 2.
+
+Request
+cd /home/claude/onlyguarder && git checkout -q -b claude/slice1-test-fixes && git log -3 --format='%h %(trailers:key=Co-Authored-By,valueonly,separator=%x2C)' origin/main; ls guard/app/src/main/java/*/*/* guard/app/src/main/java/*/* 2>/dev/null; wc -l guard/app/src/main/java/*/*/*.kt viewer/index.html server/app/main.py guard/app/src/main/AndroidManifest.xml; sed -n 1,171p docs/UI_SCOPE.md
+Response
+158e21c Claude Haiku 5.5 <noreply@anthropic.com>
+7cf1b08 Claude Haiku 5.5 <noreply@anthropic.com>
+04e6407 Claude Haiku 5.5 <noreply@anthropic.com>
+guard/app/src/main/java/dev/onlyguarder:
+guard
+
+guard/app/src/main/java/dev/onlyguarder/guard:
+BootReceiver.kt
+GuardConfig.kt
+GuardService.kt
+LiveAudio.kt
+MainActivity.kt
+MotionDetector.kt
+MotionMeterView.kt
+MotionSensitivity.kt
+MovementTracker.kt
+Nv21.kt
+Pairing.kt
+PendingEvents.kt
+PictureRotation.kt
+PowerPolicy.kt
+SegmentRecorder.kt
+ServerClient.kt
+SnapshotSender.kt
+UploadQueue.kt
+VideoResolution.kt
+wc: 'guard/app/src/main/java/*/*/*.kt': No such file or directory
+  1415 viewer/index.html
+  1503 server/app/main.py
+    42 guard/app/src/main/AndroidManifest.xml
+  2960 total
+# Viewer redesign: scope for the next development worker
+
+Written 2026-12-21 from the owner's decisions in the UI design talk. Read `CLAUDE.md` and the newest entry in `docs/HANDOFF.md` first. Status is tracked in the Notion Roadmap, and this file is the specification.
+
+## 1. Goal
+
+Replace the rooms-and-gestures viewer with a structure where every function is one visible click away: a dashboard as the first page, one page per camera with a live picture and a YouTube-style day timeline, and one Settings place for all admin tools. The owner works mostly from a laptop, so laptop screens come first and phones must still work.
+
+## 2. Constraints
+
+- The viewer stays one vanilla JavaScript page (`viewer/index.html`). No build step, no external libraries, no CDN: the server runs on a home LAN. Charts are inline SVG and CSS.
+- English only.
+- Every new read endpoint filters by the account's groups with the helpers `/layout` already uses (`visible_room_ids`, `require_camera_access`). Storage figures are admin only and enforced on the server, not only hidden in the page.
+- Every new endpoint gets server tests, including group filtering and the admin-only rule.
+- The Android app cannot be compiled in the sandbox. Say so in any report about Guard changes.
+- Branch first. Commit and push only when the owner asks. Do not change `README.md`.
+- Code comments do not refer to the owner and are not numbered.
+
+## 3. Structure
+
+Hash routes, with query strings, so `route()` must learn to parse `?...`:
+
+- `#/dashboard`: the default page after login, once built (until then `#/cameras`).
+- `#/cameras`
+- `#/camera/<guard_id>?t=<epoch>`
+- `#/events?camera=&room=&from=&to=&min_score=`
+- `#/settings/<section>`
+
+Navigation is a left sidebar at 900 px and wider (Dashboard, Cameras, Events, Settings, Log out at the bottom) and a bottom bar below that. A notification bell with an unread count sits in the top bar on every page. The extend-session prompt (last 30 minutes) already exists.
+
+Remove: the double-tap action menu and the single-click delay (`CLICK_DELAY_MS`), the "Server panel" link, the separate room page level and the Admin tab. Keep `/admin` only for first-time setup (creating the admin password), with a link to the viewer.
+
+## 4. Pages
+
+### 4.1 Dashboard
+
+Fixed layout now. Choosable tiles are later scope.
+
+Top row, four statistic cards:
+
+- **Cameras online**: a ring gauge, "3 of 4".
+- **Storage** (admin only): a segmented loading strip with used against the limit, and the forecast. Below the quota the forecast reads "full in about N days". At the quota it reads "keeps about N days of footage". The rate is the average footage added per day over the last 7 days. Without a quota, show only the used size.
+- **Incidents today against yesterday**: two bars and an hourly sparkline. A small donut for incidents by camera is allowed inside this card, and should be skipped if it crowds the card.
+- **Last motion per camera**: one row per camera with a "time since" strip.
+
+Below: a 24-hour motion strip per camera, then the most recent incidents as square tiles (same tile as the Events page), and a notifications column on the right. Admins also see the Home and Away switch (section 5.5).
+
+Every number is a doorway, and hover shows the exact value:
+
+- Cameras online opens `#/cameras` with offline cameras first.
+- Incidents opens `#/events?day=
+Output truncated
+
+Checking which model made the earlier commits.
+
+Weighing the commit attribution against the CLAUDE.md rule.
+
+Request
+cd /home/claude/onlyguarder/guard/app/src/main && cat java/dev/onlyguarder/guard/MainActivity.kt; cat AndroidManifest.xml
+Response
+Output too large (30.1KB). Full output saved to: /root/.claude/projects/-home-claude/abdcc176-35d4-5747-be9b-f1fff2678cd7/tool-results/baompc9ft.txt
+
+Preview (first 2KB):
+package dev.onlyguarder.guard
+
+import android.Manifest
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.SurfaceTexture
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.text.InputFilter
+import android.text.InputType
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import org.json.JSONException
+import java.io.IOException
+import java.util.Locale
+
+/**
+ * Two screens. Before pairing, the setup screen asks for the server, the guard id and a pairing code.
+ * After pairing, the live screen shows the camera view, the motion meter and the controls.
+ * The live view is only attached while the app is open, and the service keeps running without it.
+ */
+class MainActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+
+    // Live screen state. The binder exists only while the service runs and the app is open
+    private var binder: GuardService.GuardBinder? = null
+    private var bound = false
+    private var visible = false
+    private var lastStatus: GuardStatus? = null
+    private var previewSurface: Surface? = null
+
+    private lateinit var liveRoot: View
+    private lateinit var setupRoot: View
+    private lateinit var previewView: TextureView
+    private lateinit var statusLine: TextView
+    private lateinit var meterView: MotionMeterView
+    private lateinit var meterText: TextView
+    private lateinit var messageLine: TextView
+...
+Request
+cd /home/claude/onlyguarder/guard/app/src/main/java/dev/onlyguarder/guard && wc -l *.kt; grep -nE "preview|Preview|surface|Surface|SurfaceTexture|onCaptureSequence|createCaptureSession|setRepeatingRequest|onError|onDisconnected|Still|still|orientation|rotation|Display|fun " GuardService.kt | head -150; grep -rn "Phone: \|\"Still\"\|Still" *.kt ../../../../res 2>/dev/null
+Error
+Exit code 2
+    16 BootReceiver.kt
+    85 GuardConfig.kt
+   450 GuardService.kt
+    83 LiveAudio.kt
+   749 MainActivity.kt
+   146 MotionDetector.kt
+    52 MotionMeterView.kt
+    28 MotionSensitivity.kt
+    74 MovementTracker.kt
+    36 Nv21.kt
+    48 Pairing.kt
+    60 PendingEvents.kt
+    38 PictureRotation.kt
+    13 PowerPolicy.kt
+   401 SegmentRecorder.kt
+   199 ServerClient.kt
+    61 SnapshotSender.kt
+    50 UploadQueue.kt
+    19 VideoResolution.kt
+  2608 total
+21:import android.view.Surface
+62:    // Only touched on the worker thread. Loaded in onCreate, so events from before a restart are still sent
+86:        override fun onSensorChanged(event: SensorEvent) {
+94:        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+105:        override fun run() {
+134:    override fun onCreate() {
+155:    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+188:    override fun onDestroy() {
+198:    private fun stopRecording() {
+217:    private fun onRemovedFromServer() {
+229:    private fun savePendingEvents() {
+238:    private fun useConnection(config: GuardConfig) {
+249:    private fun sameConnection(config: GuardConfig): Boolean {
+260:    private fun applyRecordingState() {
+276:    private fun applyServerSensitivity(wanted: MotionSensitivity?) {
+285:    private fun onMovementStart(startedAtMs: Long) {
+292:    private fun onMovementEnd(startedAtMs: Long, endedAtMs: Long) {
+295:        Log.i(TAG, "Phone is still again, motion scoring resumed")
+299:    private fun queueMovement(update: MovementUpdate) {
+305:    private fun flushMovements(serverClient: ServerClient) {
+320:    override fun onBind(intent: Intent?): IBinder = GuardBinder()
+324:        fun setPreview(surface: Surface?) {
+325:            recorder?.setPreview(surface)
+328:        fun setPausedByOwner(paused: Boolean) {
+336:        fun setResolution(value: VideoResolution) {
+341:        fun setLiveAudio(on: Boolean): Boolean {
+350:        fun stopGuard() {
+355:        fun status(): GuardStatus {
+372:    private fun queueMotionEvent(event: MotionEventRecord) {
+382:    private fun flushMotionEvents(serverClient: ServerClient) {
+403:    private fun batteryManager(): BatteryManager =
+406:    private fun batteryPercent(): Int =
+409:    private fun isCharging(): Boolean = batteryManager().isCharging
+411:    private fun notificationText(): String = when {
+417:    private fun updateNotification() {
+422:    private fun buildNotification(text: String): Notification =
+441:        fun start(context: Context) {
+MovementTracker.kt:70:        // Still for this long before the movement is over
+Request
+cd /home/claude/onlyguarder/guard/app/src/main/java/dev/onlyguarder/guard && cat SegmentRecorder.kt; cat PictureRotation.kt VideoResolution.kt; sed -n 75,135p GuardService.kt; sed -n 255,300p GuardService.kt; sed -n 320,372p GuardService.kt
+Response
+package dev.onlyguarder.guard
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.media.Image
+import android.media.ImageReader
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.view.Surface
+import java.io.File
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Records camera and microphone as one-minute MP4 segments in the output directory.
+ * A finished segment is renamed to "<startMs>_<endMs>.mp4". The in-progress file is "recording.tmp".
+ * Recording restarts at each boundary, so a fraction of a second is lost there.
+ * Frames also go to an analysis reader, which reports motion events through [onMotion].
+ * An optional preview surface shows the live view while the app is open. It never stops recording:
+ * if the phone cannot drive the extra output, the preview is dropped and recording goes on.
+ */
+class SegmentRecorder(
+    private val context: Context,
+    private val outputDir: File,
+    sensitivity: MotionSensitivity,
+    private val onMotion: (MotionEventRecord) -> Unit,
+    private val segmentMs: Long = SEGMENT_MS,
+    resolution: VideoResolution = VideoResolution.DEFAULT,
+    // Asked for each new segment, so the picture is turned to match how the phone stands at that moment
+    private val deviceRotationDegrees: () -> Int = { 0 },
+) {
+    private val thread = HandlerThread("segment-recorder").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+
+    // Everything below is only touched on the recorder thread
+    private var cameraDevice: CameraDevice? = null
+    private var captureSession: CameraCaptureSession? = null
+    // Counts session requests, so a late callback from an older request closes its session and does nothing
+    private var sessionGeneration = 0
+    private var recorder: MediaRecorder? = null
+    private var recorderStarted = false
+    private var segmentStartMs = 0L
+    private var running = false
+    private var previewSurface: Surface? = null
+    private var scoringPaused = false
+    private var settleUntilMs = 0L
+    private val scorer = MotionScorer()
+    private val tracker = MotionEventTracker(onEvent = onMotion)
+    private var analysisReader: ImageReader? = null
+
+    // Read on the recorder thread for every frame, so a change applies without restarting the segment
+    @Volatile private var motionSensitivity = sensitivity
+
+    // How the back camera is mounted on the phone, read when the camera opens
+    @Volatile private var sensorOrientation = DEFAULT_SENSOR_ORIENTATION
+
+    /** Set once the phone is connected to a server. Null means no pictures are sent. */
+    @Volatile var snapshots: SnapshotSender? = null
+
+    /** The share of changed blocks in the latest analysed frame, for the motion meter. */
+    @Volatile var lastScore = 0.0
+        private set
+
+    private val rotate = Runnable { rotateSegment() }
+
+    init {
+        outputDir.mkdirs()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun start() {
+        handler.post {
+            if (running) return@post
+            val cameraId = pickBackCamera()
+            if (cameraId == null) {
+                Log.e(TAG, "No camera found")
+                return@post
+            }
+            sensorOrientation = cameraManager.getCameraCharacteristics(cameraId)
+                .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: DEFAULT_SENSOR_ORIENTATION
+            if (analysisReader == null) {
+                analysisReader = ImageReader.newInstance(VIDEO_WIDTH, VIDEO_HEIGHT, ImageFormat.YUV_420_888, 2)
+                    .also { reader -> reader.setOnImageAvailableListener({ onAnalysisFrame(it) }, handler) }
+          
+Output truncated
+
+Checking how the Android activity handles screen-off and configuration changes.
+
+Tracing how the activity is rebuilt on lifecycle events.
+
+Checking how the preview and configuration changes interact.
+
+Request
+cd /home/claude/onlyguarder/guard/app/src/main && cat AndroidManifest.xml; sed -n 134,235p java/dev/onlyguarder/guard/GuardService.kt; cat java/dev/onlyguarder/guard/SnapshotSender.kt
+Response
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application
+        android:label="OnlyGuarder"
+        android:usesCleartextTraffic="true">
+
+        <!-- Plain HTTP is allowed only because the server sits on the home LAN. HTTPS comes later. -->
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".GuardService"
+            android:exported="false"
+            android:foregroundServiceType="camera|microphone" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>
+    override fun onCreate() {
+        super.onCreate()
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Recording", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        pendingEvents.addAll(PendingEvents.load(filesDir))
+        GuardConfig.preferences(this).registerOnSharedPreferenceChangeListener(preferencesListener)
+
+        val sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        sensors = sensorManager
+        val accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (accelerometer != null) {
+            sensorManager.registerListener(sensorListener, accelerometer, SensorManager.SENSOR_DELAY_UI, workerHandler)
+        } else {
+            Log.w(TAG, "No accelerometer, movement of the phone is not reported")
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Starting the service is the owner's choice, so it is not started again after a reboot
+        GuardConfig.setServiceEnabled(this, true)
+        startForeground(NOTIFICATION_ID, buildNotification(notificationText()))
+
+        val config = GuardConfig.load(this)
+        val running = recorder
+        if (running != null) {
+            if (config.isComplete && !sameConnection(config)) {
+                useConnection(config)
+            }
+            return START_STICKY
+        }
+
+        if (!config.isComplete) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        recorder = SegmentRecorder(
+            context = this,
+            outputDir = segmentsDir,
+            sensitivity = config.motionSensitivity,
+            onMotion = { event -> queueMotionEvent(event) },
+            resolution = GuardConfig.loadResolution(this),
+            deviceRotationDegrees = { latestDeviceRotation },
+        ).also { it.start() }
+        recording = true
+        useConnection(config)
+        workerHandler.post(tick)
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        GuardConfig.preferences(this).unregisterOnSharedPreferenceChangeListener(preferencesListener)
+        sensors?.unregisterListener(sensorListener)
+        liveAudio.stop()
+        stopRec
+Output truncated
+Request
+cd /home/claude/onlyguarder && grep -nE "^(async )?(function|const|let|var)|^  (async )?function|<header|<nav|<aside|class=\"brand|OnlyGuarder|\.brand|header\b|sidebar|createPlayer|eventTile|cameraTile|footage|offline|online|segments|duration" viewer/index.html | head -150; grep -nE "@app\.(get|delete|post)\(\"/(layout|guards|cameras|events)|def (layout|list_guards|.*events|.*segments|.*video|.*online|require_camera_access|visible)|ONLINE_WINDOW_S" server/app/main.py
+Response
+7:<title>OnlyGuarder</title>
+20:    --offline: #7d8590;
+33:  .brand { font-weight: 700; font-size: 1rem; }
+34:  /* A bar along the bottom on phones, and a sidebar on wider screens */
+61:  .badge::before { content: "● "; color: var(--offline); }
+87:  /* The footage player pops up over the page when an event or clip is chosen */
+169:<header class="topbar">
+170:  <span class="brand">OnlyGuarder</span>
+171:</header>
+172:<nav id="nav" class="nav" aria-label="Main" hidden>
+200:const SETTINGS_SECTIONS = { storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", server: "Server" };
+201:const LAYOUT_POLL_MS = 10000;
+202:const SNAPSHOT_POLL_MS = 2000;
+203:const SESSION_TICK_MS = 10000;
+204:const SESSION_PROMPT_MS = 30 * 60 * 1000;   // the extend prompt appears in the last 30 minutes only
+205:const SENSITIVITY_LABELS = { low: "Low", medium: "Medium", high: "High", maximum: "Maximum" };
+206:const RESOLUTION_LABELS = { "": "Keep the current size", SD: "480p", HD: "720p", FULL_HD: "1080p" };
+207:const PRE_ROLL_S = 2;
+209:const $ = (id) => document.getElementById(id);
+210:const view = $("view");
+211:const statusLine = $("status");
+213:let me = null;               // { username, is_admin } once logged in
+214:let sessionEndsAt = 0;       // milliseconds
+215:let layout = null;
+216:let layoutKey = "";
+217:let lastMotionKey = "";
+218:let cameraTab = "events";    // the list last open on a camera page
+219:let controlNote = null;      // { guard, text } shown in the controls after a change
+220:let updateTimer = null;      // polls a running server update while its page is open
+221:let renderToken = 0;
+222:let eventMode = localStorage.getItem("eventMode") || "details";
+224:function el(tag, className, text) {
+231:function button(text, className, onClick) {
+238:function option(value, text) {
+244:function setStatus(text, isAlert = false) {
+249:async function api(method, path, body) {
+266:function isAdmin() {
+270:function camera(guard) {
+274:function roomById(id) {
+278:function camerasOfRoom(roomId) {
+282:function nameOf(cam) {
+286:function roomNameOf(cam) {
+291:function sensitivityOf(cam) {
+295:function timeText(seconds) {
+299:function durationText(seconds) {
+306:function snapshotUrl(guard) {
+310:function refreshSnapshots() {
+319:function isOnline(cam) {
+320:  return Boolean(cam.online);
+325:function snapshotNode(cam, alt) {
+339:// A room's general view that is offline borrows the picture of another online camera of the room
+340:function tilePicture(cam) {
+342:  if (!cam.general_view || cam.room_id === null) return { shown: null, note: "This camera is offline." };
+344:  if (!other) return { shown: null, note: "No camera of this room is online right now." };
+345:  return { shown: other, note: `The general view is offline, showing ${nameOf(other)}.` };
+348:function cameraCard(cam) {
+364:function renderCameras() {
+397:// Motion events and footage
+399:// One footage player for the whole page. It pops up over the page and is closed with its button, a click outside it or Escape
+400:let footagePlayer = null;
+402:function createPlayer() {
+403:  if (footagePlayer) return footagePlayer;
+431:  footagePlayer = {
+436:      video.src = `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/video`;
+440:        actions.append(button("Delete this footage", "danger small", async () => {
+441:          if (!confirm("Delete this footage for good? It cannot be undone.")) return;
+443:            await api("DELETE", `/admin/guards/${encodeURIComponent(guard)}/segments/${segment.id}`);
+446:            caption.textContent = "The footage was deleted.";
+464:  return footagePlayer;
+467:// Loads footage and events for the given cameras and merges them, newest first
+468:async function loadEvents(cams) {
+471:    const [segments, events] = await Promise.all([
+472:      api("GET", `/guards/${path}/segments`),
+475:    return events.map((event) => ({ cam, event, segments }));
+480:function segmentFor(item) {
+481:  return item.segments.find((s) => s.started_at < item.event.ended_at && s.ended_at > item.event.started_at) || null;
+484:funct
+Output truncated
+Request
+cd /home/claude/onlyguarder && sed -n 25,60p viewer/index.html; sed -n 160,185p viewer/index.html; sed -n 348,720p viewer/index.html; sed -n 1388,1415p viewer/index.html
+Response
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.4; }
+  a { color: var(--text); }
+  h1, h2, h3 { margin: 0; font-weight: 600; }
+  h2 { font-size: 1.05rem; margin: 22px 0 10px; }
+  h2:first-child { margin-top: 0; }
+
+  .topbar { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 16px; }
+  .brand { font-weight: 700; font-size: 1rem; }
+  /* A bar along the bottom on phones, and a sidebar on wider screens */
+  .nav { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; background: var(--surface); border-top: 1px solid var(--line); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .nav a, .nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; font-size: .76rem; color: var(--muted); background: none; border: 0; border-radius: 8px; text-decoration: none; }
+  .nav a.current, .nav a:hover, .nav button:hover { color: var(--text); background: var(--secondary); }
+  .nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  body.signed-in main { padding-bottom: 96px; }
+  body.signed-in .session-prompt { bottom: 76px; }
+  /* The session prompt pops up over the page only in the last 30 minutes */
+  .session-prompt { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); font-size: .9rem; color: var(--text); max-width: calc(100vw - 32px); }
+
+  main { padding: 16px; max-width: 1200px; margin: 0 auto; }
+  .status { min-height: 1.3em; color: var(--muted); font-size: .85rem; margin-bottom: 8px; }
+  .status.alert { color: var(--alert); }
+  .muted { color: var(--muted); font-size: .9rem; }
+  .crumb { display: inline-block; margin-bottom: 8px; color: var(--muted); text-decoration: none; font-size: .9rem; }
+  .crumb:hover { color: var(--text); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
+  .card-body { padding: 10px 12px 12px; font-size: .86rem; color: var(--muted); display: grid; gap: 2px; }
+  .card-body strong { color: var(--text); font-size: .95rem; font-weight: 600; }
+  .card-body .warn { color: var(--alert); }
+
+  .preview { position: relative; aspect-ratio: 4 / 3; background: #000; overflow: hidden; }
+  .preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .preview .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; text-align: center; color: var(--muted); font-size: .88rem; }
+  .badge { position: absolute; top: 8px; right: 8px; padding: 2px 9px; border-radius: 12px; background: rgba(0, 0, 0, .65); font-size: .75rem; pointer-events: none; }
+    .event-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+    .modal { width: min(100%, 1100px); padding: 16px; }
+    .modal video { max-height: 74vh; }
+    .live-frame { max-width: 960px; }
+    .stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <span class="brand">OnlyGuarder</span>
+</header>
+<nav id="nav" class="nav" aria-label="Main" hidden>
+  <a href="#/cameras" data-route="cameras">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>
+    <span>Cameras</span>
+  </a>
+  <a href="#/events" data-route="events">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4
+Output truncated
+Request
+cd /home/claude/onlyguarder && sed -n 1400,1503p server/app/main.py; sed -n 525,560p server/app/main.py; sed -n 1215,1245p server/app/main.py; grep -nE "ffmpeg|def test_|TestClient|^def |fixture" server/app/main.py server/tests/conftest.py | head -30; ls server/tests server/app
+Response
+    @app.get("/layout")
+    def get_layout(user: dict = Depends(require_session)):
+        rooms_filter = visible_room_ids(user)
+        with connect() as db:
+            rooms = db.execute("SELECT id, name FROM rooms ORDER BY name COLLATE NOCASE").fetchall()
+            cameras = db.execute(
+                "SELECT d.guard_id, d.label, d.room_id, d.general_view, h.last_seen, h.recording, "
+                "h.moving, d.motion_sensitivity, d.desired_recording, d.desired_resolution, "
+                "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_motion "
+                "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
+            ).fetchall()
+
+        now = time.time()
+
+        def snapshot_time(guard_id: str) -> Optional[int]:
+            path = data_dir / "snapshots" / f"{guard_id}.jpg"
+            return int(path.stat().st_mtime) if path.exists() else None
+
+        visible_rooms = [r for r in rooms if rooms_filter is None or r[0] in rooms_filter]
+        visible_cameras = [
+            c for c in cameras if rooms_filter is None or (c[2] is not None and c[2] in rooms_filter)
+        ]
+        return {
+            "user": {"username": user["username"], "is_admin": user["is_admin"]},
+            "rooms": [{"id": r[0], "name": r[1]} for r in visible_rooms],
+            "cameras": [
+                {
+                    "guard_id": c[0],
+                    "label": c[1],
+                    "room_id": c[2],
+                    "general_view": bool(c[3]),
+                    "last_seen": c[4],
+                    "online": c[4] is not None and now - c[4] <= ONLINE_WINDOW_S,
+                    "recording": None if c[5] is None else bool(c[5]),
+                    "moving": None if c[6] is None else bool(c[6]),
+                    "motion_sensitivity": c[7],
+                    "desired_recording": bool(c[8]),
+                    "desired_resolution": c[9],
+                    "snapshot_at": snapshot_time(c[0]),
+                    # The viewer reloads a camera's motion list when this changes
+                    "last_motion_at": c[10],
+                }
+                for c in visible_cameras
+            ],
+        }
+
+    @app.get("/guards/{guard_id}/snapshot")
+    def get_snapshot(guard_id: str, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
+        target = data_dir / "snapshots" / f"{guard_id}.jpg"
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="no snapshot yet")
+        return FileResponse(target, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/guards/{guard_id}/segments")
+    def list_segments(guard_id: str, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
+        with connect() as db:
+            rows = db.execute(
+                "SELECT s.id, s.started_at, s.ended_at, s.size_bytes, s.watermarked, "
+                "(SELECT COUNT(*) FROM events e WHERE e.guard_id = s.guard_id "
+                " AND e.started_at < s.ended_at AND e.ended_at > s.started_at) AS motion_events "
+                "FROM segments s WHERE s.guard_id = ? ORDER BY s.started_at",
+                (guard_id,),
+            ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "started_at": r[1],
+                "ended_at": r[2],
+                "size_bytes": r[3],
+                "watermarked": bool(r[4]),
+                "motion_events": r[5],
+            }
+            for r in rows
+        ]
+
+    @app.get("/guards/{guard_id}/events")
+    def list_events(guard_id: str, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
+        with connect() as db:
+            rows = db.execute(
+                "SELECT id, started_at, ended_at, score FROM events WHERE guard_id = ? ORDER BY started_at",
+                (guard_id,),
+            ).fetchall()
+        return [{"id": r[0], "started_at": r[1], "ended_at": r[2], "score": r[3]} for r in rows]
+
+    @app.get("/guards/{gua
+Output truncated
+
+Reviewing how recorded footage is reached when cameras are offline.
+
+Tracing how removed cameras affect the footage list.
+
+Checking how event playback is clipped to the event.
+
+Planning a clipped event playback with a removed-camera fix.
+
+Checking why the phone's movement stat does not change.
+
+Checking the preview's aspect and rotation handling.
+
+Request
+cat guard/app/src/main/java/dev/onlyguarder/guard/MovementTracker.kt; grep -nE "unlink|rmtree|DELETE FROM|delete\(\"/admin" server/app/main.py; sed -n 360,398p server/app/main.py; sed -n 560,590p server/app/main.py; sed -n 1,30p server/tests/conftest.py; sed -n 1,40p server/tests/test_footage.py; grep -n "removed" server/tests/*.py | head; which ffmpeg; ls server/.venv 2>/dev/null | head -2; sed -n 295,306p viewer/index.html; sed -n 1222,1262p viewer/index.html; sed -n 933,994p viewer/index.html
+Response
+package dev.onlyguarder.guard
+
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Decides from accelerometer readings when the phone itself is being moved.
+ * Gravity gives a magnitude of about 9.81 m/s² while the phone is still. A sustained difference from
+ * that value means the phone is being carried, bumped or turned, which can ruin the view.
+ * A short tap is ignored, and the movement only ends after a quiet period.
+ */
+class MovementTracker(
+    private val onStart: (startedAtMs: Long) -> Unit,
+    private val onEnd: (startedAtMs: Long, endedAtMs: Long) -> Unit,
+) {
+    private var candidateStartMs = 0L
+    private var candidateActive = false
+    private var movementStartMs: Long? = null
+    private var lastMovingMs = 0L
+
+    /** Feeds one accelerometer magnitude in m/s² with its time in epoch milliseconds. */
+    fun onSample(nowMs: Long, magnitude: Double) {
+        val moving = abs(magnitude - GRAVITY) >= DEVIATION_THRESHOLD
+
+        val started = movementStartMs
+        if (started == null) {
+            if (!moving) {
+                candidateActive = false
+                return
+            }
+            if (!candidateActive) {
+                candidateActive = true
+                candidateStartMs = nowMs
+            }
+            if (nowMs - candidateStartMs >= START_MS) {
+                movementStartMs = candidateStartMs
+                lastMovingMs = nowMs
+                candidateActive = false
+                onStart(candidateStartMs)
+            }
+            return
+        }
+
+        if (moving) {
+            lastMovingMs = nowMs
+        } else if (nowMs - lastMovingMs >= STILL_MS) {
+            finish()
+        }
+    }
+
+    /** Ends an open movement, for example when the service stops. */
+    fun flush() {
+        if (movementStartMs != null) finish()
+    }
+
+    private fun finish() {
+        val start = movementStartMs ?: return
+        // The server rejects movements that end at or before their start
+        val end = max(lastMovingMs, start + MIN_MOVEMENT_MS)
+        movementStartMs = null
+        candidateActive = false
+        onEnd(start, end)
+    }
+
+    companion object {
+        const val GRAVITY = 9.81
+        const val DEVIATION_THRESHOLD = 0.8
+        // Sustained for this long before a movement counts, so a tap on the table does not trigger it
+        const val START_MS = 400L
+        // Still for this long before the movement is over
+        const val STILL_MS = 3_000L
+        const val MIN_MOVEMENT_MS = 1_000L
+    }
+}
+512:        db.execute("DELETE FROM sessions WHERE expires_at <= ?", (time.time(),))
+569:                db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
+570:                Path(path).unlink(missing_ok=True)
+593:        db.execute("DELETE FROM settings WHERE key = 'admin_password_hash'")
+781:                db.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(token),))
+883:    @app.delete("/admin/rooms/{room_id}", dependencies=[Depends(require_admin)])
+886:            cursor = db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
+936:    @app.delete("/admin/guards/{guard_id}", dependencies=[Depends(require_admin)])
+942:            cursor = db.execute("DELETE FROM devices WHERE guard_id = ?", (guard_id,))
+945:            db.execute("DELETE FROM heartbeats WHERE guard_id = ?", (guard_id,))
+946:            db.execute("DELETE FROM movements WHERE guard_id = ?", (guard_id,))
+947:        (data_dir / "snapshots" / f"{guard_id}.jpg").unlink(missing_ok=True)
+955:            db.execute("DELETE FROM pairing_codes WHERE guard_id = ?", (body.guard_id,))
+962:    @app.delete("/admin/guards/{guard_id}/segments/{segment_id}", dependencies=[Depends(require_admin)])
+971:            db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
+972:        Path(row[0]).unlink(missing_ok=True)
+1036:                db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+1039:    @app.delete("/admin/users/{user_id}", dependencies=[Depends(require_admin)])
+1047:            db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+1079:        db.exec
+Output truncated
+
+Reasoning about how a phone's motion sensor detects movement.
+
+Checking how long the accelerometer stays above the movement threshold.
+
+Reviewing how removed cameras appear in the layout.
+
+Writing the event clip endpoint.
+
+Request
+sed -n 130,166p viewer/index.html; sed -n 962,975p server/app/main.py; sed -n 1,48p server/app/main.py; sed -n 399,412p server/app/main.py
+Response
+  .field > span { font-size: .85rem; color: var(--muted); }
+  .check { display: flex; align-items: center; gap: 6px; color: var(--text); margin: 6px 0 10px; }
+  .settings .grid { align-items: start; }
+  .settings .grid .panel { margin: 0; }
+  .form { max-width: 620px; }
+  .facts { display: grid; gap: 2px; margin-bottom: 10px; }
+  .code { font-size: 1.7rem; letter-spacing: .2em; font-family: monospace; margin: 8px 0; }
+  .scroll { overflow-x: auto; }
+  .loading { display: flex; align-items: center; gap: 10px; margin-top: 10px; color: var(--muted); }
+  .loading-bar { position: relative; width: 160px; height: 6px; background: var(--secondary); border-radius: 3px; overflow: hidden; }
+  .loading-bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 40%; background: var(--accent); animation: slide 1.1s linear infinite; }
+  @keyframes slide { from { left: -40%; } to { left: 100%; } }
+  pre.log { background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 10px; max-height: 340px; overflow: auto; font-size: .8rem; white-space: pre-wrap; }
+  @media (prefers-reduced-motion: reduce) { .loading-bar::after { animation: none; width: 100%; } }
+
+  /* Laptop and desktop screens: wider content, more columns, larger player */
+  @media (min-width: 900px) {
+    body.signed-in { padding-left: 204px; }
+    .topbar { padding: 14px 28px; }
+    .nav { top: 0; right: auto; width: 204px; flex-direction: column; border-top: 0; border-right: 1px solid var(--line); padding: 56px 12px 12px; }
+    .nav a, .nav button { flex: 0 0 auto; flex-direction: row; gap: 10px; padding: 10px 12px; font-size: .95rem; }
+    .nav button { margin-top: auto; }
+    main { max-width: 1440px; padding: 24px 28px; }
+    body.signed-in main { padding-bottom: 24px; }
+    body.signed-in .session-prompt { bottom: 16px; left: calc(50% + 102px); }
+    .camera-page { grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: auto 1fr; align-items: start; }
+    .cam-side { grid-column: 2; grid-row: 1 / span 2; }
+    .cam-live, .cam-lists { grid-column: 1; }
+    h2 { font-size: 1.2rem; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
+    .event-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+    .modal { width: min(100%, 1100px); padding: 16px; }
+    .modal video { max-height: 74vh; }
+    .live-frame { max-width: 960px; }
+    .stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+  }
+</style>
+    @app.delete("/admin/guards/{guard_id}/segments/{segment_id}", dependencies=[Depends(require_admin)])
+    def delete_footage(guard_id: str, segment_id: int):
+        validate_guard_id(guard_id)
+        with connect() as db:
+            row = db.execute(
+                "SELECT path FROM segments WHERE id = ? AND guard_id = ?", (segment_id, guard_id)
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="segment not found")
+            db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
+        Path(row[0]).unlink(missing_ok=True)
+        return {"removed": segment_id}
+
+    # Viewer accounts and groups, managed by admin users
+"""Ingestion, timeline, viewer and admin API for the OnlyGuarder server."""
+
+import hashlib
+import hmac
+import io
+import json
+import logging
+import queue
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Callable, Iterator, Literal, Optional
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageDraw, ImageFont
+from pydantic import BaseModel, Field
+
+log = logging.getLogger("onlyguarder")
+GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
+PAIRING_TTL_S = 600
+MAX_FAILED_ATTEMPTS = 5
+LOCKOUT_WIND
+Output truncated
+
+Writing the edits as a Python script.
+
+Adjusting the display rotation handling for the camera preview.
+
+Calculating the preview transform for landscape rotation.
+
+Request
+cat > /tmp/claude-0/-home-claude/abdcc176-35d4-5747-be9b-f1fff2678cd7/scratchpad/g.py <<'EOF'
+def sub(path, old, new, count=1):
+    s = open(path).read()
+    assert s.count(old) == count, (path, old, s.count(old))
+    open(path, "w").write(s.replace(old, new))
+
+base = "guard/app/src/main/java/dev/onlyguarder/guard/"
+m = base + "MainActivity.kt"
+sub(m, "import android.content.pm.PackageManager\n", "import android.content.pm.PackageManager\nimport android.content.res.Configuration\n")
+sub(m, "import android.graphics.Color\n", "import android.graphics.Color\nimport android.graphics.Matrix\nimport android.graphics.RectF\n")
+sub(m, "import android.view.Surface\n", "import android.util.Size\nimport android.view.Surface\n")
+sub(m, "    private var previewSurface: Surface? = null\n", "    private var previewSurface: Surface? = null\n    private var previewResolution = VideoResolution.DEFAULT\n")
+sub(m, """            previewSurface?.release()
+            previewSurface = Surface(texture)
+            pushPreview()
+        }
+
+        override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+""", """            attachPreview(texture)
+        }
+
+        // A new view size resets the buffer size, so it is set again along with the turn of the picture
+        override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+            setPreviewBuffer(texture)
+            applyPreviewTransform()
+        }
+""")
+sub(m, """        if (GuardConfig.load(this).isComplete) showLive() else showSetup()
+    }
+""", """        if (GuardConfig.load(this).isComplete) showLive() else showSetup
+… (last line cut; +456 more rows)
+Response
+app
+install.sh
+pytest.ini
+requirements.txt
+tests
+update.sh
+.venv/lib/python3.13/site-packages/fastapi/testclient.py:1
+  /home/claude/onlyguarder/server/.venv/lib/python3.13/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_footage.py::test_footage_of_a_removed_camera_stays_reachable
+1 failed, 171 passed, 1 warning in 31.39s
+ M guard/app/src/main/AndroidManifest.xml
+ M guard/app/src/main/java/dev/onlyguarder/guard/MainActivity.kt
+ M guard/app/src/main/java/dev/onlyguarder/guard/SegmentRecorder.kt
+ M server/app/main.py
+ M server/tests/test_footage.py
+ M viewer/index.html
+Request
+.venv/bin/python -m pytest -q -p no:cacheprovider -k removed_camera_stays 2>&1 | grep -E "^E|assert|Error" | head -12; grep -nE "guard_tokens" app/main.py | head
+Response
+        assert http.post("/login", json={"password": ADMIN}).status_code == 200
+        assert later.post("/login", json={"password": ADMIN}).status_code == 200
+>       assert [(c["guard_id"], c["removed"]) for c in cameras] == [("guard-1", True)]
+E       AssertionError: assert [('guard-1', False)] == [('guard-1', True)]
+E         
+E         At index 0 diff: ('guard-1', False) != ('guard-1', True)
+E         Use -v to get more diff
+tests/test_footage.py:181: AssertionError
+401:    guard_tokens: Optional[dict] = None,
+410:    The parameters guard_tokens, admin_password, notify, watermark and update_starter exist for tests only.
+635:        for seeded_id, seeded_token in (guard_tokens or {}).items():
+1453:                if r[0] not in (guard_tokens or {})
+Request
+python3 - <<'EOF'
+def sub(p, a, b):
+    s = open(p).read(); assert s.count(a) == 1, a; open(p, "w").write(s.replace(a, b))
+sub("app/main.py", """            recorded = [] if rooms_filter is not None else [
+                r[0] for r in db.execute(
+                    "SELECT DISTINCT guard_id FROM segments "
+                    "WHERE guard_id NOT IN (SELECT guard_id FROM devices) ORDER BY guard_id"
+                )
+                if r[0] not in (guard_tokens or {})
+            ]
+""", """            recorded = [] if rooms_filter is not None else [
+                r[0] for r in db.execute(
+                    "SELECT DISTINCT guard_id FROM segments "
+                    "WHERE guard_id NOT IN (SELECT guard_id FROM devices) ORDER BY guard_id"
+                )
+            ]
+""")
+s = open("tests/test_footage.py").read()
+s = s[:s.index("def test_footage_of_a_removed_camera_stays_reachable")] + """def test_footage_of_a_removed_camera_stays_reachable(client):
+    upload(client)
+    assert client.delete("/admin/guards/guard-1").status_code == 200
+    cameras = client.get("/layout").json()["cameras"]
+    assert [(c["guard_id"], c["removed"]) for c in cameras] == [("guard-1", True)]
+    assert len(client.get("/guards/guard-1/segments").json()) == 1
+"""
+open("tests/test_footage.py", "w").write(s)
+EOF
+.venv/bin/python -m pytest -q -p no:cacheprovider 2>&1 | tail -2
+cd .. && python3 - <<'EOF'
+import re
+s=open("viewer/index.html").read()
+open("/tmp/claude-0/-home-claude/abdcc176-35d4-5747-be9b-f1fff2678cd7/scratchpad/v.js","w").write(re.search(r"<script>(.*)</script>",s,re.S).group(1))
+EOF
+… (+13 more rows)
+Response
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+172 passed, 1 warning in 34.42s
+JSOK
+annotations-24.0.1.jar
+error_prone_annotations-2.36.0.jar
+jackson-annotations-2.16.1.jar
+kotlin-compiler-embeddable-2.0.21.jar
+kotlin-reflect-2.0.21.jar
+kotlin-script-runtime-2.0.21.jar
+kotlin-scripting-common-2.0.21.jar
+kotlin-scripting-compiler-embeddable-2.0.21.jar
+kotlin-scripting-compiler-impl-embeddable-2.0.21.jar
+kotlin-scripting-jvm-2.0.21.jar
