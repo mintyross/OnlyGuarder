@@ -36,6 +36,7 @@ class SegmentRecorder(
     resolution: VideoResolution = VideoResolution.DEFAULT,
     // Asked for each new segment, so the picture is turned to match how the phone stands at that moment
     private val deviceRotationDegrees: () -> Int = { 0 },
+    private val eventPictures: EventPictureQueue,
 ) {
     private val thread = HandlerThread("segment-recorder").apply { start() }
     private val handler = Handler(thread.looper)
@@ -51,6 +52,7 @@ class SegmentRecorder(
     private var segmentStartMs = 0L
     private var running = false
     private var previewSurface: Surface? = null
+    private var previewUnsupported = false
     private var scoringPaused = false
     private var settleUntilMs = 0L
     private val scorer = MotionScorer()
@@ -80,21 +82,34 @@ class SegmentRecorder(
     fun start() {
         handler.post {
             if (running) return@post
-            val cameraId = pickBackCamera()
-            if (cameraId == null) {
-                Log.e(TAG, "No camera found")
-                return@post
-            }
-            sensorOrientation = cameraManager.getCameraCharacteristics(cameraId)
-                .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: DEFAULT_SENSOR_ORIENTATION
-            if (analysisReader == null) {
-                analysisReader = ImageReader.newInstance(VIDEO_WIDTH, VIDEO_HEIGHT, ImageFormat.YUV_420_888, 2)
-                    .also { reader -> reader.setOnImageAvailableListener({ onAnalysisFrame(it) }, handler) }
-            }
             running = true
-            File(outputDir, TEMP_NAME).delete()
+            openCamera()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openCamera() {
+        if (!running || cameraDevice != null) return
+        val cameraId = pickBackCamera()
+        if (cameraId == null) {
+            Log.e(TAG, "No camera found")
+            running = false
+            return
+        }
+        sensorOrientation = cameraManager.getCameraCharacteristics(cameraId)
+            .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: DEFAULT_SENSOR_ORIENTATION
+        if (analysisReader == null) {
+            analysisReader = ImageReader.newInstance(VIDEO_WIDTH, VIDEO_HEIGHT, ImageFormat.YUV_420_888, 2)
+                .also { reader -> reader.setOnImageAvailableListener({ onAnalysisFrame(it) }, handler) }
+        }
+        File(outputDir, TEMP_NAME).delete()
+        try {
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    if (!running) {
+                        camera.close()
+                        return
+                    }
                     cameraDevice = camera
                     beginSegment()
                 }
@@ -102,13 +117,18 @@ class SegmentRecorder(
                 override fun onDisconnected(camera: CameraDevice) {
                     Log.w(TAG, "Camera disconnected")
                     closeCamera()
+                    if (running) retryOpenCamera()
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     Log.e(TAG, "Camera error $error")
                     closeCamera()
+                    if (running) retryOpenCamera()
                 }
             }, handler)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not open camera", e)
+            if (running) retryOpenCamera()
         }
     }
 
@@ -179,7 +199,9 @@ class SegmentRecorder(
     /** Shows the live view on [surface], or stops showing it when null. Recording continues either way. */
     fun setPreview(surface: Surface?) {
         handler.post {
+            if (previewSurface === surface && (captureSession != null || surface == null)) return@post
             previewSurface = surface
+            previewUnsupported = false
             if (running && cameraDevice != null && analysisReader != null) {
                 openSession()
             }
@@ -201,7 +223,13 @@ class SegmentRecorder(
             val score = scorer.score(plane.buffer, image.width, image.height, plane.rowStride, sensitivity.pixelDelta)
             lastScore = score
             // The scorer still runs during the settling time, so its reference frame is up to date
-            if (now >= settleUntilMs) tracker.onFrame(now, score, sensitivity.changedFraction)
+            if (now >= settleUntilMs) {
+                tracker.onFrame(now, score, sensitivity.changedFraction)
+                val startedAtMs = tracker.activeEventStartMs
+                if (startedAtMs != null && score > 0.0 && eventPictures.shouldKeep(startedAtMs, score)) {
+                    snapshots?.offerEventFrame(packFrame(image), image.width, image.height, startedAtMs)
+                }
+            }
         } catch (e: RuntimeException) {
             // A bad frame must not stop recording
             Log.w(TAG, "Motion analysis skipped a frame", e)
@@ -266,53 +294,72 @@ class SegmentRecorder(
      * Opens a capture session with the recorder (if a segment is running), the preview (if shown)
      * and the analysis reader. Starts the recorder once the session is ready.
      */
-    private fun openSession() {
+    private fun openSession(allowPreview: Boolean = !previewUnsupported) {
         val camera = cameraDevice ?: return
         val reader = analysisReader ?: return
         closeSession()
         val generation = ++sessionGeneration
         val rec = recorder
-        val preview = previewSurface
+        val preview = if (allowPreview) previewSurface?.takeIf { it.isValid } else null
 
         val outputs = ArrayList<Surface>()
         if (rec != null) outputs.add(rec.surface)
         if (preview != null) outputs.add(preview)
         outputs.add(reader.surface)
 
-        camera.createCaptureSession(outputs, object : CameraCaptureSession.StateCallback() {
-            override fun onConfigured(session: CameraCaptureSession) {
-                if (generation != sessionGeneration || !running) {
-                    session.close()
-                    return
+        try {
+            camera.createCaptureSession(outputs, object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(session: CameraCaptureSession) {
+                    if (generation != sessionGeneration || !running) {
+                        session.close()
+                        return
+                    }
+                    captureSession = session
+                    try {
+                        val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                            if (rec != null) addTarget(rec.surface)
+                            if (preview != null) addTarget(preview)
+                            addTarget(reader.surface)
+                        }.build()
+                        session.setRepeatingRequest(request, null, handler)
+                        if (rec != null && !recorderStarted) {
+                            rec.start()
+                            recorderStarted = true
+                            segmentStartMs = System.currentTimeMillis()
+                            handler.postDelayed(rotate, segmentMs)
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Capture session failed after configuration", e)
+                        if (preview != null) {
+                            openSession(allowPreview = false)
+                        } else {
+                            retryLater()
+                        }
+                    }
                 }
-                captureSession = session
-                val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                    if (rec != null) addTarget(rec.surface)
-                    if (preview != null) addTarget(preview)
-                    addTarget(reader.surface)
-                }.build()
-                session.setRepeatingRequest(request, null, handler)
-                if (rec != null && !recorderStarted) {
-                    rec.start()
-                    recorderStarted = true
-                    segmentStartMs = System.currentTimeMillis()
-                    handler.postDelayed(rotate, segmentMs)
-                }
-            }
 
-            override fun onConfigureFailed(session: CameraCaptureSession) {
-                if (generation != sessionGeneration) return
-                if (preview != null) {
-                    // The phone cannot drive the preview with recording, so recording goes on without it
-                    Log.w(TAG, "Preview not supported with recording, continuing without it")
-                    previewSurface = null
-                    openSession()
-                } else {
-                    Log.e(TAG, "Capture session failed to configure")
-                    retryLater()
+                override fun onConfigureFailed(session: CameraCaptureSession) {
+                    if (generation != sessionGeneration) return
+                    if (preview != null) {
+                        // The phone cannot drive the preview with recording, so recording goes on without it
+                        Log.w(TAG, "Preview not supported with recording, continuing without it")
+                        previewUnsupported = true
+                        openSession(allowPreview = false)
+                    } else {
+                        Log.e(TAG, "Capture session failed to configure")
+                        retryLater()
+                    }
                 }
+            }, handler)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not create capture session", e)
+            if (preview != null) {
+                if (!preview.isValid) previewSurface = null
+                openSession(allowPreview = false)
+            } else {
+                retryLater()
             }
-        }, handler)
+        }
     }
 
     private fun closeSession() {
@@ -364,12 +411,15 @@ class SegmentRecorder(
         handler.postDelayed({ if (running) beginSegment() }, RETRY_MS)
     }
 
+    private fun retryOpenCamera() {
+        handler.postDelayed({ if (running) openCamera() }, RETRY_MS)
+    }
+
     private fun closeCamera() {
         sessionGeneration++
         closeSession()
         cameraDevice?.close()
         cameraDevice = null
-        running = false
     }
 
     private fun pickBackCamera(): String? {

@@ -7,7 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +19,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.text.InputFilter
 import android.text.InputType
+import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -45,6 +49,8 @@ class MainActivity : Activity() {
     private var visible = false
     private var lastStatus: GuardStatus? = null
     private var previewSurface: Surface? = null
+    private var previewResolution = VideoResolution.DEFAULT
+    private var activeScreen = SCREEN_SETUP
 
     private lateinit var liveRoot: View
     private lateinit var setupRoot: View
@@ -105,12 +111,14 @@ class MainActivity : Activity() {
 
     private val previewListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-            previewSurface?.release()
-            previewSurface = Surface(texture)
-            pushPreview()
+            attachPreview(texture)
         }
 
-        override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+        // A new view size resets the buffer size, so it is set again along with the turn of the picture
+        override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+            setPreviewBuffer(texture)
+            applyPreviewTransform()
+        }
 
         override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
             binder?.setPreview(null)
@@ -130,13 +138,40 @@ class MainActivity : Activity() {
         nameRoot = buildNameScreen()
         roomRoot = buildRoomScreen()
         liveRoot = buildLiveScreen()
-        if (GuardConfig.load(this).isComplete) showLive() else showSetup()
+        if (savedInstanceState != null) {
+            restoreDraftState(savedInstanceState)
+        } else if (GuardConfig.load(this).isComplete) {
+            showLive()
+        } else {
+            showSetup()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_SCREEN, activeScreen)
+        outState.putString(STATE_SERVER_URL, serverUrl.text.toString())
+        outState.putString(STATE_GUARD_ID, guardId.text.toString())
+        outState.putString(STATE_PAIRING_CODE, pairingCode.text.toString())
+        outState.putString(STATE_NAME_INPUT, nameInput.text.toString())
+        chosenRoomId?.let { outState.putInt(STATE_ROOM_ID, it) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (activeScreen == SCREEN_LIVE && ::liveRoot.isInitialized) {
+            updatePreviewSize(previewResolution)
+        }
     }
 
     override fun onStart() {
         super.onStart()
         visible = true
         if (GuardConfig.load(this).isComplete) bindGuard(create = false)
+        // Waking from screen off keeps the existing SurfaceTexture without firing onSurfaceTextureAvailable again
+        if (activeScreen == SCREEN_LIVE && previewSurface == null && previewView.isAvailable) {
+            previewView.surfaceTexture?.let { attachPreview(it) }
+        }
         handler.post(refresh)
     }
 
@@ -153,10 +188,12 @@ class MainActivity : Activity() {
 
     // ---- Screens ----
 
-    private fun showSetup() {
+    private fun showSetup(populateFromConfig: Boolean = true) {
         val config = GuardConfig.load(this)
-        serverUrl.setText(config.serverUrl)
-        guardId.setText(config.guardId)
+        if (populateFromConfig) {
+            serverUrl.setText(config.serverUrl)
+            guardId.setText(config.guardId)
+        }
         backButton.visibility = if (config.isComplete) View.VISIBLE else View.GONE
         val removed = GuardConfig.takeRemovedNotice(this)
         setupStatus.text = when {
@@ -164,17 +201,45 @@ class MainActivity : Activity() {
             config.isComplete -> "Paired. Enter a new code only to pair with another server."
             else -> "Not paired. Enter a pairing code from the server owner."
         }
+        activeScreen = SCREEN_SETUP
         setContentView(setupRoot)
     }
 
     private fun showLive() {
+        activeScreen = SCREEN_LIVE
         setContentView(liveRoot)
         val chosen = GuardConfig.loadResolution(this)
         updatePreviewSize(chosen)
         updateResolutionButtons(chosen)
         updateSensitivityButtons()
         updateControls()
-        if (visible) bindGuard(create = false)
+        if (visible) {
+            bindGuard(create = false)
+            if (previewSurface == null && previewView.isAvailable) {
+                previewView.surfaceTexture?.let { attachPreview(it) }
+            }
+        }
+    }
+
+    private fun restoreDraftState(saved: Bundle) {
+        val screen = saved.getString(STATE_SCREEN)
+        serverUrl.setText(saved.getString(STATE_SERVER_URL, ""))
+        guardId.setText(saved.getString(STATE_GUARD_ID, ""))
+        pairingCode.setText(saved.getString(STATE_PAIRING_CODE, ""))
+        nameInput.setText(saved.getString(STATE_NAME_INPUT, ""))
+        chosenRoomId = if (saved.containsKey(STATE_ROOM_ID)) saved.getInt(STATE_ROOM_ID) else null
+        when (screen) {
+            SCREEN_LIVE -> if (GuardConfig.load(this).isComplete) showLive() else showSetup(populateFromConfig = false)
+            SCREEN_NAME -> {
+                activeScreen = SCREEN_NAME
+                setContentView(nameRoot)
+            }
+            SCREEN_ROOM -> {
+                activeScreen = SCREEN_ROOM
+                setContentView(roomRoot)
+            }
+            else -> showSetup(populateFromConfig = false)
+        }
     }
 
     private fun buildNameScreen(): View {
@@ -202,7 +267,10 @@ class MainActivity : Activity() {
         column.addView(roomList, matchWidth(top = 12))
         column.addView(roomStatus, matchWidth(top = 8))
         column.addView(button("Save and start") { onSaveSetupPressed() }, matchWidth(top = 16))
-        column.addView(button("Back") { setContentView(nameRoot) }, matchWidth(top = 8))
+        column.addView(button("Back") {
+            activeScreen = SCREEN_NAME
+            setContentView(nameRoot)
+        }, matchWidth(top = 8))
         return ScrollView(this).apply {
             setBackgroundColor(BACKGROUND)
             addView(column)
@@ -376,6 +444,7 @@ class MainActivity : Activity() {
         loadedSetup = null
         nameInput.setText("")
         nameStatus.text = "Loading the saved name..."
+        activeScreen = SCREEN_NAME
         setContentView(nameRoot)
         loadSetup {
             loadedSetup?.let { nameInput.setText(it.label) }
@@ -401,6 +470,7 @@ class MainActivity : Activity() {
         chosenRoomId = setup?.roomId
         buildRoomButtons(setup)
         roomStatus.text = if (setup == null) "The rooms could not be loaded, so the camera keeps its room." else ""
+        activeScreen = SCREEN_ROOM
         setContentView(roomRoot)
     }
 
@@ -551,6 +621,50 @@ class MainActivity : Activity() {
         binder = null
     }
 
+    private fun attachPreview(texture: SurfaceTexture) {
+        setPreviewBuffer(texture)
+        previewSurface?.release()
+        previewSurface = Surface(texture)
+        pushPreview()
+        applyPreviewTransform()
+    }
+
+    private fun setPreviewBuffer(texture: SurfaceTexture) {
+        texture.setDefaultBufferSize(previewResolution.width, previewResolution.height)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun displayRotation(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.rotation ?: Surface.ROTATION_0
+        else windowManager.defaultDisplay.rotation
+
+    /** Rotates and scales the camera buffer so the live preview stays upright in portrait and landscape. */
+    private fun applyPreviewTransform() {
+        if (!::previewView.isInitialized) return
+        val viewWidth = previewView.width.toFloat()
+        val viewHeight = previewView.height.toFloat()
+        if (viewWidth <= 0f || viewHeight <= 0f) return
+
+        val rotation = displayRotation()
+        val matrix = Matrix()
+        val viewRect = RectF(0f, 0f, viewWidth, viewHeight)
+        val bufferSize = Size(previewResolution.width, previewResolution.height)
+        val bufferRect = RectF(0f, 0f, bufferSize.height.toFloat(), bufferSize.width.toFloat())
+        val centerX = viewRect.centerX()
+        val centerY = viewRect.centerY()
+
+        if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
+            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+            val scale = maxOf(viewHeight / bufferSize.height, viewWidth / bufferSize.width)
+            matrix.postScale(scale, scale, centerX, centerY)
+            matrix.postRotate((90 * (rotation - 2)).toFloat(), centerX, centerY)
+        } else if (rotation == Surface.ROTATION_180) {
+            matrix.postRotate(180f, centerX, centerY)
+        }
+        previewView.setTransform(matrix)
+    }
+
     private fun pushPreview() {
         binder?.setPreview(previewSurface)
     }
@@ -654,18 +768,27 @@ class MainActivity : Activity() {
         showMessage("Recording size set to ${choice.label}.")
     }
 
-    /** Sizes the preview to the chosen recording shape, and keeps it on screen in landscape. */
+    /** Sizes the preview to match the phone's orientation and the chosen recording shape. */
     private fun updatePreviewSize(resolution: VideoResolution) {
+        previewResolution = resolution
         if (!::previewFrame.isInitialized) return
+        val rotation = displayRotation()
+        val landscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+        val aspectWidth = if (landscape) resolution.width else resolution.height
+        val aspectHeight = if (landscape) resolution.height else resolution.width
         val maxWidth = resources.displayMetrics.widthPixels - dp(32)
         val maxHeight = resources.displayMetrics.heightPixels * 55 / 100
         var width = maxWidth
-        var height = width * resolution.height / resolution.width
+        var height = width * aspectHeight / aspectWidth
         if (height > maxHeight) {
             height = maxHeight
-            width = height * resolution.width / resolution.height
+            width = height * aspectWidth / aspectHeight
         }
         previewFrame.layoutParams = LinearLayout.LayoutParams(width, height).apply { topMargin = dp(12) }
+        if (previewView.isAvailable) {
+            previewView.surfaceTexture?.let { setPreviewBuffer(it) }
+            previewView.post { applyPreviewTransform() }
+        }
     }
 
     private fun updateResolutionButtons(chosen: VideoResolution) {
@@ -676,6 +799,9 @@ class MainActivity : Activity() {
         }
         // The phone can refuse a larger size and record at 480p instead, so the screen says so
         val recorded = lastStatus?.resolution ?: chosen
+        if (recorded != previewResolution) {
+            updatePreviewSize(recorded)
+        }
         resolutionNote.text = if (recorded == chosen) "" else "Recording at ${recorded.label}, the phone refused ${chosen.label}."
     }
 
@@ -740,6 +866,16 @@ class MainActivity : Activity() {
     companion object {
         private const val PERMISSION_REQUEST = 100
         private const val REFRESH_MS = 500L
+        private const val SCREEN_SETUP = "setup"
+        private const val SCREEN_NAME = "name"
+        private const val SCREEN_ROOM = "room"
+        private const val SCREEN_LIVE = "live"
+        private const val STATE_SCREEN = "screen"
+        private const val STATE_SERVER_URL = "server_url"
+        private const val STATE_GUARD_ID = "guard_id"
+        private const val STATE_PAIRING_CODE = "pairing_code"
+        private const val STATE_NAME_INPUT = "name_input"
+        private const val STATE_ROOM_ID = "room_id"
         private val BACKGROUND = Color.parseColor("#0E1116")
         private val CARD = Color.parseColor("#1A1F27")
         private val SELECTED = Color.parseColor("#2E4A63")

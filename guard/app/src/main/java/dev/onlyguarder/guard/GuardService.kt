@@ -66,6 +66,8 @@ class GuardService : Service() {
 
     // Every finished one-minute recording waits here until the server accepts it
     private val segmentsDir by lazy { File(filesDir, "segments") }
+    // Peak frames of motion events wait here as JPEG files until the server accepts them
+    private val eventPictures by lazy { EventPictureQueue(File(filesDir, "event_pictures")) }
 
     private val workerThread = HandlerThread("guard-worker").apply { start() }
     private val workerHandler by lazy { Handler(workerThread.looper) }
@@ -109,6 +111,7 @@ class GuardService : Service() {
             if (currentQueue != null && currentClient != null) {
                 currentQueue.drainAsync()
                 flushMotionEvents(currentClient)
+                flushEventPictures(currentClient)
                 flushMovements(currentClient)
                 try {
                     val wanted = currentClient.sendHeartbeat(
@@ -178,6 +181,7 @@ class GuardService : Service() {
             onMotion = { event -> queueMotionEvent(event) },
             resolution = GuardConfig.loadResolution(this),
             deviceRotationDegrees = { latestDeviceRotation },
+            eventPictures = eventPictures,
         ).also { it.start() }
         recording = true
         useConnection(config)
@@ -219,6 +223,7 @@ class GuardService : Service() {
         stopRecording()
         pendingEvents.clear()
         pendingMovements.clear()
+        eventPictures.clear()
         PendingEvents.save(filesDir, pendingEvents)
         segmentsDir.listFiles()?.forEach { it.delete() }
         GuardConfig.clearPairing(this)
@@ -241,7 +246,7 @@ class GuardService : Service() {
         activeConfig = config
         queue = UploadQueue(segmentsDir, serverClient)
         snapshotSender?.close()
-        val sender = SnapshotSender(serverClient)
+        val sender = SnapshotSender(serverClient, eventPictures)
         snapshotSender = sender
         recorder?.snapshots = sender
     }
@@ -397,6 +402,20 @@ class GuardService : Service() {
         } finally {
             // Saved after each batch, so a sent event is not sent again after a restart
             if (sentAny) PendingEvents.save(filesDir, pendingEvents)
+        }
+    }
+
+    private fun flushEventPictures(serverClient: ServerClient) {
+        for (startedAtMs in eventPictures.pendingStarts()) {
+            val file = eventPictures.fileFor(startedAtMs)
+            try {
+                val accepted = serverClient.sendEventPicture(startedAtMs, file.readBytes())
+                if (!accepted) Log.w(TAG, "Server rejected an event picture")
+                eventPictures.remove(startedAtMs)
+            } catch (e: IOException) {
+                Log.w(TAG, "Event picture kept, server unreachable")
+                return
+            }
         }
     }
 
