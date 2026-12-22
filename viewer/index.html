@@ -310,6 +310,15 @@ let controlNote = null;      // { guard, text } shown in the controls after a ch
 let updateTimer = null;      // polls a running server update while its page is open
 let dashboardTimer = null;   // polls stats and notifications while the dashboard is open
 let dashboardRefresh = null; // set while the dashboard is the open page
+let eventsRefresh = null;    // set while the events view is open
+let snapshotPollMs = Number(localStorage.getItem("snapshotPollMs") || "2000");
+let snapshotTimer = null;
+function setSnapshotPollMs(ms) {
+  snapshotPollMs = ms;
+  try { localStorage.setItem("snapshotPollMs", String(ms)); } catch (e) {}
+  if (snapshotTimer) clearInterval(snapshotTimer);
+  snapshotTimer = setInterval(() => { if (me) refreshSnapshots(); }, snapshotPollMs);
+}
 let notificationsData = { items: [], unread: 0 };
 let renderToken = 0;
 let eventMode = localStorage.getItem("eventMode") || "details";
@@ -749,16 +758,13 @@ function createPlayer() {
         hide();
         location.hash = `#/camera/${encodeURIComponent(guard)}?t=${Math.floor(incident.started_at)}`;
       }));
-      actions.append(button("Download", "secondary small", async () => {
-        let segments = coveringSegments;
-        if (!segments) {
-          const data = await api("GET", `/guards/${encodeURIComponent(guard)}/timeline?from=${incident.started_at - 60}&to=${incident.ended_at + 60}`);
-          segments = data.segments;
-        }
-        const covering = segments.filter((s) => s.started_at < incident.ended_at && s.ended_at > incident.started_at);
-        if (covering.length === 0 && fallbackSegment) covering.push(fallbackSegment);
-        if (covering.length > 0) downloadSegments(guard, covering);
-        else setStatus("No footage covers this incident.", true);
+      actions.append(button("Download", "secondary small", () => {
+        const link = document.createElement("a");
+        link.href = `/guards/${encodeURIComponent(guard)}/events/${incident.id}/video${clipQuery}${clipQuery ? "&" : "?"}download=1`;
+        link.download = "";
+        document.body.append(link);
+        link.click();
+        link.remove();
       }));
       attachKeep(guard, incident.started_at, incident.ended_at);
       attachDelete(guard, fallbackSegment);
@@ -910,6 +916,15 @@ function eventsView(container, cams, { showCamera, title, filters = {} }) {
   const token = ++renderToken;
   let items = [];
   let loaded = false;
+  eventsRefresh = () => {
+    if (token !== renderToken) return;
+    loadIncidents(cams, filters).then((found) => {
+      if (token !== renderToken) return;
+      items = found;
+      loaded = true;
+      draw();
+    }).catch(() => {});
+  };
   const draw = () => {
     if (!loaded) return;
     list.textContent = "";
@@ -1197,8 +1212,18 @@ function renderCamera(guard, query = new URLSearchParams()) {
   const playBtn = button("Play", "small", () => engine.togglePlay());
   const muteBtn = button("Mute", "secondary small", () => engine.toggleMute());
   const fsBtn = button("Full screen", "secondary small", () => engine.toggleFullscreen());
+  const fpsSelect = el("select", "secondary small");
+  for (const [label, ms] of [["0.5 FPS", 2000], ["1 FPS", 1000], ["2 FPS", 500], ["5 FPS", 200], ["10 FPS", 100]]) {
+    const opt = el("option", "", label);
+    opt.value = ms;
+    if (snapshotPollMs === ms) opt.selected = true;
+    fpsSelect.append(opt);
+  }
+  fpsSelect.addEventListener("change", () => {
+    setSnapshotPollMs(Number(fpsSelect.value));
+  });
   const timeReadout = el("span", "muted", "Live");
-  playerBar.append(liveBtn, playBtn, muteBtn, fsBtn, el("span", "spacer"), timeReadout);
+  playerBar.append(liveBtn, playBtn, muteBtn, fsBtn, fpsSelect, el("span", "spacer"), timeReadout);
 
   const tlPanel = el("section", "panel timeline-panel");
   const initialT = query.get("t");
@@ -1373,9 +1398,11 @@ function renderCamera(guard, query = new URLSearchParams()) {
         pendingSeek = null;
         engine.seek(target, true);
       }
+      dayStatus.textContent = data.segments.length === 0 ? "No footage on this day" : "";
     } catch (error) {
       if (token !== renderToken) return;
-      dayStatus.textContent = error.message;
+      dayStatus.textContent = error.message || "Failed to load timeline";
+      if (pendingSeek !== null) pendingSeek = null;
     }
   };
   dayInput.addEventListener("change", () => { if (dayInput.value) loadDay(dayInput.value); });
@@ -2316,6 +2343,7 @@ function renderPage() {
   stopUpdateWatch();
   stopCameraPage();
   stopDashboard();
+  eventsRefresh = null;
   hideNotifPanel();
   renderToken++;
   view.textContent = "";
@@ -2465,6 +2493,7 @@ async function loadLayout(force = false) {
     lastMotionKey = motionKey;
     // A new detection reloads the open event list; other changes rebuild the page
     if (force || first || changed || (motionChanged && name !== "cameras" && name !== "dashboard")) renderPage();
+    else if (motionChanged && eventsRefresh) eventsRefresh();
   } catch (error) {
     if (error.status === 401) {
       showLogin(me ? "Your session ended. Log in again." : "");

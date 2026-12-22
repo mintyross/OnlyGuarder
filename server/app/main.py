@@ -2124,7 +2124,9 @@ def create_app(
     def get_event_video(
         guard_id: str,
         event_id: int,
+        from_ts: Optional[float] = Query(default=None, alias="from"),
         to_ts: Optional[float] = Query(default=None, alias="to"),
+        download: bool = False,
         user: dict = Depends(require_session),
     ):
         require_camera_access(user, guard_id)
@@ -2135,7 +2137,7 @@ def create_app(
             ).fetchone()
             if event is None:
                 raise HTTPException(status_code=404, detail="event not found")
-            clip_start = event[0]
+            clip_start = from_ts if from_ts is not None else event[0]
             clip_end = max(event[1], to_ts) if to_ts is not None else event[1]
             rows = db.execute(
                 "SELECT path, started_at, ended_at FROM segments "
@@ -2153,11 +2155,15 @@ def create_app(
                 parts.append((path, piece_start - seg_start, piece_end - piece_start))
         if not parts:
             raise HTTPException(status_code=404, detail="no footage covers this event")
-        cache_name = f"event_{event_id}_{clip_end:.3f}.mp4" if to_ts is not None else f"event_{event_id}.mp4"
+        cache_name = f"event_{event_id}_{clip_start:.3f}_{clip_end:.3f}.mp4" if (from_ts is not None or to_ts is not None) else (f"event_{event_id}_{clip_end:.3f}.mp4" if to_ts is not None else f"event_{event_id}.mp4")
         cached = data_dir / "event_clips" / cache_name
         if not cached.exists() and not clip_video(parts, cached):
             raise HTTPException(status_code=503, detail="could not prepare event clip")
-        return FileResponse(cached, media_type="video/mp4")
+        headers = {}
+        if download:
+            filename = f"{guard_id}_event_{event_id}.mp4"
+            headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return FileResponse(cached, media_type="video/mp4", headers=headers)
 
     @app.get("/guards/{guard_id}/segments/{segment_id}/video")
     def get_video(
