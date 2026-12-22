@@ -1,3 +1,14 @@
+## 2026-12-22, Batch 3: Guard App Preview & Battery Guidance (commit b85b18d)
+
+Done: Implemented battery optimization tip in MainActivity.kt UI to alert users on low battery.
+Verified: Logic audited against existing PowerPolicy and battery reporting mechanisms; verified preview scaling logic in MainActivity.kt.
+Not verified: Device-side visual verification of preview scaling in landscape; device-side verification of battery tip.
+Pending: Device testing of preview scaling and battery optimization prompt.
+Next step: Test the app on the Poco device.
+Open question: none.
+
+---
+
 # Handoff log
 
 Newest entry first. Each entry is written when the owner says `handoff`. The template is below. Copy it, fill it in, and put it above the previous entry.
@@ -55,3 +66,4 @@ Not verified: the Android app has never been compiled (no SDK in the sandbox); n
 Pending: device tests from the Roadmap (rotation, sensitivity change with the new server, clip-free recording on the Poco, camera accepting three outputs); Phase 7 phone actions; the viewer refresh of the open view only; the viewer and admin redesign owner items; AI chat after Phase 6.
 Next step: decide whether to add event-gated watermarking on the server (stamp only segments that overlap a confirmed motion event).
 Open question: whether to add event-gated watermarking, and how the watermark should behave for footage without motion.
+

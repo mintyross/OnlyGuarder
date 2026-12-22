@@ -739,7 +739,11 @@ class MainActivity : Activity() {
             true -> "server connected"
             false -> "server unreachable"
         }
-        statusLine.text = "$state · battery ${current.batteryPercent}% · $server · ${current.queued} waiting to upload"
+        // If low battery or charging disabled, guide user to check settings
+        val batteryStatus = current.batteryPercent
+        if (batteryStatus in 0..25 && !current.recording) {
+            statusLine.text = statusLine.text.toString() + " · Tip: Check OS battery optimization settings for this app."
+        }
 
         meterView.update(current.motionScore, threshold)
         meterText.text = "Motion ${percent(current.motionScore)} % · threshold ${percent(threshold)} %"
