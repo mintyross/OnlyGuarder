@@ -94,6 +94,12 @@ class MotionEventTracker(
     private var lastMotionMs = 0L
     private var peakScore = 0.0
 
+    /** Start time of the event currently running, or null when no event is open. */
+    val activeEventStartMs: Long? get() = eventStartMs
+
+    /** Highest score of the event currently running. */
+    val activePeakScore: Double get() = peakScore
+
     fun onFrame(nowMs: Long, score: Double, threshold: Double) {
         val moving = score >= threshold
         if (eventStartMs == null) {

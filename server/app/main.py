@@ -38,6 +38,9 @@ MIN_PASSWORD_LENGTH = 8
 PBKDF2_ITERATIONS = 200_000
 DEFAULT_ALERT_SCORE = 0.5
 DEFAULT_INCIDENT_GAP_S = 60
+DEFAULT_ALERTS_MODE = "away"
+# Offline detection checks heartbeats against ONLINE_WINDOW_S on this interval
+OFFLINE_CHECK_S = 30
 # Motion sensitivity positions the phones understand, set in the admin panel
 MotionSensitivityLevel = Literal["low", "medium", "high", "maximum"]
 DEFAULT_MOTION_SENSITIVITY = "medium"
@@ -71,6 +74,7 @@ CREATE TABLE IF NOT EXISTS segments (
     path TEXT NOT NULL,
     uploaded_at REAL NOT NULL,
     watermarked INTEGER NOT NULL DEFAULT 0,
+    protected INTEGER NOT NULL DEFAULT 0,
     UNIQUE (guard_id, started_at)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -141,6 +145,20 @@ CREATE TABLE IF NOT EXISTS viewer_group_rooms (
     room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
     PRIMARY KEY (group_id, room_id)
 );
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at REAL NOT NULL,
+    kind TEXT NOT NULL,
+    guard_id TEXT NOT NULL,
+    ref_id INTEGER,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    muted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS camera_online_state (
+    guard_id TEXT PRIMARY KEY,
+    online INTEGER NOT NULL
+);
 """
 
 
@@ -187,6 +205,20 @@ class ControlRequest(BaseModel):
 class MovementEvent(BaseModel):
     started_at: float
     ended_at: float
+
+
+class AlertsModeRequest(BaseModel):
+    mode: Literal["home", "away"]
+
+
+class NotificationSeenRequest(BaseModel):
+    up_to_id: int = Field(ge=0)
+
+
+class ProtectRequest(BaseModel):
+    from_ts: float = Field(..., alias="from")
+    to_ts: float = Field(..., alias="to")
+    protected: bool
 
 
 class LoginRequest(BaseModel):
@@ -530,6 +562,7 @@ def create_app(
     pairing_ttl_s: int = PAIRING_TTL_S,
     watermark: bool = True,
     update_starter: Optional[Callable[[], None]] = None,
+    startup_grace_s: float = ONLINE_WINDOW_S,
 ) -> FastAPI:
     """
     Builds the app. Everything the owner changes is stored in the database and set from the admin panel.
@@ -556,8 +589,12 @@ def create_app(
             "desired_recording": "INTEGER NOT NULL DEFAULT 1",
             "desired_resolution": "TEXT",
         },
-        "segments": {"watermarked": "INTEGER NOT NULL DEFAULT 0"},
+        "segments": {
+            "watermarked": "INTEGER NOT NULL DEFAULT 0",
+            "protected": "INTEGER NOT NULL DEFAULT 0",
+        },
         "sessions": {"user_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE"},
+        "users": {"last_seen_notification": "INTEGER NOT NULL DEFAULT 0"},
     }
     for table, columns in migrations.items():
         existing = {row[1] for row in setup.execute(f"PRAGMA table_info({table})")}
@@ -688,7 +725,9 @@ def create_app(
             if quota is None:
                 return
             total = db.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM segments").fetchone()[0]
-            rows = db.execute("SELECT id, path, size_bytes FROM segments ORDER BY started_at").fetchall()
+            rows = db.execute(
+                "SELECT id, path, size_bytes FROM segments WHERE protected = 0 ORDER BY started_at"
+            ).fetchall()
             for segment_id, path, size in rows:
                 if total <= quota:
                     break
@@ -708,6 +747,7 @@ def create_app(
             "telegram_chat_id": get_setting(db, "telegram_chat_id") or "",
             # The token itself is never sent back, only whether one is saved
             "telegram_bot_token_set": bool(get_setting(db, "telegram_bot_token")),
+            "alerts_mode": get_setting(db, "alerts_mode") or DEFAULT_ALERTS_MODE,
         }
 
     with connect() as db:
@@ -769,6 +809,75 @@ def create_app(
             except Exception as error:
                 # Only the error type is logged, so the bot token never reaches the log
                 log.warning("Could not send the alert to Telegram (%s)", type(error).__name__)
+
+    def record_notification(kind: str, guard_id: str, ref_id: Optional[int], title: str, message: str) -> int:
+        """Records a notification in the same code path as the push, and pushes unless Home mode is on."""
+        with connect() as db:
+            muted = 1 if (get_setting(db, "alerts_mode") or DEFAULT_ALERTS_MODE) == "home" else 0
+            cursor = db.execute(
+                "INSERT INTO notifications (created_at, kind, guard_id, ref_id, title, message, muted) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (time.time(), kind, guard_id, ref_id, title, message, muted),
+            )
+            notif_id = cursor.lastrowid
+        if not muted:
+            send_alert(title, message)
+        return notif_id
+
+    # Offline and online transitions are recorded once each, after a start-up grace period
+
+    grace_until = time.time() + startup_grace_s
+
+    def check_online_transitions() -> None:
+        now = time.time()
+        if now < grace_until:
+            return
+        transitions = []
+        with connect() as db:
+            rows = db.execute(
+                "SELECT d.guard_id, d.label, h.last_seen FROM devices d "
+                "LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
+            ).fetchall()
+            for guard_id, label, last_seen in rows:
+                online = last_seen is not None and now - last_seen <= ONLINE_WINDOW_S
+                previous = db.execute(
+                    "SELECT online FROM camera_online_state WHERE guard_id = ?", (guard_id,)
+                ).fetchone()
+                if previous is None:
+                    # A newly paired camera starts in its current state without a transition
+                    db.execute(
+                        "INSERT INTO camera_online_state (guard_id, online) VALUES (?, ?)",
+                        (guard_id, int(online)),
+                    )
+                    continue
+                if bool(previous[0]) == online:
+                    continue
+                db.execute(
+                    "UPDATE camera_online_state SET online = ? WHERE guard_id = ?",
+                    (int(online), guard_id),
+                )
+                name = label or guard_id
+                when = time.strftime("%H:%M:%S", time.localtime(now))
+                if online:
+                    transitions.append(("online", guard_id, None, f"Camera online: {name}", f"{name} is back online at {when}"))
+                else:
+                    transitions.append(("offline", guard_id, None, f"Camera offline: {name}", f"{name} went offline at {when}"))
+        for kind, guard_id, ref_id, title, message in transitions:
+            record_notification(kind, guard_id, ref_id, title, message)
+
+    app = FastAPI(title="OnlyGuarder server")
+    app.state.setup_code = setup_state["code"]
+    app.state.check_online_transitions = check_online_transitions
+
+    def online_watcher() -> None:
+        while True:
+            time.sleep(OFFLINE_CHECK_S)
+            try:
+                check_online_transitions()
+            except Exception:
+                log.exception("Could not check camera online state")
+
+    threading.Thread(target=online_watcher, name="camera-online-watcher", daemon=True).start()
 
     # Footage watermark, done one clip at a time in the background so uploads never wait for ffmpeg
 
@@ -836,9 +945,6 @@ def create_app(
         )
 
     starter = update_starter if update_starter is not None else start_updater
-
-    app = FastAPI(title="OnlyGuarder server")
-    app.state.setup_code = setup_state["code"]
 
     # Sessions and login. Owners and viewers use the same login.
 
@@ -950,6 +1056,12 @@ def create_app(
         enforce_quota()
         with connect() as db:
             return read_settings(db)
+
+    @app.put("/admin/alerts-mode", dependencies=[Depends(require_admin)])
+    def put_alerts_mode(body: AlertsModeRequest):
+        with connect() as db:
+            set_setting(db, "alerts_mode", body.mode)
+        return {"alerts_mode": body.mode}
 
     @app.get("/admin/guards", dependencies=[Depends(require_admin)])
     def list_guards():
@@ -1074,6 +1186,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail="unknown guard")
             db.execute("DELETE FROM heartbeats WHERE guard_id = ?", (guard_id,))
             db.execute("DELETE FROM movements WHERE guard_id = ?", (guard_id,))
+            db.execute("DELETE FROM camera_online_state WHERE guard_id = ?", (guard_id,))
         (data_dir / "snapshots" / f"{guard_id}.jpg").unlink(missing_ok=True)
         return {"removed": guard_id}
 
@@ -1088,6 +1201,19 @@ def create_app(
                 (code, body.guard_id, time.time() + pairing_ttl_s),
             )
         return {"code": code, "expires_in_seconds": pairing_ttl_s}
+
+    @app.put("/admin/guards/{guard_id}/protect", dependencies=[Depends(require_admin)])
+    def protect_footage(guard_id: str, body: ProtectRequest):
+        validate_guard_id(guard_id)
+        if body.to_ts <= body.from_ts:
+            raise HTTPException(status_code=422, detail="to must be after from")
+        with connect() as db:
+            cursor = db.execute(
+                "UPDATE segments SET protected = ? WHERE guard_id = ? "
+                "AND started_at < ? AND ended_at > ?",
+                (int(body.protected), guard_id, body.to_ts, body.from_ts),
+            )
+        return {"updated": cursor.rowcount, "protected": body.protected}
 
     @app.delete("/admin/guards/{guard_id}/segments/{segment_id}", dependencies=[Depends(require_admin)])
     def delete_footage(guard_id: str, segment_id: int):
@@ -1369,7 +1495,7 @@ def create_app(
 
         if body.score >= min_score:
             when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
-            send_alert(f"Motion: {guard_id}", f"Motion at {when}, score {body.score:.2f}")
+            record_notification("motion", guard_id, event_id, f"Motion: {guard_id}", f"Motion at {when}, score {body.score:.2f}")
         return {"id": event_id, "duplicate": False}
 
     @app.post("/guards/{guard_id}/heartbeat")
@@ -1486,7 +1612,7 @@ def create_app(
         if now - last_movement_alert.get(guard_id, 0.0) >= MOVEMENT_ALERT_COOLDOWN_S:
             last_movement_alert[guard_id] = now
             when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
-            send_alert(f"Camera moved: {guard_id}", f"The camera moved at {when}")
+            record_notification("movement", guard_id, movement_id, f"Camera moved: {guard_id}", f"The camera moved at {when}")
         return {"id": movement_id, "duplicate": False}
 
     @app.post("/guards/{guard_id}/snapshot")
@@ -1652,6 +1778,182 @@ def create_app(
             "user": {"username": user["username"], "is_admin": user["is_admin"]},
             "rooms": [{"id": r[0], "name": r[1]} for r in visible_rooms],
             "cameras": items,
+        }
+
+    def allowed_notification_guards(db: sqlite3.Connection, user: dict) -> Optional[set]:
+        rooms = visible_room_ids(user)
+        if rooms is None:
+            return None
+        return {
+            r[0]
+            for r in db.execute("SELECT guard_id, room_id FROM devices").fetchall()
+            if r[1] in rooms
+        }
+
+    @app.get("/notifications")
+    def get_notifications(
+        limit: int = Query(default=100, ge=1, le=500),
+        user: dict = Depends(require_session),
+    ):
+        with connect() as db:
+            last_seen = db.execute(
+                "SELECT last_seen_notification FROM users WHERE id = ?", (user["id"],)
+            ).fetchone()[0]
+            allowed = allowed_notification_guards(db, user)
+            rows = db.execute(
+                "SELECT id, created_at, kind, guard_id, ref_id, title, message, muted "
+                "FROM notifications ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            if allowed is None:
+                unread = db.execute(
+                    "SELECT COUNT(*) FROM notifications WHERE id > ?", (last_seen,)
+                ).fetchone()[0]
+            elif allowed:
+                placeholders = ",".join("?" for _ in allowed)
+                unread = db.execute(
+                    f"SELECT COUNT(*) FROM notifications WHERE id > ? AND guard_id IN ({placeholders})",
+                    (last_seen, *allowed),
+                ).fetchone()[0]
+            else:
+                unread = 0
+        items = [
+            {
+                "id": r[0],
+                "created_at": r[1],
+                "kind": r[2],
+                "guard_id": r[3],
+                "ref_id": r[4],
+                "title": r[5],
+                "message": r[6],
+                "muted": bool(r[7]),
+            }
+            for r in rows
+            if allowed is None or r[3] in allowed
+        ]
+        return {"items": items, "unread": unread}
+
+    @app.post("/notifications/seen")
+    def mark_notifications_seen(body: NotificationSeenRequest, user: dict = Depends(require_session)):
+        with connect() as db:
+            db.execute(
+                "UPDATE users SET last_seen_notification = MAX(last_seen_notification, ?) WHERE id = ?",
+                (body.up_to_id, user["id"]),
+            )
+        return {"ok": True, "up_to_id": body.up_to_id}
+
+    @app.get("/stats")
+    def get_stats(
+        day_start: float = Query(...),
+        user: dict = Depends(require_session),
+    ):
+        """Dashboard numbers for the viewer's local day. Storage is admin only."""
+        now = time.time()
+        day_end = day_start + 86400
+        yesterday_start = day_start - 86400
+        rooms_filter = visible_room_ids(user)
+        with connect() as db:
+            devices = db.execute(
+                "SELECT d.guard_id, d.label, d.room_id, h.last_seen "
+                "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
+            ).fetchall()
+            visible_devices = [
+                row for row in devices
+                if rooms_filter is None or (row[2] is not None and row[2] in rooms_filter)
+            ]
+            guard_ids = [row[0] for row in visible_devices]
+            # A removed camera's events remain visible to admins
+            if rooms_filter is None:
+                guard_ids += [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT DISTINCT guard_id FROM events "
+                        "WHERE guard_id NOT IN (SELECT guard_id FROM devices) ORDER BY guard_id"
+                    )
+                ]
+
+            incidents = group_incidents(db, guard_ids)
+            event_rows = db.execute(
+                "SELECT guard_id, started_at FROM events "
+                "WHERE started_at >= ? AND started_at < ?",
+                (yesterday_start, day_end),
+            ).fetchall()
+            last_event_by_guard = {
+                row[0]: row[1]
+                for row in db.execute("SELECT guard_id, MAX(started_at) FROM events GROUP BY guard_id")
+            }
+
+            storage = None
+            if user["is_admin"]:
+                used, protected = db.execute(
+                    "SELECT COALESCE(SUM(size_bytes), 0), "
+                    "COALESCE(SUM(CASE WHEN protected = 1 THEN size_bytes ELSE 0 END), 0) FROM segments"
+                ).fetchone()
+                recent = db.execute(
+                    "SELECT COALESCE(SUM(size_bytes), 0) FROM segments WHERE uploaded_at >= ?",
+                    (now - 7 * 86400,),
+                ).fetchone()[0]
+                rate = recent / 7.0
+                quota = get_quota(db)
+                forecast_kind = None
+                forecast_days = None
+                if quota is not None:
+                    if used < quota:
+                        forecast_kind = "full"
+                        forecast_days = round((quota - used) / rate) if rate > 0 else None
+                    else:
+                        forecast_kind = "keeps"
+                        forecast_days = round(used / rate) if rate > 0 else None
+                storage = {
+                    "used_bytes": used,
+                    "protected_bytes": protected,
+                    "quota_bytes": quota,
+                    "rate_bytes_per_day": rate,
+                    "forecast_kind": forecast_kind,
+                    "forecast_days": forecast_days,
+                    "over_quota_protected": quota is not None and used > quota,
+                }
+
+        hourly_today = [0] * 24
+        hourly_yesterday = [0] * 24
+        for inc in incidents:
+            if day_start <= inc["started_at"] < day_end:
+                hour = int((inc["started_at"] - day_start) // 3600)
+                if 0 <= hour < 24:
+                    hourly_today[hour] += 1
+            elif yesterday_start <= inc["started_at"] < day_start:
+                hour = int((inc["started_at"] - yesterday_start) // 3600)
+                if 0 <= hour < 24:
+                    hourly_yesterday[hour] += 1
+
+        activity = {guard_id: [0] * 24 for guard_id in guard_ids}
+        for guard_id, started_at in event_rows:
+            if guard_id in activity and day_start <= started_at < day_end:
+                hour = int((started_at - day_start) // 3600)
+                if 0 <= hour < 24:
+                    activity[guard_id][hour] += 1
+
+        return {
+            "day_start": day_start,
+            "cameras_online": sum(
+                1 for row in visible_devices if row[3] is not None and now - row[3] <= ONLINE_WINDOW_S
+            ),
+            "cameras_total": len(visible_devices),
+            "incidents_today": sum(hourly_today),
+            "incidents_yesterday": sum(hourly_yesterday),
+            "hourly_today": hourly_today,
+            "hourly_yesterday": hourly_yesterday,
+            "last_motion": [
+                {
+                    "guard_id": row[0],
+                    "label": row[1],
+                    "room_id": row[2],
+                    "last_event_at": last_event_by_guard.get(row[0]),
+                }
+                for row in visible_devices
+            ],
+            "activity": [{"guard_id": guard_id, "buckets": buckets} for guard_id, buckets in activity.items()],
+            **({"storage": storage} if storage is not None else {}),
         }
 
     @app.get("/incidents")
@@ -1858,16 +2160,25 @@ def create_app(
         return FileResponse(cached, media_type="video/mp4")
 
     @app.get("/guards/{guard_id}/segments/{segment_id}/video")
-    def get_video(guard_id: str, segment_id: int, user: dict = Depends(require_session)):
+    def get_video(
+        guard_id: str,
+        segment_id: int,
+        download: bool = False,
+        user: dict = Depends(require_session),
+    ):
         require_camera_access(user, guard_id)
         with connect() as db:
             row = db.execute(
-                "SELECT path FROM segments WHERE id = ? AND guard_id = ?",
+                "SELECT path, started_at FROM segments WHERE id = ? AND guard_id = ?",
                 (segment_id, guard_id),
             ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="segment not found")
-        return FileResponse(row[0], media_type="video/mp4")
+        headers = {}
+        if download:
+            filename = f"{guard_id}_{time.strftime('%Y%m%d_%H%M%S', time.localtime(row[1]))}_{segment_id}.mp4"
+            headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return FileResponse(row[0], media_type="video/mp4", headers=headers)
 
     if VIEWER_DIR.exists():
         app.mount("/", StaticFiles(directory=VIEWER_DIR, html=True), name="viewer")

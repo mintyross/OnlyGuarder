@@ -36,6 +36,7 @@ class SegmentRecorder(
     resolution: VideoResolution = VideoResolution.DEFAULT,
     // Asked for each new segment, so the picture is turned to match how the phone stands at that moment
     private val deviceRotationDegrees: () -> Int = { 0 },
+    private val eventPictures: EventPictureQueue,
 ) {
     private val thread = HandlerThread("segment-recorder").apply { start() }
     private val handler = Handler(thread.looper)
@@ -222,7 +223,13 @@ class SegmentRecorder(
             val score = scorer.score(plane.buffer, image.width, image.height, plane.rowStride, sensitivity.pixelDelta)
             lastScore = score
             // The scorer still runs during the settling time, so its reference frame is up to date
-            if (now >= settleUntilMs) tracker.onFrame(now, score, sensitivity.changedFraction)
+            if (now >= settleUntilMs) {
+                tracker.onFrame(now, score, sensitivity.changedFraction)
+                val startedAtMs = tracker.activeEventStartMs
+                if (startedAtMs != null && score > 0.0 && eventPictures.shouldKeep(startedAtMs, score)) {
+                    snapshots?.offerEventFrame(packFrame(image), image.width, image.height, startedAtMs)
+                }
+            }
         } catch (e: RuntimeException) {
             // A bad frame must not stop recording
             Log.w(TAG, "Motion analysis skipped a frame", e)

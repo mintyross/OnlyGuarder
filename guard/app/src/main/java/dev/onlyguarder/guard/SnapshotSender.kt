@@ -14,10 +14,12 @@ import java.util.concurrent.Executors
  * JPEG encoding and the upload run on their own thread, so the camera callback never waits for the network.
  * A picture is dropped while the previous one is still being sent.
  */
-class SnapshotSender(private val client: ServerClient) {
+class SnapshotSender(private val client: ServerClient, private val eventPictures: EventPictureQueue) {
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    private val pictureWorker: ExecutorService = Executors.newSingleThreadExecutor()
     private var lastOfferedMs = 0L
     @Volatile private var busy = false
+    @Volatile private var pictureBusy = false
 
     /** Called on the camera thread, so it only checks the timing before a frame is copied. */
     fun wants(nowMs: Long): Boolean = !busy && nowMs - lastOfferedMs >= INTERVAL_MS
@@ -42,8 +44,28 @@ class SnapshotSender(private val client: ServerClient) {
         return true
     }
 
+    /**
+     * Called on the camera thread when a frame beats the peak of an open event. JPEG encoding and the
+     * disk write run on the worker thread, after any earlier peak frame for the same event.
+     */
+    fun offerEventFrame(nv21: ByteArray, width: Int, height: Int, startedAtMs: Long): Boolean {
+        if (pictureBusy) return false
+        pictureBusy = true
+        pictureWorker.execute {
+            try {
+                eventPictures.keep(startedAtMs, encode(nv21, width, height))
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Event picture skipped", e)
+            } finally {
+                pictureBusy = false
+            }
+        }
+        return true
+    }
+
     fun close() {
         worker.shutdownNow()
+        pictureWorker.shutdownNow()
     }
 
     private fun encode(nv21: ByteArray, width: Int, height: Int): ByteArray {

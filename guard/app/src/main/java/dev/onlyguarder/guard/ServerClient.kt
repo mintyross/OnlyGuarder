@@ -82,6 +82,17 @@ class ServerClient(private val config: GuardConfig) {
     }
 
     /**
+     * Sends the strongest-movement frame of an event. The server stores it under the event's start time,
+     * so sending the same event again replaces the picture rather than creating a duplicate.
+     * Throws IOException when the server is unreachable.
+     */
+    fun sendEventPicture(startedAtMs: Long, jpeg: ByteArray): Boolean {
+        return send("/guards/${config.guardId}/events/${seconds(startedAtMs)}/picture", "image/jpeg") { out ->
+            out.write(jpeg)
+        }
+    }
+
+    /**
      * Sets the sensitivity of this phone on the server and returns the HTTP status code.
      * A code outside 200..299 means the server answered but refused the change.
      * Throws IOException when the server is unreachable.
