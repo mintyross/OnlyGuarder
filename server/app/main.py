@@ -362,11 +362,45 @@ def draw_watermark(image: Image.Image, top_line: str, time_line: str) -> Image.I
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
-def stamp_video(source: Path, top_line: str, time_line: str) -> bool:
+def footage_video_filter(top_file: Path, started_at: float, font: str | None) -> str:
+    """
+    Builds the ffmpeg filter chain for a clip. The label comes from a text file. The time is an
+    expression that ffmpeg evaluates for every frame, counting from the clip's start epoch, so the
+    displayed time advances with the footage.
+    """
+    def text_filter(text_option: str, y: str) -> str:
+        options = [
+            text_option,
+            "x=12",
+            f"y={y}",
+            "fontsize=24",
+            "fontcolor=white",
+            "box=1",
+            "boxcolor=black@0.6",
+            "boxborderw=6",
+        ]
+        if font is not None:
+            options.insert(0, f"fontfile={font}")
+        return "drawtext=" + ":".join(options)
+
+    # The epoch is formatted from a number here, so no user text reaches the expression
+    time_expression = f"%{{pts\\:localtime\\:{started_at:.3f}\\:%Y-%m-%d %H\\\\\\:%M\\\\\\:%S}}"
+    return ",".join(
+        [
+            # Frame timestamps start at zero, so the expression counts from the clip's first frame
+            "setpts=PTS-STARTPTS",
+            text_filter(f"textfile={top_file}", "12"),
+            text_filter(f"text='{time_expression}'", "h-th-12"),
+        ]
+    )
+
+
+def stamp_video(source: Path, top_line: str, started_at: float) -> bool:
     """
     Burns the camera label and room at the top and the footage time at the bottom into a clip.
-    The text goes through text files, so no label can break the ffmpeg command. When ffmpeg fails
-    the original clip stays in place and False is returned.
+    The time counts from started_at (epoch seconds) and advances with each frame. The label goes
+    through a text file, so no label can break the ffmpeg command. When ffmpeg fails the original
+    clip stays in place and False is returned.
     """
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
@@ -377,27 +411,10 @@ def stamp_video(source: Path, top_line: str, time_line: str) -> bool:
     with tempfile.TemporaryDirectory(dir=source.parent) as work:
         work_dir = Path(work)
         top_file = work_dir / "top.txt"
-        time_file = work_dir / "time.txt"
         top_file.write_text(top_line, encoding="utf-8")
-        time_file.write_text(time_line, encoding="utf-8")
         output = work_dir / "stamped.mp4"
 
-        def text_filter(text_file: Path, y: str) -> str:
-            options = [
-                f"textfile={text_file}",
-                "x=12",
-                f"y={y}",
-                "fontsize=24",
-                "fontcolor=white",
-                "box=1",
-                "boxcolor=black@0.6",
-                "boxborderw=6",
-            ]
-            if font is not None:
-                options.insert(0, f"fontfile={font}")
-            return "drawtext=" + ":".join(options)
-
-        video_filter = ",".join([text_filter(top_file, "12"), text_filter(time_file, "h-th-12")])
+        video_filter = footage_video_filter(top_file, started_at, font)
         command = [
             ffmpeg,
             "-y",
@@ -885,10 +902,10 @@ def create_app(
 
     def stamp_worker() -> None:
         while True:
-            segment_id, path, top_line, time_line = stamp_queue.get()
+            segment_id, path, top_line, started_at = stamp_queue.get()
             try:
                 target = Path(path)
-                if target.exists() and stamp_video(target, top_line, time_line):
+                if target.exists() and stamp_video(target, top_line, started_at):
                     with connect() as db:
                         db.execute(
                             "UPDATE segments SET size_bytes = ?, watermarked = 1 WHERE id = ?",
@@ -911,8 +928,7 @@ def create_app(
             ).fetchone()
         label, room_name = row if row else ("", None)
         top_line = " · ".join(part for part in (label or guard_id, room_name) if part)
-        time_line = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started_at))
-        stamp_queue.put((segment_id, path, top_line, time_line))
+        stamp_queue.put((segment_id, path, top_line, started_at))
 
     # Software update, run by a root service that the web service starts through one sudo rule
 

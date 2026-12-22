@@ -4,12 +4,14 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image, ImageChops
 
 from app import main
 from app.main import ONLINE_WINDOW_S, create_app
 
 TOKEN = "footage-token"
 ADMIN = "correct-horse-battery"
+STARTED_AT = 1765000000.0
 
 
 @pytest.fixture
@@ -40,6 +42,36 @@ def make_real_video(path, seconds=2):
         ],
         check=True,
     )
+
+
+def make_gray_video(path, seconds):
+    # A plain background keeps the overlay the only thing that changes between frames
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is not installed")
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-f", "lavfi", "-i", f"color=c=0x808080:size=640x480:rate=10:duration={seconds}",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path),
+        ],
+        check=True,
+    )
+
+
+def time_strip_at(video, second, out):
+    # Output-side seeking keeps the original timestamps, which the overlay counts from
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-ss", str(second), "-frames:v", "1", str(out)],
+        check=True,
+    )
+    image = Image.open(out).convert("L")
+    strip = image.crop((0, image.height - 60, image.width, image.height))
+    return strip.point(lambda value: 255 if value > 200 else 0)
+
+
+def differing_pixels(first, second):
+    diff = ImageChops.difference(first, second)
+    return first.width * first.height - diff.histogram()[0]
 
 
 def test_online_camera_is_marked_online(client):
@@ -75,7 +107,7 @@ def test_stamping_keeps_the_clip_playable(tmp_path):
     source = tmp_path / "clip.mp4"
     make_real_video(source)
     before = source.stat().st_size
-    assert main.REAL_STAMP_VIDEO(source, "Guard · Kitchen", "2026-12-20 19:05:00") is True
+    assert main.REAL_STAMP_VIDEO(source, "Guard · Kitchen", STARTED_AT) is True
     assert source.exists()
     assert source.stat().st_size != before
     probe = subprocess.run(
@@ -90,7 +122,7 @@ def test_stamping_keeps_the_clip_playable(tmp_path):
 def test_stamping_keeps_the_original_when_ffmpeg_cannot_read_it(tmp_path):
     source = tmp_path / "clip.mp4"
     source.write_bytes(b"not a video")
-    assert main.REAL_STAMP_VIDEO(source, "Guard", "2026-12-20 19:05:00") is False
+    assert main.REAL_STAMP_VIDEO(source, "Guard", STARTED_AT) is False
     assert source.read_bytes() == b"not a video"
     assert list(tmp_path.iterdir()) == [source]
 
@@ -98,12 +130,12 @@ def test_stamping_keeps_the_original_when_ffmpeg_cannot_read_it(tmp_path):
 def test_label_with_special_characters_does_not_break_stamping(tmp_path):
     source = tmp_path / "clip.mp4"
     make_real_video(source)
-    assert main.REAL_STAMP_VIDEO(source, "Hall: 'north' & \"west\" % 100", "2026-12-20 19:05:00") is True
+    assert main.REAL_STAMP_VIDEO(source, "Hall: 'north' & \"west\" % 100", STARTED_AT) is True
 
 
 def test_watermark_worker_marks_the_segment_after_stamping(tmp_path, monkeypatch):
     done = []
-    monkeypatch.setattr(main, "stamp_video", lambda source, top, time_line: done.append((top, time_line)) or True)
+    monkeypatch.setattr(main, "stamp_video", lambda source, top, started_at: done.append((top, started_at)) or True)
     app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
     http = TestClient(app)
     http.post("/login", json={"password": ADMIN})
@@ -121,9 +153,9 @@ def test_watermark_worker_marks_the_segment_after_stamping(tmp_path, monkeypatch
     assert http.get("/guards/guard-1/segments").json()[0]["watermarked"] is True
 
 
-def test_stamp_time_is_the_footage_time(tmp_path, monkeypatch):
+def test_worker_passes_the_clip_start_to_the_stamp(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(main, "stamp_video", lambda source, top, time_line: calls.append(time_line) or False)
+    monkeypatch.setattr(main, "stamp_video", lambda source, top, started_at: calls.append(started_at) or False)
     app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
     http = TestClient(app)
     http.post("/login", json={"password": ADMIN})
@@ -132,7 +164,44 @@ def test_stamp_time_is_the_footage_time(tmp_path, monkeypatch):
         if calls:
             break
         time.sleep(0.02)
-    assert calls == [time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(1000.0))]
+    assert calls == [1000.0]
+
+
+def test_stamp_filter_counts_time_from_the_clip_start(tmp_path):
+    video_filter = main.footage_video_filter(tmp_path / "top.txt", STARTED_AT, None)
+    fixed_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(STARTED_AT))
+    # The time is an expression evaluated per frame from the start epoch
+    assert "text='%{pts\\:localtime\\:" in video_filter
+    assert f"localtime\\:{STARTED_AT:.3f}\\:" in video_filter
+    # The fixed time string must not be written into the filter
+    assert fixed_time not in video_filter
+    # Only the camera label is read from a text file
+    assert video_filter.count("textfile=") == 1
+
+
+def test_motion_clip_time_advances_from_the_event_start(tmp_path):
+    clip = tmp_path / "clip.mp4"
+    make_gray_video(clip, seconds=61)
+    assert main.REAL_STAMP_VIDEO(clip, "Guard", STARTED_AT) is True
+    first = time_strip_at(clip, 0.2, tmp_path / "first.png")
+    later = time_strip_at(clip, 60.2, tmp_path / "later.png")
+
+    # A one-second clip that starts at the event start shows the same time on its first frame
+    start_clip = tmp_path / "start.mp4"
+    make_gray_video(start_clip, seconds=1)
+    assert main.REAL_STAMP_VIDEO(start_clip, "Guard", STARTED_AT) is True
+    expected_first = time_strip_at(start_clip, 0.2, tmp_path / "start.png")
+
+    # A one-second clip that starts one minute later shows the time that the long clip reaches at 60 s
+    later_clip = tmp_path / "later.mp4"
+    make_gray_video(later_clip, seconds=1)
+    assert main.REAL_STAMP_VIDEO(later_clip, "Guard", STARTED_AT + 60) is True
+    expected_later = time_strip_at(later_clip, 0.2, tmp_path / "later_start.png")
+
+    # Encoding noise between identical text is about 25 pixels; a changed time differs by well over 100
+    assert differing_pixels(first, expected_first) <= 60
+    assert differing_pixels(later, expected_later) <= 60
+    assert differing_pixels(first, later) >= 80
 
 
 def test_footage_of_a_removed_camera_stays_reachable(client):

@@ -8,4 +8,4 @@ main.REAL_STAMP_VIDEO = main.stamp_video
 
 @pytest.fixture(autouse=True)
 def no_ffmpeg(monkeypatch):
-    monkeypatch.setattr(main, "stamp_video", lambda source, top_line, time_line: False)
+    monkeypatch.setattr(main, "stamp_video", lambda source, top_line, started_at: False)
