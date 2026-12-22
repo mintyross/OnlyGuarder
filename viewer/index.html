@@ -30,7 +30,7 @@
   h2:first-child { margin-top: 0; }
 
   /* The topbar and sidebar aligned for layout */
-  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; min-height: 51px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 16px; gap: 10px; }
+  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; min-height: 51px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 6px 28px; gap: 10px; }
   .topbar .page-title { margin: 0; font-size: 1rem; }
   .brand { font-weight: 700; font-size: 1rem; }
   .topbar-spacer { flex: 1; }
@@ -38,7 +38,7 @@
   .bell:hover { background: var(--secondary); }
   .bell svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .bell-count { position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #d9534f; color: #fff; font-size: .7rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
-  .notif-panel { position: fixed; z-index: 36; top: 56px; right: 12px; width: min(380px, calc(100vw - 24px)); max-height: 72vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, .55); display: grid; gap: 8px; }
+  .notif-panel { position: fixed; z-index: 36; top: 56px; right: 12px; width: min(380px, calc(100vw - 24px)); max-height: 72vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 var(--radius); padding: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, .55); display: grid; gap: 8px; }
   .notif-panel-list { display: grid; gap: 8px; overflow-y: auto; max-height: 60vh; }
   .notif-row { display: grid; gap: 2px; text-align: left; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; color: var(--text); font: inherit; cursor: pointer; }
   .notif-row:hover { border-color: var(--accent); }
@@ -179,7 +179,7 @@
 
   /* Dashboard cards, gauges and strips. Every bar grows on load unless reduced motion is requested. */
   .dash-grid { display: grid; gap: 14px; }
-  .dash-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px; }
+  .dash-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
   .dash-card { position: relative; text-align: left; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; color: var(--text); font: inherit; cursor: pointer; display: grid; gap: 8px; align-content: start; }
   .dash-card:hover, .dash-card:focus-visible { border-color: var(--accent); }
   .dash-card h3 { margin: 0; color: var(--muted); font-size: .85rem; font-weight: 500; }
@@ -209,7 +209,7 @@
   .day-strip button { padding: 0; border: 0; border-radius: 2px; background: var(--field); min-width: 0; }
   .day-strip button.has-motion { background: var(--accent); opacity: .85; }
   .day-strip button:hover { opacity: 1; outline: 1px solid var(--text); }
-  .dash-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+  .dash-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
   .notif-column { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
   .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .panel-head h2 { margin: 0; }

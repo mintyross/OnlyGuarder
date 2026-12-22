@@ -649,15 +649,20 @@ class MainActivity : Activity() {
         val matrix = Matrix()
         val viewRect = RectF(0f, 0f, viewWidth, viewHeight)
         val bufferSize = Size(previewResolution.width, previewResolution.height)
-        val bufferRect = RectF(0f, 0f, bufferSize.height.toFloat(), bufferSize.width.toFloat())
+        
+        // Ensure buffer dimensions account for orientation
+        val landscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+        val bufferWidth = if (landscape) bufferSize.height else bufferSize.width
+        val bufferHeight = if (landscape) bufferSize.width else bufferSize.height
+        
+        val bufferRect = RectF(0f, 0f, bufferWidth.toFloat(), bufferHeight.toFloat())
         val centerX = viewRect.centerX()
         val centerY = viewRect.centerY()
 
+        bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+        matrix.setRectToRect(bufferRect, viewRect, Matrix.ScaleToFit.CENTER)
+        
         if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
-            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
-            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-            val scale = maxOf(viewHeight / bufferSize.height, viewWidth / bufferSize.width)
-            matrix.postScale(scale, scale, centerX, centerY)
             matrix.postRotate((90 * (rotation - 2)).toFloat(), centerX, centerY)
         } else if (rotation == Surface.ROTATION_180) {
             matrix.postRotate(180f, centerX, centerY)
@@ -734,6 +739,8 @@ class MainActivity : Activity() {
             current.moving -> "Phone moving, scoring paused"
             else -> "Recording"
         }
+        statusLine.text = state
+
         val server = when (current.serverReachable) {
             null -> "server not reached yet"
             true -> "server connected"
@@ -780,15 +787,28 @@ class MainActivity : Activity() {
         val landscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
         val aspectWidth = if (landscape) resolution.width else resolution.height
         val aspectHeight = if (landscape) resolution.height else resolution.width
+        
+        // Ensure preview aspect ratio matches the resolution, and scale to fit viewport
+        val viewRatio = previewView.width.toFloat() / previewView.height.toFloat()
+        val resRatio = aspectWidth.toFloat() / aspectHeight.toFloat()
+        
         val maxWidth = resources.displayMetrics.widthPixels - dp(32)
-        val maxHeight = resources.displayMetrics.heightPixels * 55 / 100
+        // Maintain aspect ratio while fitting
         var width = maxWidth
-        var height = width * aspectHeight / aspectWidth
+        var height = (width / resRatio).toInt()
+        
+        // Constraint: max height
+        val maxHeight = resources.displayMetrics.heightPixels * 55 / 100
         if (height > maxHeight) {
             height = maxHeight
-            width = height * aspectWidth / aspectHeight
+            width = (height * resRatio).toInt()
         }
-        previewFrame.layoutParams = LinearLayout.LayoutParams(width, height).apply { topMargin = dp(12) }
+        
+        previewFrame.layoutParams = LinearLayout.LayoutParams(width, height).apply {
+            topMargin = dp(12)
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+        }
+        
         if (previewView.isAvailable) {
             previewView.surfaceTexture?.let { setPreviewBuffer(it) }
             previewView.post { applyPreviewTransform() }
