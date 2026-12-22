@@ -39,12 +39,14 @@
   .bell svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .bell-count { position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #d9534f; color: #fff; font-size: .7rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
   .notif-panel { position: fixed; z-index: 36; top: 56px; right: 12px; width: min(380px, calc(100vw - 24px)); max-height: 72vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, .55); display: grid; gap: 8px; }
+  .notif-panel-list { display: grid; gap: 8px; overflow-y: auto; max-height: 60vh; }
   .notif-row { display: grid; gap: 2px; text-align: left; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; color: var(--text); font: inherit; cursor: pointer; }
   .notif-row:hover { border-color: var(--accent); }
   .notif-row .when { font-size: .78rem; color: var(--muted); }
   .notif-row .head { display: flex; gap: 8px; align-items: baseline; font-weight: 600; font-size: .9rem; }
+  .notif-row .head span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .notif-row .kind { font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
-  .notif-row .body { font-size: .85rem; color: var(--muted); }
+  .notif-row .body { font-size: .85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .nav-brand { display: none; }
   /* A bar along the bottom on phones, and a sidebar on wider screens */
   .nav { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; background: var(--surface); border-top: 1px solid var(--line); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
@@ -208,7 +210,7 @@
   .day-strip button.has-motion { background: var(--accent); opacity: .85; }
   .day-strip button:hover { opacity: 1; outline: 1px solid var(--text); }
   .dash-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
-  .notif-column { display: grid; gap: 8px; }
+  .notif-column { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
   .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .panel-head h2 { margin: 0; }
   .mode-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -500,11 +502,13 @@ function renderNotifPanel() {
   const head = el("div", "panel-head");
   head.append(el("h2", "", "Notifications"), el("span", "muted", `${notificationsData.unread} unread`));
   panel.append(head);
+  const list = el("div", "notif-panel-list");
+  panel.append(list);
   if (notificationsData.items.length === 0) {
-    panel.append(el("p", "muted", "No notifications yet."));
+    list.append(el("p", "muted", "No notifications yet."));
     return;
   }
-  for (const item of notificationsData.items.slice(0, 40)) panel.append(notifRow(item));
+  for (const item of notificationsData.items.slice(0, 40)) list.append(notifRow(item));
 }
 
 async function refreshNotifications(markSeen = false) {
@@ -2324,6 +2328,7 @@ function route() {
   const query = new URLSearchParams(search);
   // The older addresses still work, so bookmarks do not break
   if (head === "dashboard") return { name: "dashboard", query };
+  if (head === "cameras") return { name: "cameras", query };
   if ((head === "camera" || head === "control") && arg) return { name: "camera", guard: arg, query };
   if (head === "events" || head === "motion") return { name: "events", query };
   if (head === "settings" || head === "admin") {
@@ -2361,6 +2366,7 @@ function renderPage() {
   else titleEl.hidden = true;
   highlightNav(current.name === "camera" ? "cameras" : current.name);
   if (current.name === "dashboard") renderDashboard();
+  else if (current.name === "cameras") renderCameras(current.query);
   else if (current.name === "camera") renderCamera(current.guard, current.query);
   else if (current.name === "events") renderEvents(current.query);
   else if (current.name === "settings") renderSettings(current.section);
