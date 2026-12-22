@@ -1391,8 +1391,12 @@ function renderCamera(guard, query = new URLSearchParams()) {
     dayStatus.textContent = data.segments.length === 0 ? "No footage on this day" : "";
   };
 
-  const token = renderToken;
+  // The render token is read when a day is requested. Reading it when the page is built
+  // would make every response stale, because showTab() bumps the token before the first load.
+  let dayRequest = 0;
   const loadDay = async (dateText) => {
+    const token = renderToken;
+    const request = ++dayRequest;
     activeDay = dateText;
     dayInput.value = dateText;
     dayStartEpoch = localDayStart(dateText);
@@ -1400,7 +1404,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
     dayStatus.textContent = "Loading…";
     try {
       const data = await api("GET", `/guards/${encodeURIComponent(guard)}/timeline?from=${dayStartEpoch}&to=${dayEndEpoch}`);
-      if (token !== renderToken) return;
+      if (token !== renderToken || request !== dayRequest) return;
       engine.loadDay(data.segments);
       drawTimeline(data);
       if (pendingSeek !== null) {
@@ -1410,7 +1414,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
       }
       dayStatus.textContent = data.segments.length === 0 ? "No footage on this day" : "";
     } catch (error) {
-      if (token !== renderToken) return;
+      if (token !== renderToken || request !== dayRequest) return;
       dayStatus.textContent = error.message || "Failed to load timeline";
       if (pendingSeek !== null) pendingSeek = null;
     }
