@@ -15,6 +15,16 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
+## 2026-12-22, viewer shell, slice 1 (commit 7cf1b08)
+
+Done: sidebar and bottom bar; hash routes with queries; Cameras page; one page per camera with live picture, controls, events and footage; gesture menu and room pages removed.
+Done: all admin tools and the server update are in viewer Settings; `/admin` is first-time setup only; `docs/SETUP.md` updated; pushed to main; Notion Roadmap updated.
+Verified: server suite 169 passing; viewer and admin scripts pass `node --check`; Chromium with seeded data at laptop and phone widths, including a viewer account and first-time setup.
+Not verified: nothing run on the Dell or a real phone; the update itself did not run (no updater in the sandbox); the session extend prompt was not triggered; the Android app is unchanged and not compiled.
+Pending: slices 2 to 7 of `docs/UI_SCOPE.md` section 7; `README.md` still describes the old admin panel (needs the owner's approval); the `/layout` refresh bug (section 10) belongs to slice 3; section 9 defaults await the owner's confirmation.
+Next step: ask about the owner's test results for slice 1, then build slice 2 (incidents, event pictures with the ffmpeg fallback, Events page tiles) after confirmation.
+Open question: section 9 defaults; event-gated watermarking is still undecided.
+
 ## 2026-12-21, viewer fixes merged, viewer redesign scope written (commit 2200711)
 
 Done: fixes merged to main as 2200711: the extend-session prompt appears only in the last 30 minutes (viewer and admin panel); laptop layout at 900 px and wider; a removed guard gets "guard removed" from the server, clears its pairing and returns to the pairing screen; automatic picture rotation from gravity and the camera mounting, with the manual button removed; square equal motion tiles and a pop-up footage player. The viewer redesign scope is written in `docs/UI_SCOPE.md` (added in the commit after 2200711). The Notion Roadmap has the decisions in "Decisions 2026-12-21".
