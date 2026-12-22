@@ -80,7 +80,23 @@
 
   .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
   .live-frame { position: relative; width: 100%; max-width: 760px; aspect-ratio: 4 / 3; background: #000; border-radius: var(--radius); overflow: hidden; }
-  .live-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .live-frame img, .live-frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .player-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 960px; margin-top: 8px; }
+  .player-bar .spacer { flex: 1; }
+  .timeline-panel { max-width: 960px; margin-top: 10px; }
+  .day-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .day-nav input[type="date"] { width: auto; }
+  .timeline-wrap { position: relative; padding-top: 18px; user-select: none; touch-action: none; }
+  .timeline-track { position: relative; height: 28px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: visible; }
+  .tl-seg { position: absolute; top: 3px; bottom: 3px; background: var(--accent); opacity: .75; border-radius: 3px; pointer-events: none; }
+  .tl-inc { position: absolute; top: -12px; width: 8px; height: 10px; margin-left: -4px; background: #f0a830; border-radius: 2px 2px 0 0; cursor: pointer; border: 0; padding: 0; }
+  .tl-inc:hover, .tl-inc:focus-visible { background: #ffc65c; outline: none; }
+  .tl-playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 2; }
+  .tl-ticks { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-top: 4px; }
+  .tl-tip { position: fixed; z-index: 35; width: 176px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.55); pointer-events: none; }
+  .tl-tip img { display: block; width: 100%; height: 99px; object-fit: cover; background: #000; }
+  .tl-tip .tl-tip-body { padding: 6px 8px; font-size: .78rem; color: var(--text); display: grid; gap: 2px; }
+  .tl-tip .tl-tip-meta { color: var(--muted); font-size: .74rem; }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; }
   .stat { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
   .stat span { display: block; color: var(--muted); font-size: .78rem; }
@@ -468,6 +484,10 @@ function createPlayer() {
       video.src = `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/video`;
       caption.textContent = text;
       actions.textContent = "";
+      actions.append(button("Open in timeline", "secondary small", () => {
+        hide();
+        location.hash = `#/camera/${encodeURIComponent(guard)}?t=${Math.floor(segment.started_at + offsetSeconds)}`;
+      }));
       attachDelete(guard, segment);
       backdrop.hidden = false;
     },
@@ -485,6 +505,10 @@ function createPlayer() {
       video.src = `/guards/${encodeURIComponent(guard)}/events/${incident.id}/video${clipQuery}`;
       caption.textContent = text;
       actions.textContent = "";
+      actions.append(button("Open in timeline", "secondary small", () => {
+        hide();
+        location.hash = `#/camera/${encodeURIComponent(guard)}?t=${Math.floor(incident.started_at)}`;
+      }));
       attachDelete(guard, fallbackSegment);
       backdrop.hidden = false;
     },
@@ -678,7 +702,207 @@ function footageView(container, cam) {
   });
 }
 
-function renderCamera(guard) {
+function dateTextFromEpoch(epochSeconds) {
+  const d = new Date(epochSeconds * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function shiftDateText(dateText, deltaDays) {
+  const [y, m, d] = dateText.split("-").map(Number);
+  const next = new Date(y, m - 1, d + deltaDays);
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
+}
+
+// Playback v1 alternates two <video> elements so the next one-minute segment is preloaded
+function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
+  const makeVideo = () => {
+    const v = el("video");
+    v.playsInline = true;
+    v.preload = "auto";
+    v.hidden = true;
+    return v;
+  };
+  const videos = [makeVideo(), makeVideo()];
+  frameEl.append(videos[0], videos[1]);
+
+  let segments = [];
+  let activeSlot = 0;
+  let segIndex = -1;
+  let live = true;
+  let playing = false;
+  let muted = false;
+  let currentEpoch = null;
+
+  const activeVideo = () => videos[activeSlot];
+  const standbyVideo = () => videos[1 - activeSlot];
+  const segUrl = (seg) => `/guards/${encodeURIComponent(guard)}/segments/${seg.id}/video`;
+
+  const preloadNext = (idx) => {
+    const nextSeg = segments[idx + 1] || null;
+    const standby = standbyVideo();
+    standby.hidden = true;
+    standby.pause();
+    if (nextSeg) {
+      if (standby.dataset.segId !== String(nextSeg.id)) {
+        standby.dataset.segId = String(nextSeg.id);
+        standby.src = segUrl(nextSeg);
+        standby.load();
+      }
+    } else {
+      standby.dataset.segId = "";
+      standby.removeAttribute("src");
+    }
+  };
+
+  const syncVisibility = () => {
+    liveNode.hidden = !live;
+    activeVideo().hidden = live;
+    standbyVideo().hidden = true;
+  };
+
+  const bindVideoEvents = (slot) => {
+    const v = videos[slot];
+    v.addEventListener("timeupdate", () => {
+      if (slot !== activeSlot || live || segIndex < 0) return;
+      const seg = segments[segIndex];
+      if (!seg) return;
+      currentEpoch = seg.started_at + v.currentTime;
+      onTime(currentEpoch);
+    });
+    v.addEventListener("ended", () => {
+      if (slot !== activeSlot || live) return;
+      const nextIdx = segIndex + 1;
+      if (nextIdx >= segments.length) {
+        playing = false;
+        onState();
+        return;
+      }
+      activeSlot = 1 - activeSlot;
+      segIndex = nextIdx;
+      const nextVideo = activeVideo();
+      nextVideo.muted = muted;
+      if (nextVideo.dataset.segId !== String(segments[nextIdx].id)) {
+        nextVideo.dataset.segId = String(segments[nextIdx].id);
+        nextVideo.src = segUrl(segments[nextIdx]);
+      }
+      nextVideo.currentTime = 0;
+      syncVisibility();
+      preloadNext(nextIdx);
+      currentEpoch = segments[nextIdx].started_at;
+      onTime(currentEpoch);
+      if (playing) nextVideo.play().catch(() => {});
+      onState();
+    });
+  };
+  bindVideoEvents(0);
+  bindVideoEvents(1);
+
+  const seek = (epoch, autoPlay = true) => {
+    if (segments.length === 0) return false;
+    let idx = segments.findIndex((s) => s.started_at <= epoch && s.ended_at > epoch);
+    if (idx < 0) idx = segments.findIndex((s) => s.ended_at > epoch);
+    if (idx < 0) idx = segments.length - 1;
+    const seg = segments[idx];
+    const offset = Math.max(0, Math.min(seg.ended_at - seg.started_at, epoch - seg.started_at));
+    live = false;
+    playing = autoPlay;
+    const v = activeVideo();
+    v.muted = muted;
+    if (segIndex !== idx || v.dataset.segId !== String(seg.id)) {
+      segIndex = idx;
+      v.dataset.segId = String(seg.id);
+      v.src = segUrl(seg);
+      v.onloadedmetadata = () => {
+        v.onloadedmetadata = null;
+        v.currentTime = offset;
+        if (playing) v.play().catch(() => {});
+      };
+    } else {
+      v.currentTime = offset;
+      if (playing) v.play().catch(() => {});
+    }
+    preloadNext(idx);
+    syncVisibility();
+    currentEpoch = seg.started_at + offset;
+    onTime(currentEpoch);
+    onState();
+    return true;
+  };
+
+  return {
+    loadDay(nextSegments) {
+      segments = nextSegments || [];
+      segIndex = -1;
+      if (live) {
+        currentEpoch = null;
+        onTime(null);
+      }
+      onState();
+    },
+    seek,
+    play() {
+      if (live) {
+        if (segments.length > 0) seek(segments[0].started_at, true);
+        return;
+      }
+      playing = true;
+      activeVideo().play().catch(() => {});
+      onState();
+    },
+    pause() {
+      playing = false;
+      activeVideo().pause();
+      onState();
+    },
+    togglePlay() {
+      if (live || !playing) this.play();
+      else this.pause();
+    },
+    toggleMute() {
+      muted = !muted;
+      videos[0].muted = muted;
+      videos[1].muted = muted;
+      onState();
+      return muted;
+    },
+    toggleFullscreen() {
+      if (document.fullscreenElement === frameEl) document.exitFullscreen().catch(() => {});
+      else if (frameEl.requestFullscreen) frameEl.requestFullscreen().catch(() => {});
+    },
+    goLive() {
+      live = true;
+      playing = false;
+      segIndex = -1;
+      currentEpoch = null;
+      videos[0].pause();
+      videos[1].pause();
+      syncVisibility();
+      onTime(null);
+      onState();
+    },
+    isLive: () => live,
+    isPlaying: () => playing,
+    isMuted: () => muted,
+    currentTime: () => currentEpoch,
+    destroy() {
+      videos[0].pause();
+      videos[1].pause();
+      videos[0].removeAttribute("src");
+      videos[1].removeAttribute("src");
+    },
+  };
+}
+
+let cameraCleanup = null;
+
+function stopCameraPage() {
+  if (cameraCleanup) {
+    cameraCleanup();
+    cameraCleanup = null;
+  }
+}
+
+function renderCamera(guard, query = new URLSearchParams()) {
   const cam = camera(guard);
   const back = el("a", "crumb", "← Cameras");
   back.href = "#/cameras";
@@ -695,10 +919,52 @@ function renderCamera(guard) {
   const page = el("div", "camera-page");
   const live = el("div", "cam-live");
   const frame = el("div", "live-frame");
-  frame.append(cam.removed
+  const liveNode = cam.removed
     ? el("div", "empty", "This camera was removed. Recorded footage and events remain below.")
-    : (isOnline(cam) ? snapshotNode(cam, `${nameOf(cam)} live`) : el("div", "empty", "This camera is offline.")));
-  live.append(frame);
+    : (isOnline(cam) ? snapshotNode(cam, `${nameOf(cam)} live`) : el("div", "empty", "This camera is offline."));
+  frame.append(liveNode);
+
+  const playerBar = el("div", "player-bar");
+  const liveBtn = button("Live", "secondary small", () => engine.goLive());
+  const playBtn = button("Play", "small", () => engine.togglePlay());
+  const muteBtn = button("Mute", "secondary small", () => engine.toggleMute());
+  const fsBtn = button("Full screen", "secondary small", () => engine.toggleFullscreen());
+  const timeReadout = el("span", "muted", "Live");
+  playerBar.append(liveBtn, playBtn, muteBtn, fsBtn, el("span", "spacer"), timeReadout);
+
+  const tlPanel = el("section", "panel timeline-panel");
+  const initialT = query.get("t");
+  let activeDay = initialT && /^\d+(\.\d+)?$/.test(initialT) ? dateTextFromEpoch(Number(initialT)) : todayDateText();
+  let pendingSeek = initialT && /^\d+(\.\d+)?$/.test(initialT) ? Number(initialT) : null;
+
+  const dayNav = el("div", "day-nav");
+  const prevDayBtn = button("←", "secondary small", () => loadDay(shiftDateText(activeDay, -1)));
+  const dayInput = textInput("date", activeDay);
+  const nextDayBtn = button("→", "secondary small", () => loadDay(shiftDateText(activeDay, 1)));
+  const todayBtn = button("Today", "secondary small", () => loadDay(todayDateText()));
+  const dayStatus = el("span", "muted", "");
+  dayNav.append(prevDayBtn, dayInput, nextDayBtn, todayBtn, dayStatus);
+
+  const tlWrap = el("div", "timeline-wrap");
+  const tlTrack = el("div", "timeline-track");
+  const playhead = el("div", "tl-playhead");
+  playhead.hidden = true;
+  tlTrack.append(playhead);
+  const ticks = el("div", "tl-ticks");
+  for (const label of ["00:00", "06:00", "12:00", "18:00", "24:00"]) ticks.append(el("span", "", label));
+  tlWrap.append(tlTrack, ticks);
+  tlPanel.append(dayNav, tlWrap);
+
+  const tip = el("div", "tl-tip");
+  tip.hidden = true;
+  const tipImg = el("img");
+  tipImg.alt = "";
+  const tipTime = el("div", "");
+  const tipMeta = el("div", "tl-tip-meta");
+  const tipBody = el("div", "tl-tip-body");
+  tipBody.append(tipTime, tipMeta);
+  tip.append(tipImg, tipBody);
+  document.body.append(tip);
 
   const side = el("aside", "cam-side");
   const info = el("section", "panel");
@@ -733,6 +999,178 @@ function renderCamera(guard) {
       : el("p", "muted", "Only admin users can change this camera."));
   }
 
+  const dayIncPanel = el("section", "panel");
+  const dayIncList = el("div", "event-list");
+  dayIncPanel.append(el("h2", "", "Incidents of the day"), dayIncList);
+  side.append(dayIncPanel);
+
+  let dayStartEpoch = localDayStart(activeDay);
+  const DAY_SECONDS = 86400;
+
+  const updatePlayhead = (epoch) => {
+    if (epoch === null) {
+      playhead.hidden = true;
+      timeReadout.textContent = "Live";
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, ((epoch - dayStartEpoch) / DAY_SECONDS) * 100));
+    playhead.style.left = `${pct}%`;
+    playhead.hidden = false;
+    timeReadout.textContent = timeText(epoch);
+  };
+
+  const updateBarControls = () => {
+    liveBtn.disabled = engine.isLive();
+    liveBtn.classList.toggle("on", engine.isLive());
+    playBtn.textContent = engine.isPlaying() ? "Pause" : "Play";
+    muteBtn.textContent = engine.isMuted() ? "Unmute" : "Mute";
+  };
+
+  const engine = createTimelinePlayer(guard, frame, liveNode, updatePlayhead, updateBarControls);
+  updateBarControls();
+
+  const drawTimeline = (data) => {
+    tlTrack.querySelectorAll(".tl-seg, .tl-inc").forEach((n) => n.remove());
+    for (const seg of data.segments) {
+      const s = Math.max(dayStartEpoch, seg.started_at);
+      const e = Math.min(dayStartEpoch + DAY_SECONDS, seg.ended_at);
+      if (e <= s) continue;
+      const block = el("div", "tl-seg");
+      block.style.left = `${((s - dayStartEpoch) / DAY_SECONDS) * 100}%`;
+      block.style.width = `${Math.max(0.25, ((e - s) / DAY_SECONDS) * 100)}%`;
+      tlTrack.append(block);
+    }
+    for (const inc of data.incidents) {
+      const pos = Math.max(0, Math.min(100, ((inc.started_at - dayStartEpoch) / DAY_SECONDS) * 100));
+      const mark = el("button", "tl-inc");
+      mark.type = "button";
+      mark.style.left = `${pos}%`;
+      mark.setAttribute("aria-label", `Incident at ${timeText(inc.started_at)}`);
+      const showTip = () => {
+        const rect = mark.getBoundingClientRect();
+        tipImg.hidden = false;
+        tipImg.onerror = () => { tipImg.hidden = true; };
+        tipImg.src = `/guards/${encodeURIComponent(guard)}/events/${inc.picture_event_id}/picture`;
+        tipTime.textContent = timeText(inc.started_at);
+        tipMeta.textContent = `score ${inc.max_score.toFixed(2)} · ${durationText(inc.ended_at - inc.started_at)}`;
+        tip.style.left = `${Math.max(8, Math.min(window.innerWidth - 184, rect.left - 80))}px`;
+        tip.style.top = `${Math.max(8, rect.top - 150)}px`;
+        tip.hidden = false;
+      };
+      const hideTip = () => { tip.hidden = true; };
+      mark.addEventListener("mouseenter", showTip);
+      mark.addEventListener("focus", showTip);
+      mark.addEventListener("mouseleave", hideTip);
+      mark.addEventListener("blur", hideTip);
+      mark.addEventListener("click", (event) => {
+        event.stopPropagation();
+        hideTip();
+        engine.seek(inc.started_at, true);
+      });
+      tlTrack.append(mark);
+    }
+
+    dayIncList.textContent = "";
+    if (data.incidents.length === 0) {
+      dayIncList.append(el("p", "muted", "No incidents on this day."));
+    } else {
+      for (const inc of data.incidents.slice().reverse()) {
+        const row = el("button", "event");
+        row.type = "button";
+        row.append(
+          el("span", "when", timeText(inc.started_at)),
+          el("span", "meta", `score ${inc.max_score.toFixed(2)} · ${durationText(inc.ended_at - inc.started_at)}`),
+        );
+        row.addEventListener("click", () => engine.seek(inc.started_at, true));
+        dayIncList.append(row);
+      }
+    }
+    dayStatus.textContent = data.segments.length === 0 ? "No footage on this day" : "";
+  };
+
+  const token = renderToken;
+  const loadDay = async (dateText) => {
+    activeDay = dateText;
+    dayInput.value = dateText;
+    dayStartEpoch = localDayStart(dateText);
+    const dayEndEpoch = localDayEnd(dateText);
+    dayStatus.textContent = "Loading…";
+    try {
+      const data = await api("GET", `/guards/${encodeURIComponent(guard)}/timeline?from=${dayStartEpoch}&to=${dayEndEpoch}`);
+      if (token !== renderToken) return;
+      engine.loadDay(data.segments);
+      drawTimeline(data);
+      if (pendingSeek !== null) {
+        const target = pendingSeek;
+        pendingSeek = null;
+        engine.seek(target, true);
+      }
+    } catch (error) {
+      if (token !== renderToken) return;
+      dayStatus.textContent = error.message;
+    }
+  };
+  dayInput.addEventListener("change", () => { if (dayInput.value) loadDay(dayInput.value); });
+
+  const seekAtClientX = (clientX) => {
+    const rect = tlTrack.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    engine.seek(dayStartEpoch + ratio * DAY_SECONDS, true);
+  };
+  let dragging = false;
+  tlTrack.addEventListener("pointerdown", (event) => {
+    if (event.target.classList.contains("tl-inc")) return;
+    dragging = true;
+    tlTrack.setPointerCapture(event.pointerId);
+    seekAtClientX(event.clientX);
+  });
+  tlTrack.addEventListener("pointermove", (event) => {
+    if (dragging) seekAtClientX(event.clientX);
+  });
+  tlTrack.addEventListener("pointerup", () => { dragging = false; });
+
+  const onKeyDown = (event) => {
+    const tag = document.activeElement ? document.activeElement.tagName : "";
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(tag)) return;
+    if (document.querySelector(".modal-backdrop:not([hidden])")) return;
+    const key = event.key.toLowerCase();
+    if (event.code === "Space" || key === "k") {
+      event.preventDefault();
+      engine.togglePlay();
+    } else if (key === "j") {
+      event.preventDefault();
+      const t = engine.currentTime();
+      if (t !== null) engine.seek(t - 10, engine.isPlaying());
+    } else if (key === "l") {
+      event.preventDefault();
+      const t = engine.currentTime();
+      if (t !== null) engine.seek(t + 10, engine.isPlaying());
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      const t = engine.currentTime();
+      if (t !== null) engine.seek(t - 5, engine.isPlaying());
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      const t = engine.currentTime();
+      if (t !== null) engine.seek(t + 5, engine.isPlaying());
+    } else if (key === "f") {
+      event.preventDefault();
+      engine.toggleFullscreen();
+    } else if (key === "m") {
+      event.preventDefault();
+      engine.toggleMute();
+    }
+  };
+  document.addEventListener("keydown", onKeyDown);
+  cameraCleanup = () => {
+    document.removeEventListener("keydown", onKeyDown);
+    engine.destroy();
+    tip.remove();
+  };
+
+  live.append(frame, playerBar, tlPanel);
+
   const lists = el("div", "cam-lists");
   const tabs = el("div", "toolbar");
   const segmented = el("div", "segmented");
@@ -757,6 +1195,7 @@ function renderCamera(guard) {
   page.append(live, side, lists);
   view.append(page);
   showTab(cameraTab);
+  loadDay(activeDay);
 }
 
 function renderEvents(query) {
@@ -1367,11 +1806,12 @@ function highlightNav(name) {
 function renderPage() {
   if (!layout) return;
   stopUpdateWatch();
+  stopCameraPage();
   renderToken++;
   view.textContent = "";
   const current = route();
   highlightNav(current.name === "camera" ? "cameras" : current.name);
-  if (current.name === "camera") renderCamera(current.guard);
+  if (current.name === "camera") renderCamera(current.guard, current.query);
   else if (current.name === "events") renderEvents(current.query);
   else if (current.name === "settings") renderSettings(current.section);
   else renderCameras();
@@ -1411,6 +1851,7 @@ function showLogin(message, needsSetup = false) {
   me = null;
   layout = null;
   stopUpdateWatch();
+  stopCameraPage();
   document.body.classList.remove("signed-in");
   if (footagePlayer) footagePlayer.hide();
   $("nav").hidden = true;

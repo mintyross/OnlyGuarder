@@ -1715,6 +1715,48 @@ def create_app(
             raise HTTPException(status_code=404, detail="no snapshot yet")
         return FileResponse(target, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
+    @app.get("/guards/{guard_id}/timeline")
+    def get_timeline(
+        guard_id: str,
+        from_ts: float = Query(..., alias="from"),
+        to_ts: float = Query(..., alias="to"),
+        user: dict = Depends(require_session),
+    ):
+        require_camera_access(user, guard_id)
+        if to_ts <= from_ts:
+            raise HTTPException(status_code=422, detail="to must be after from")
+        with connect() as db:
+            seg_rows = db.execute(
+                "SELECT s.id, s.started_at, s.ended_at, s.size_bytes, s.watermarked, "
+                "(SELECT COUNT(*) FROM events e WHERE e.guard_id = s.guard_id "
+                " AND e.started_at < s.ended_at AND e.ended_at > s.started_at) AS motion_events "
+                "FROM segments s WHERE s.guard_id = ? AND s.started_at < ? AND s.ended_at > ? "
+                "ORDER BY s.started_at",
+                (guard_id, to_ts, from_ts),
+            ).fetchall()
+            incidents = [
+                inc
+                for inc in group_incidents(db, [guard_id])
+                if inc["ended_at"] > from_ts and inc["started_at"] < to_ts
+            ]
+        return {
+            "guard_id": guard_id,
+            "from": from_ts,
+            "to": to_ts,
+            "segments": [
+                {
+                    "id": r[0],
+                    "started_at": r[1],
+                    "ended_at": r[2],
+                    "size_bytes": r[3],
+                    "watermarked": bool(r[4]),
+                    "motion_events": r[5],
+                }
+                for r in seg_rows
+            ],
+            "incidents": incidents,
+        }
+
     @app.get("/guards/{guard_id}/segments")
     def list_segments(guard_id: str, user: dict = Depends(require_session)):
         require_camera_access(user, guard_id)

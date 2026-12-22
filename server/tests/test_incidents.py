@@ -265,3 +265,29 @@ def test_layout_reports_last_event_at(admin):
     assert cam["last_event_at"] == 2010.0
     other = next(c for c in admin.get("/layout").json()["cameras"] if c["guard_id"] == "guard-2")
     assert other["last_event_at"] is None
+
+
+def test_timeline_returns_window_segments_and_incidents_and_filters_by_group(app, admin):
+    kitchen = make_room(admin, "Kitchen")
+    garden = make_room(admin, "Garden")
+    place(admin, "guard-1", kitchen)
+    place(admin, "guard-2", garden)
+
+    upload_segment(admin, "guard-1", 1000.0, 1060.0, token=TOKEN_1)
+    upload_segment(admin, "guard-1", 2000.0, 2060.0, token=TOKEN_1)
+    upload_segment(admin, "guard-2", 1000.0, 1060.0, token=TOKEN_2)
+    post_event(admin, "guard-1", 1010.0, 1015.0, score=0.8, token=TOKEN_1)
+    post_event(admin, "guard-1", 2010.0, 2015.0, score=0.9, token=TOKEN_1)
+
+    res = admin.get("/guards/guard-1/timeline?from=1000&to=1500")
+    assert res.status_code == 200
+    body = res.json()
+    assert [s["started_at"] for s in body["segments"]] == [1000.0]
+    assert [i["started_at"] for i in body["incidents"]] == [1010.0]
+
+    assert admin.get("/guards/guard-1/timeline?from=1500&to=1000").status_code == 422
+
+    viewer = setup_viewer(app, admin, [kitchen])
+    assert viewer.get("/guards/guard-1/timeline?from=1000&to=2500").status_code == 200
+    assert viewer.get("/guards/guard-2/timeline?from=1000&to=2500").status_code == 404
+    assert TestClient(app).get("/guards/guard-1/timeline?from=1000&to=2500").status_code == 401
