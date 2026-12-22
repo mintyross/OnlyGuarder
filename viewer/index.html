@@ -29,7 +29,9 @@
   h2 { font-size: 1.05rem; margin: 22px 0 10px; }
   h2:first-child { margin-top: 0; }
 
+  /* The topbar and sidebar aligned for layout */
   .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; min-height: 51px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 16px; gap: 10px; }
+  .topbar .page-title { margin: 0; font-size: 1rem; }
   .brand { font-weight: 700; font-size: 1rem; }
   .topbar-spacer { flex: 1; }
   .bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; background: none; border-color: transparent; color: var(--text); }
@@ -61,7 +63,7 @@
   .crumb { display: inline-block; margin-bottom: 8px; color: var(--muted); text-decoration: none; font-size: .9rem; }
   .crumb:hover { color: var(--text); }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 18px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
   .card-body { padding: 10px 12px 12px; font-size: .86rem; color: var(--muted); display: grid; gap: 2px; }
   .card-body strong { color: var(--text); font-size: .95rem; font-weight: 600; }
@@ -246,6 +248,7 @@
 <body>
 <header class="topbar">
   <span class="brand">OnlyGuarder</span>
+  <h1 id="topbar-title" class="page-title" hidden></h1>
   <span class="topbar-spacer"></span>
   <button type="button" id="bell" class="bell" hidden aria-label="Notifications" title="Notifications">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 10-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9z"/><path d="M10 21h4"/></svg>
@@ -323,10 +326,12 @@ let notificationsData = { items: [], unread: 0 };
 let renderToken = 0;
 let eventMode = localStorage.getItem("eventMode") || "details";
 
-function el(tag, className, text) {
+function el(tag, className, content) {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
+  if (content instanceof HTMLElement) node.append(content);
+  else if (typeof content === 'string' && /<[^>]+>/.test(content)) node.innerHTML = content;
+  else if (content !== undefined) node.textContent = content;
   return node;
 }
 
@@ -603,7 +608,7 @@ function cameraCard(cam) {
 }
 
 function renderCameras(query = new URLSearchParams()) {
-  view.append(el("h1", "page-title", "Cameras"));
+  /* Removed individual H1s as now in topbar */
   const offlineFirst = query.get("offline") === "1";
   const active = layout.cameras.filter((c) => !c.removed);
   const removed = layout.cameras.filter((c) => c.removed);
@@ -1194,7 +1199,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
     view.append(el("p", "muted", "This camera is not available to your account."));
     return;
   }
-  view.append(el("h1", "page-title", nameOf(cam)));
+  /* Removed individual H1s as now in topbar */
   view.append(el("p", "muted", cam.removed
     ? "Removed camera · recorded footage only"
     : `${roomNameOf(cam)} · ${isOnline(cam) ? "online" : "offline"}`));
@@ -1494,7 +1499,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
 }
 
 function renderEvents(query) {
-  view.append(el("h1", "page-title", "Events"));
+  /* Removed individual H1s as now in topbar */
   const cams = layout.cameras;
   if (cams.length === 0) {
     view.append(el("p", "muted", "No cameras are shared with your account yet."));
@@ -1581,7 +1586,7 @@ function renderEvents(query) {
 // Dashboard: numbers, strips and notifications, refreshed only while this page is open
 
 function renderDashboard() {
-  view.append(el("h1", "page-title", "Dashboard"));
+  /* Removed individual H1s as now in topbar */
   const cards = el("div", "dash-cards");
   const lower = el("div", "dash-lower");
   const left = el("div", "dash-grid");
@@ -1869,7 +1874,7 @@ async function sendControl(guard, body, state, doneText) {
 // Settings: every admin tool in one place
 
 function renderSettings(section) {
-  view.append(el("h1", "page-title", "Settings"));
+  /* Removed individual H1s as now in topbar */
   if (!isAdmin()) {
     view.append(el("p", "muted", "Only admin users can open this page."));
     return;
@@ -2348,6 +2353,12 @@ function renderPage() {
   renderToken++;
   view.textContent = "";
   const current = route();
+  const titleEl = $("topbar-title");
+  if (current.name === "dashboard") { titleEl.textContent = "Dashboard"; titleEl.hidden = false; }
+  else if (current.name === "cameras" || current.name === "camera") { titleEl.textContent = "Cameras"; titleEl.hidden = false; }
+  else if (current.name === "events") { titleEl.textContent = "Events"; titleEl.hidden = false; }
+  else if (current.name === "settings") { titleEl.textContent = "Settings"; titleEl.hidden = false; }
+  else titleEl.hidden = true;
   highlightNav(current.name === "camera" ? "cameras" : current.name);
   if (current.name === "dashboard") renderDashboard();
   else if (current.name === "camera") renderCamera(current.guard, current.query);
