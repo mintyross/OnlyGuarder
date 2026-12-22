@@ -8,43 +8,20 @@
   :root { color-scheme: dark; }
   body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; }
   h1 { font-size: 1.3rem; margin: 0 0 12px; }
-  h2 { font-size: 1.05rem; margin: 24px 0 8px; border-bottom: 1px solid #333; padding-bottom: 4px; }
+  a { color: #9ec1ff; }
   label { display: block; margin: 10px 0 4px; font-size: 0.9rem; color: #bbb; }
-  input, select { width: 100%; max-width: 420px; box-sizing: border-box; padding: 8px; font-size: 1rem;
+  input { width: 100%; max-width: 420px; box-sizing: border-box; padding: 8px; font-size: 1rem;
           background: #1c1c1c; color: #eee; border: 1px solid #444; border-radius: 4px; }
   button { margin-top: 12px; padding: 8px 14px; font-size: 1rem; background: #2e6fd8; color: #fff;
            border: 0; border-radius: 4px; cursor: pointer; }
-  button.secondary { background: #444; }
   .message { margin: 10px 0; min-height: 1.2em; color: #ff8a80; }
-  .ok { color: #8bc34a; }
-  .muted { color: #999; font-size: 0.85rem; }
-  table { border-collapse: collapse; width: 100%; max-width: 640px; font-size: 0.9rem; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a2a2a; }
-  .code { font-size: 1.6rem; letter-spacing: 0.2em; font-family: monospace; margin: 8px 0; }
-  .hidden { display: none; }
-  td input, td select { width: auto; max-width: 180px; margin: 0; padding: 4px; font-size: 0.9rem; }
-  td input[type="checkbox"] { width: auto; }
   [hidden] { display: none !important; }
-  .session { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
-  .session button { margin-top: 0; }
-  /* The extend prompt pops up over the page only in the last 30 minutes of the session */
-  .session-prompt { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 40; margin: 0; padding: 10px 14px; background: #1e1e1e; border: 1px solid #333; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); max-width: calc(100vw - 32px); }
-  .loading { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; color: #bbb; font-size: 0.9rem; }
-  .loading .bar { position: relative; width: 160px; height: 6px; background: #333; border-radius: 3px; overflow: hidden; }
-  .loading .bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 40%; background: #2e6fd8;
-          border-radius: 3px; animation: slide 1.1s linear infinite; }
-  @keyframes slide { from { left: -40%; } to { left: 100%; } }
-  pre.log { background: #0a0a0a; border: 1px solid #333; border-radius: 4px; padding: 10px; max-height: 340px;
-          overflow: auto; font-size: 0.8rem; white-space: pre-wrap; max-width: 960px; }
-  .inline-check { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: #bbb; }
-  .inline-check input { width: auto; max-width: none; margin: 0; }
 </style>
 </head>
 <body>
 <h1>OnlyGuarder admin</h1>
-<p class="muted"><a href="/" style="color:#9ec1ff">Open the viewer</a></p>
 
-<section id="setup" class="hidden">
+<section id="setup" hidden>
   <p>Create the admin account. The setup code is printed in the server log when the server starts.</p>
   <label for="setup-code">Setup code</label>
   <input id="setup-code" autocomplete="off">
@@ -55,98 +32,17 @@
   <label for="setup-repeat">Repeat password</label>
   <input id="setup-repeat" type="password" autocomplete="new-password">
   <button id="setup-button">Create admin account</button>
-  <div id="setup-message" class="message"></div>
 </section>
 
-<section id="login" class="hidden">
-  <label for="login-username">Name</label>
-  <input id="login-username" value="admin" maxlength="40" autocomplete="username">
-  <label for="login-password">Password</label>
-  <input id="login-password" type="password" autocomplete="current-password">
-  <button id="login-button">Log in</button>
-  <div id="login-message" class="message"></div>
+<section id="done" hidden>
+  <p>The admin account is set. Storage, alerts, cameras, accounts and the server update are in the viewer, under Settings.</p>
+  <p><a href="/#/settings">Open the viewer</a></p>
 </section>
 
-<section id="panel" class="hidden">
-  <div class="session session-prompt" id="session-bar" hidden role="status" aria-live="polite">
-    <span id="session-text" class="muted"></span>
-    <button id="extend-button" class="secondary">Extend session</button>
-  </div>
-
-  <h2>Storage and alerts</h2>
-  <label for="quota">Storage limit in GB (empty means no limit)</label>
-  <input id="quota" type="number" min="0" step="0.1">
-  <div id="used" class="muted"></div>
-  <label for="ntfy-url">Push alerts: ntfy topic address (empty turns alerts off)</label>
-  <input id="ntfy-url" type="url" placeholder="https://ntfy.example.net/onlyguarder">
-  <label for="alert-score">Alert from motion score (0 to 1)</label>
-  <input id="alert-score" type="number" min="0" max="1" step="0.05">
-  <label for="telegram-chat">Telegram chat id (used when ntfy is off or fails; empty turns it off)</label>
-  <input id="telegram-chat" type="text" inputmode="numeric" placeholder="123456789">
-  <label for="telegram-token">Telegram bot token (type a new one to replace the saved one)</label>
-  <input id="telegram-token" type="password" autocomplete="off">
-  <div id="telegram-status" class="muted"></div>
-  <label><input id="telegram-clear" type="checkbox"> Remove the saved bot token</label>
-  <button id="save-settings">Save</button>
-  <div id="settings-message" class="message"></div>
-
-  <h2>Guards</h2>
-  <table>
-    <thead><tr><th>Guard</th><th>Last seen</th><th>Battery</th><th>Queued</th><th>Mode</th><th>Moving</th><th>Sensitivity</th><th>Last movement</th><th>Remove</th></tr></thead>
-    <tbody id="guards"></tbody>
-  </table>
-
-  <h2>Rooms</h2>
-  <label for="room-name">New room name</label>
-  <input id="room-name" maxlength="40" placeholder="Kitchen">
-  <button id="room-add">Add room</button>
-  <table>
-    <thead><tr><th>Room</th><th>Cameras</th><th>Remove</th></tr></thead>
-    <tbody id="rooms"></tbody>
-  </table>
-  <div id="room-message" class="message"></div>
-
-  <h2>Camera setup</h2>
-  <p class="muted">The label and the room are stamped on every live picture and on the footage. The general view is the camera that represents its room on the room card. Each room has one.</p>
-  <table>
-    <thead><tr><th>Guard</th><th>Label</th><th>Room</th><th>General view</th><th></th></tr></thead>
-    <tbody id="camera-setup"></tbody>
-  </table>
-  <div id="camera-message" class="message"></div>
-
-  <h2>Pair a phone</h2>
-  <label for="pair-guard">Guard id, as typed on the phone</label>
-  <input id="pair-guard" value="guard-1">
-  <button id="pair-button">Create pairing code</button>
-  <div id="pair-result"></div>
-  <div id="pair-message" class="message"></div>
-
-  <h2>Update the server</h2>
-  <p class="muted">Fetches the newest version from the repository, runs its tests, and restarts the server with it. If the new version does not start, the previous version is restored.</p>
-  <div id="update-installed" class="muted"></div>
-  <button id="update-button">Update server</button>
-  <div id="update-loading" class="loading hidden"><div class="bar"></div><span>Updating. This can take a few minutes.</span></div>
-  <div id="update-message" class="message"></div>
-  <label class="inline-check"><input id="update-logs" type="checkbox"> Show logs</label>
-  <pre id="update-log" class="log hidden"></pre>
-
-  <h2>Session</h2>
-  <button id="logout-button" class="secondary">Log out</button>
-</section>
+<div id="setup-message" class="message" role="status"></div>
 
 <script>
-const show = (id) => {
-  for (const name of ["setup", "login", "panel"]) {
-    document.getElementById(name).classList.toggle("hidden", name !== id);
-  }
-};
 const $ = (id) => document.getElementById(id);
-
-function setMessage(id, text, ok = false) {
-  const el = $(id);
-  el.textContent = text;
-  el.className = ok ? "message ok" : "message";
-}
 
 async function call(method, path, body) {
   const options = { method, headers: {} };
@@ -158,408 +54,37 @@ async function call(method, path, body) {
   let data = {};
   try { data = await response.json(); } catch (e) { /* empty reply */ }
   if (!response.ok) {
-    const error = new Error(typeof data.detail === "string" ? data.detail : `Request failed (${response.status})`);
-    error.status = response.status;
-    throw error;
+    throw new Error(typeof data.detail === "string" ? data.detail : `Request failed (${response.status})`);
   }
   return data;
 }
 
-function formatTime(epochSeconds) {
-  return epochSeconds ? new Date(epochSeconds * 1000).toLocaleString() : "never";
+function report(error) {
+  $("setup-message").textContent = error.message;
 }
-
-async function loadPanel() {
-  const settings = await call("GET", "/admin/settings");
-  $("quota").value = settings.quota_bytes === null ? "" : (settings.quota_bytes / 1e9).toString();
-  $("used").textContent = `Used: ${(settings.used_bytes / 1e9).toFixed(2)} GB`;
-  $("ntfy-url").value = settings.ntfy_url;
-  $("alert-score").value = settings.alert_min_score;
-  $("telegram-chat").value = settings.telegram_chat_id;
-  $("telegram-status").textContent = settings.telegram_bot_token_set ? "A bot token is saved." : "No bot token saved.";
-  $("telegram-clear").checked = false;
-
-  await loadUpdate().then((running) => { if (running) watchUpdate(); }).catch(() => {});
-  const guards = await call("GET", "/admin/guards");
-  const body = $("guards");
-  body.textContent = "";
-  for (const g of guards) {
-    const row = document.createElement("tr");
-    const cells = [
-      g.guard_id,
-      formatTime(g.last_seen),
-      g.battery === null ? "-" : `${g.battery}%`,
-      g.queue_size === null ? "-" : String(g.queue_size),
-      g.recording === null ? "-" : (g.recording ? "Recording" : "Paused"),
-      g.moving === null ? "-" : (g.moving ? "Moving" : "Still"),
-    ];
-    for (const text of cells) {
-      const cell = document.createElement("td");
-      cell.textContent = text;
-      row.append(cell);
-    }
-    const choice = document.createElement("td");
-    const select = document.createElement("select");
-    for (const [value, label] of [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["maximum", "Maximum"]]) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = label;
-      select.append(option);
-    }
-    select.value = g.motion_sensitivity;
-    select.addEventListener("change", async () => {
-      try {
-        await call("PUT", `/admin/guards/${encodeURIComponent(g.guard_id)}/sensitivity`, { motion_sensitivity: select.value });
-        setMessage("settings-message", `Sensitivity for ${g.guard_id} set to ${select.value}. The phone applies it within about 30 seconds.`, true);
-      } catch (error) {
-        setMessage("settings-message", error.message);
-      }
-    });
-    choice.append(select);
-    row.append(choice);
-    const moved = document.createElement("td");
-    moved.textContent = formatTime(g.last_movement);
-    row.append(moved);
-    const removeCell = document.createElement("td");
-    const remove = document.createElement("button");
-    remove.textContent = "Remove";
-    remove.addEventListener("click", async () => {
-      // The phone is refused after removal, and its footage stays until the storage quota removes it
-      if (!confirm(`Remove ${g.guard_id}? The phone will be disconnected. Its recorded footage stays until the storage limit removes it.`)) return;
-      try {
-        await call("DELETE", `/admin/guards/${encodeURIComponent(g.guard_id)}`);
-        await loadPanel();
-        setMessage("settings-message", `${g.guard_id} removed.`, true);
-      } catch (error) {
-        setMessage("settings-message", error.message);
-      }
-    });
-    removeCell.append(remove);
-    row.append(removeCell);
-    body.append(row);
-  }
-  if (guards.length === 0) {
-    const row = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = 9;
-    cell.textContent = "No phones paired yet.";
-    row.append(cell);
-    body.append(row);
-  }
-  const rooms = await call("GET", "/admin/rooms");
-  renderRooms(rooms, guards);
-  renderCameraSetup(guards, rooms);
-}
-
-function renderRooms(rooms, guards) {
-  const body = $("rooms");
-  body.textContent = "";
-  for (const room of rooms) {
-    const row = document.createElement("tr");
-    const name = document.createElement("td");
-    name.textContent = room.name;
-    const count = document.createElement("td");
-    count.textContent = String(guards.filter((g) => g.room_id === room.id).length);
-    const removeCell = document.createElement("td");
-    const remove = document.createElement("button");
-    remove.textContent = "Remove";
-    remove.addEventListener("click", async () => {
-      // The cameras stay paired and only lose their room and general view
-      if (!confirm(`Remove the room ${room.name}? Its cameras stay paired and move out of it.`)) return;
-      try {
-        await call("DELETE", `/admin/rooms/${room.id}`);
-        await loadPanel();
-        setMessage("room-message", `${room.name} removed.`, true);
-      } catch (error) {
-        setMessage("room-message", error.message);
-      }
-    });
-    removeCell.append(remove);
-    row.append(name, count, removeCell);
-    body.append(row);
-  }
-  if (rooms.length === 0) {
-    const row = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = 3;
-    cell.textContent = "No rooms yet.";
-    row.append(cell);
-    body.append(row);
-  }
-}
-
-function renderCameraSetup(guards, rooms) {
-  const body = $("camera-setup");
-  body.textContent = "";
-  for (const g of guards) {
-    const row = document.createElement("tr");
-    const id = document.createElement("td");
-    id.textContent = g.guard_id;
-
-    const labelCell = document.createElement("td");
-    const label = document.createElement("input");
-    label.value = g.label || "";
-    label.maxLength = 40;
-    label.placeholder = "Gate camera";
-    labelCell.append(label);
-
-    const roomCell = document.createElement("td");
-    const room = document.createElement("select");
-    const none = document.createElement("option");
-    none.value = "";
-    none.textContent = "Not in a room";
-    room.append(none);
-    for (const r of rooms) {
-      const option = document.createElement("option");
-      option.value = String(r.id);
-      option.textContent = r.name;
-      room.append(option);
-    }
-    room.value = g.room_id === null || g.room_id === undefined ? "" : String(g.room_id);
-    roomCell.append(room);
-
-    const viewCell = document.createElement("td");
-    const view = document.createElement("input");
-    view.type = "checkbox";
-    view.checked = Boolean(g.general_view);
-    viewCell.append(view);
-
-    const saveCell = document.createElement("td");
-    const save = document.createElement("button");
-    save.textContent = "Save";
-    save.addEventListener("click", async () => {
-      const payload = {
-        label: label.value.trim(),
-        room_id: room.value === "" ? null : Number(room.value),
-        general_view: view.checked,
-      };
-      try {
-        await call("PUT", `/admin/guards/${encodeURIComponent(g.guard_id)}/setup`, payload);
-        await loadPanel();
-        setMessage("camera-message", `${g.guard_id} saved.`, true);
-      } catch (error) {
-        setMessage("camera-message", error.message);
-      }
-    });
-    saveCell.append(save);
-    row.append(id, labelCell, roomCell, viewCell, saveCell);
-    body.append(row);
-  }
-  if (guards.length === 0) {
-    const row = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = 5;
-    cell.textContent = "Pair a phone first.";
-    row.append(cell);
-    body.append(row);
-  }
-}
-
-let sessionEndsAt = 0;
-const SESSION_PROMPT_MS = 30 * 60 * 1000;
-
-function updateSessionText() {
-  const left = sessionEndsAt - Date.now();
-  if (left <= 0) {
-    show("login");
-    setMessage("login-message", "Your session ended. Log in again.");
-    return;
-  }
-  const minutes = Math.floor(left / 60000);
-  const hours = Math.floor(minutes / 60);
-  $("session-text").textContent = `Session: ${hours ? `${hours} h ` : ""}${minutes % 60} min left`;
-  // The extend prompt pops up only in the last 30 minutes of the session
-  $("session-bar").hidden = left > SESSION_PROMPT_MS;
-}
-
-function startSession(expiresAt) {
-  sessionEndsAt = expiresAt * 1000;
-  updateSessionText();
-}
-
-let updateTimer = null;
-
-async function loadUpdate() {
-  const includeLog = $("update-logs").checked;
-  const status = await call("GET", `/admin/update?logs=${includeLog ? "true" : "false"}`);
-  $("update-installed").textContent = status.installed_commit
-    ? `Installed version: ${status.installed_commit.slice(0, 7)}`
-    : "Installed version: not recorded yet";
-  const running = status.state === "running";
-  $("update-loading").classList.toggle("hidden", !running);
-  $("update-button").disabled = running;
-  setMessage("update-message", status.message || "", status.state === "success");
-  $("update-log").classList.toggle("hidden", !includeLog);
-  if (includeLog) $("update-log").textContent = status.log || "No log yet.";
-  if (!running && updateTimer !== null) {
-    clearInterval(updateTimer);
-    updateTimer = null;
-  }
-  return running;
-}
-
-function watchUpdate() {
-  if (updateTimer !== null) return;
-  updateTimer = setInterval(() => {
-    loadUpdate().catch((error) => setMessage("update-message", error.message));
-  }, 3000);
-}
-
-async function start() {
-  const status = await call("GET", "/admin/status");
-  if (status.logged_in && status.is_admin) {
-    startSession(status.expires_at);
-    show("panel");
-    await loadPanel();
-  } else if (status.logged_in) {
-    show("login");
-    setMessage("login-message", "This account is not an admin account. Viewer accounts use the viewer page.");
-  } else if (status.configured) {
-    show("login");
-  } else {
-    show("setup");
-  }
-}
-
-$("extend-button").addEventListener("click", async () => {
-  try {
-    const reply = await call("POST", "/session/extend");
-    startSession(reply.expires_at);
-    setMessage("settings-message", "Session extended.", true);
-  } catch (error) {
-    setMessage("settings-message", error.message);
-  }
-});
-
-$("update-button").addEventListener("click", async () => {
-  try {
-    await call("POST", "/admin/update");
-    setMessage("update-message", "");
-    await loadUpdate();
-    watchUpdate();
-  } catch (error) {
-    // The server records why the updater did not start, so its message is shown first
-    await loadUpdate().catch(() => setMessage("update-message", error.message));
-  }
-});
-
-$("update-logs").addEventListener("change", () => {
-  loadUpdate().catch((error) => setMessage("update-message", error.message));
-});
 
 $("setup-button").addEventListener("click", async () => {
   const password = $("setup-password").value;
   if (password !== $("setup-repeat").value) {
-    setMessage("setup-message", "The two passwords do not match.");
+    report({ message: "The two passwords do not match." });
     return;
   }
   try {
-    const reply = await call("POST", "/admin/setup", {
+    await call("POST", "/admin/setup", {
       setup_code: $("setup-code").value.trim(),
       username: $("setup-username").value.trim(),
       password,
     });
-    startSession(reply.expires_at);
-    show("panel");
-    await loadPanel();
+    // The new account is already logged in, so the viewer opens where the first phone is paired
+    location.href = "/#/settings/cameras";
   } catch (error) {
-    setMessage("setup-message", error.message);
+    report(error);
   }
 });
 
-$("login-button").addEventListener("click", async () => {
-  try {
-    const reply = await call("POST", "/admin/login", {
-      username: $("login-username").value.trim(),
-      password: $("login-password").value,
-    });
-    $("login-password").value = "";
-    if (!reply.is_admin) {
-      await call("POST", "/admin/logout");
-      setMessage("login-message", "This account is not an admin account. Viewer accounts use the viewer page.");
-      return;
-    }
-    startSession(reply.expires_at);
-    show("panel");
-    await loadPanel();
-  } catch (error) {
-    setMessage("login-message", error.message);
-  }
-});
-
-$("login-password").addEventListener("keydown", (event) => {
-  if (event.key === "Enter") $("login-button").click();
-});
-
-$("save-settings").addEventListener("click", async () => {
-  const quotaText = $("quota").value.trim();
-  const quotaGb = quotaText === "" ? null : Number(quotaText);
-  const payload = {
-    quota_bytes: quotaGb === null ? null : Math.round(quotaGb * 1e9),
-    ntfy_url: $("ntfy-url").value.trim(),
-    alert_min_score: Number($("alert-score").value),
-    telegram_chat_id: $("telegram-chat").value.trim(),
-  };
-  // The token is only sent when the owner types one or asks to remove it, so the saved one is otherwise kept
-  if ($("telegram-clear").checked) {
-    payload.telegram_bot_token = "";
-  } else if ($("telegram-token").value.trim() !== "") {
-    payload.telegram_bot_token = $("telegram-token").value.trim();
-  }
-  try {
-    await call("PUT", "/admin/settings", payload);
-    $("telegram-token").value = "";
-    setMessage("settings-message", "Saved.", true);
-    await loadPanel();
-  } catch (error) {
-    setMessage("settings-message", error.message);
-  }
-});
-
-$("pair-button").addEventListener("click", async () => {
-  const guardId = $("pair-guard").value.trim();
-  try {
-    const result = await call("POST", "/admin/pairing-codes", { guard_id: guardId });
-    const box = $("pair-result");
-    box.textContent = "";
-    const label = document.createElement("div");
-    label.textContent = `Enter this code on the phone for ${guardId}:`;
-    const code = document.createElement("div");
-    code.className = "code";
-    code.textContent = result.code;
-    const expiry = document.createElement("div");
-    expiry.className = "muted";
-    expiry.textContent = `Valid for ${Math.round(result.expires_in_seconds / 60)} minutes, and only once.`;
-    box.append(label, code, expiry);
-    setMessage("pair-message", "");
-  } catch (error) {
-    setMessage("pair-message", error.message);
-  }
-});
-
-$("room-add").addEventListener("click", async () => {
-  const name = $("room-name").value.trim();
-  try {
-    await call("POST", "/admin/rooms", { name });
-    $("room-name").value = "";
-    await loadPanel();
-    setMessage("room-message", `${name} added.`, true);
-  } catch (error) {
-    setMessage("room-message", error.message);
-  }
-});
-
-$("logout-button").addEventListener("click", async () => {
-  await call("POST", "/admin/logout");
-  show("login");
-});
-
-setInterval(updateSessionText, 10000);
-
-start().catch((error) => {
-  setMessage("login-message", error.message);
-  show("login");
-});
+call("GET", "/admin/status")
+  .then((status) => { $(status.configured ? "done" : "setup").hidden = false; })
+  .catch(report);
 </script>
 </body>
 </html>

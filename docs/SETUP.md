@@ -24,7 +24,7 @@ This guide is for someone who has never set up a server or an Android app. Follo
 | 🖥️ | **A server computer** | Tested on a Dell Inspiron 3537 with Debian stable. It stays on, so keep it plugged in and use a good power source. |
 | 📱 | **One Android phone per camera** | Android 7.0 or newer. Tested on a Samsung Galaxy J5 (2017) with LineageOS 7.1.2. Tests on a Poco M4 Pro 4G are in progress. |
 | 📶 | **Your Wi-Fi router** | Phones and server must be on the same home network. |
-| 💻 | **Any device with a browser** | For the admin panel and the viewer. |
+| 💻 | **Any device with a browser** | For first-time setup and the viewer. |
 | ⌨️ | **A keyboard and a screen** | For the server computer during installation. You can unplug them afterwards. |
 
 ### What you need to know
@@ -107,12 +107,12 @@ The code is the last word on the line.
 ### 1.5 Set the admin password
 
 1. On another device on your network, open the admin address from the installer, for example `http://192.168.1.50:8000/admin`.
-2. You should see the heading **OnlyGuarder admin** and the sentence *Set the admin password.*
+2. You should see the heading **OnlyGuarder admin** and the sentence *Create the admin account.*
 3. Type the **setup code** into **Setup code**.
 4. Choose a password of at least 8 characters and type it twice.
-5. Tap **Set password**.
+5. Tap **Create admin account**.
 
-The page then shows the login form. Log in with the password you just chose.
+The viewer then opens, already logged in, at **Settings**. From now on, everything is done in the viewer at `http://192.168.1.50:8000/`.
 
 > [!NOTE]
 > The admin password is the key to everything in the system. Write it down somewhere safe.
@@ -201,35 +201,35 @@ Where the phone sits decides what it sees, so choose the spot before you pair it
 
 1. Open **OnlyGuarder** on the phone.
 2. Allow **camera**, **microphone** and **notifications** when the app asks.
-3. On the admin panel, go to **Pair a phone**. Type a name for this phone in **Guard id, as typed on the phone**, for example `guard-1`. Tap **Create pairing code**.
-4. The panel shows a six-digit **pairing code**. It is valid for 10 minutes.
+3. In the viewer, open **Settings**, then **Cameras and rooms**, and go to **Pair a phone**. Type a name for this phone in **Guard id, as typed on the phone**, for example `guard-1`. Tap **Create pairing code**.
+4. The page shows a six-digit **pairing code**. It is valid for 10 minutes.
 5. On the phone, fill in the three boxes:
-   - **Server**: the address from the admin panel, such as `http://192.168.1.50:8000`.
-   - **Guard id**: the same name you typed on the admin panel, such as `guard-1`.
+   - **Server**: the address of the server, such as `http://192.168.1.50:8000`.
+   - **Guard id**: the same name you typed in the viewer, such as `guard-1`.
    - **Pairing code**: the six digits.
 6. Tap **Pair and start**.
 
-The live view opens, with a motion meter. The phone also appears in the admin panel's **Guards** list.
+The live view opens, with a motion meter. The phone also appears under **Cameras** in the same Settings section.
 
 > [!TIP]
-> Give each phone its own guard name (`guard-1`, `guard-2`, and so on), so you can tell the cameras apart in the admin panel.
+> Give each phone its own guard name (`guard-1`, `guard-2`, and so on), so you can tell the cameras apart in the viewer.
 
 ---
 
 ## 🏠 Part 3: Rooms and cameras
 
-Each camera gets a **label**, a **room**, and a **general view**. The general view is the camera that represents its room on the room card in the viewer.
+Each camera gets a **label**, a **room**, and a **general view**. The general view is the camera shown first in its room on the **Cameras** page.
 
 ### 3.1 Create the rooms
 
-1. In the admin panel, go to **Rooms**.
+1. Open **Settings**, then **Cameras and rooms**, and go to **Rooms**.
 2. Type the room name, such as `Kitchen`, and tap **Add room**.
 3. Repeat for each room.
 
 ### 3.2 Set up each camera
 
-1. In the admin panel, go to **Camera setup**.
-2. In the row for the camera, type a **label** (for example `Sink`), choose its **room**, and tick **General view of its room** if this camera should represent the room.
+1. In the same section, go to **Cameras**.
+2. On the camera's card, type a **Name** (for example `Sink`), choose its **room**, and tick **General view of its room** if this camera should represent the room.
 3. Tap **Save**.
 
 > [!NOTE]
@@ -242,11 +242,11 @@ The label and the room are stamped on every live picture and every recording, so
 ## ✅ Part 4: Test it
 
 1. Open the viewer on any device on your network: `http://192.168.1.50:8000/`.
-2. You should see a card for each room. The card shows the general view of that room.
+2. You should see the **Cameras** page, with a heading for each room and a tile for each camera.
 3. Walk in front of a camera.
-4. Give it a few seconds, then single-click the camera's preview. You should see its **motion events** and **clips** appear. A single click opens the motion list.
-5. Double-click a preview to open its action menu. You can change its sensitivity, set up the camera, and pause or resume recording.
-6. Optional: in the admin panel, set up **push alerts**. Enter an **ntfy topic address** under **Storage and alerts**, or a **Telegram chat id** and **bot token**. Walk in front of the camera again and check that the alert arrives.
+4. Give it a few seconds, then click the camera's tile. Its page shows the live picture, with **Motion events** and **Footage** below it.
+5. On the same page, the admin can change the sensitivity and the recording size, and pause or resume recording.
+6. Optional: set up **push alerts**. Open **Settings**, then **Storage and alerts**, and enter an **ntfy topic address**, or a **Telegram chat id** and **bot token**. Walk in front of the camera again and check that the alert arrives.
 
 > [!IMPORTANT]
 > If a camera shows **Waiting for the first picture from this camera**, the phone has not sent its first picture yet. Give it a minute, then check *Trouble?* below.
@@ -258,7 +258,7 @@ The label and the room are stamped on every live picture and every recording, so
 
 ## 🔁 Updating later
 
-The easiest way is the **Update the server** button in the admin panel at `/admin`. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. The panel shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
+The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. The page shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
 
 The button works after the install script has been run once with this version. It is a one-time step, because the script sets up the permission the button needs:
 
@@ -277,9 +277,9 @@ For the phones, install the newest APK over the old one. Your pairing stays in p
 ## 🛠️ Trouble?
 
 <details>
-<summary><b>The admin panel does not open</b></summary>
+<summary><b>The viewer does not open</b></summary>
 
-- Check that the server is on and that the address and port are right, for example `http://192.168.1.50:8000/admin`.
+- Check that the server is on and that the address and port are right, for example `http://192.168.1.50:8000/`.
 - Check that your device is on the same Wi-Fi network as the server.
 - On the server, check that the service is running:
 
@@ -292,7 +292,7 @@ For the phones, install the newest APK over the old one. Your pairing stays in p
 <details>
 <summary><b>The phone says "Server unreachable"</b></summary>
 
-- The server must be on and reachable from the phone's network. Test by opening the admin panel address in the phone's browser.
+- The server must be on and reachable from the phone's network. Test by opening the viewer address in the phone's browser.
 - If the phone says "Server refused the change (HTTP …)", the server is older than the app. Run the install script again on the server, as described in *Updating later*.
 
 </details>
@@ -300,7 +300,7 @@ For the phones, install the newest APK over the old one. Your pairing stays in p
 <details>
 <summary><b>The pairing code does not work</b></summary>
 
-Pairing codes expire after 10 minutes, and each one works once. Create a new code in the admin panel and try again.
+Pairing codes expire after 10 minutes, and each one works once. Create a new code in **Settings**, then **Cameras and rooms**, and try again.
 
 If the phone says **too many failed attempts**, wait a few minutes before you try again.
 
@@ -323,7 +323,7 @@ Power the computer on by hand. The service starts at boot, and the phones resume
 <details>
 <summary><b>I forgot the admin password</b></summary>
 
-The admin panel has no password reset yet. Keep the password written down, in a safe place.
+There is no reset for a forgotten admin password yet. Keep the password written down, in a safe place.
 
 </details>
 
