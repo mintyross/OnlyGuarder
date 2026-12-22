@@ -15,6 +15,19 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
+## 2026-12-22, viewer redesign slices 4 to 7 (commit 4c7aace)
+
+Done: slice 4 notifications (`notifications` and `camera_online_state` tables, offline/online watcher with a startup grace period, `/notifications`, `/notifications/seen`, `PUT /admin/alerts-mode`, bell and panel in `viewer/index.html`; Home turns off push while notifications keep recording).
+Done: slice 5 dashboard (`GET /stats?day_start=` with admin-only storage forecast, `#/dashboard` as the default route, statistic cards, 24-hour motion strips, recent incident tiles, notifications column, Home/Away switch, dashboard-only polling).
+Done: slice 6 protect and download (`segments.protected` with migration, `PUT /admin/guards/{id}/protect`, quota skips protected segments while counting their size, `?download=1`, Keep and Download buttons).
+Done: slice 7 Guard peak frame (`EventPictureQueue`, `MotionEventTracker` active event and peak accessors, JPEG encoding in `SnapshotSender`, upload on the heartbeat loop through `ServerClient.sendEventPicture`, `EventPictureQueueTest`).
+Done: server tests in `test_notifications.py`, `test_stats.py` and `test_protect.py` with group filtering and admin-only rules; `/layout` refresh key now includes `last_event_at`.
+Verified: server suite 178 passing, 3 skipped (`--ignore=tests/test_update.py`); viewer and admin scripts pass `node --check`; pure JVM Guard JUnit 42 passing.
+Not verified: the Android app was not compiled or run in the sandbox (no Android SDK or device test on the Poco); `tests/test_update.py` and the 3 real-`ffmpeg` tests in `tests/test_footage.py` could not run on Windows without Linux `bash` and `ffmpeg`; the viewer was not visually inspected in Chromium/Playwright.
+Pending: device test of Guard peak-frame capture and upload on the Poco; full server suite on Linux; browser QA of `#/dashboard`, bell and pop-up buttons; Notion Roadmap update; `README.md` still describes the old admin panel (needs the owner's approval).
+Next step: run the full suite on Linux, test the Guard on the Poco, and visually check the dashboard and notifications in a browser.
+Open question: the eight proposed defaults in `docs/UI_SCOPE.md` section 9 still await confirmation.
+
 ## 2026-12-22, viewer shell, slice 1 (commit 7cf1b08)
 
 Done: sidebar and bottom bar; hash routes with queries; Cameras page; one page per camera with live picture, controls, events and footage; gesture menu and room pages removed.
