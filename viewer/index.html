@@ -84,12 +84,20 @@
   .badge::before { content: "● "; color: var(--offline); }
   .badge.live::before { color: var(--live); }
 
-  button, .btn, input, select { font: inherit; font-size: .92rem; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 8px 12px; }
-  button, .btn { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; text-decoration: none; display: inline-block; }
-  button.secondary, .btn.secondary { background: var(--secondary); border-color: var(--secondary); }
-  button.danger { background: #8e2b2b; border-color: #8e2b2b; }
-  button.small { padding: 4px 9px; font-size: .84rem; }
-  button:disabled { opacity: .5; cursor: default; }
+  /* Unified button system */
+  button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; border-radius: 7px; font: inherit; font-size: .92rem; font-weight: 500; cursor: pointer; border: 1px solid transparent; transition: background-color 0.2s, border-color 0.2s; }
+  .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-primary:hover { filter: brightness(1.1); }
+  .btn-secondary { background: var(--secondary); color: var(--text); border-color: var(--line); }
+  .btn-secondary:hover { background: var(--line); }
+  .btn-danger { background: #8e2b2b; color: #fff; border-color: #8e2b2b; }
+  .btn-danger:hover { filter: brightness(1.1); }
+  .btn-small { padding: 4px 10px; font-size: .84rem; }
+  button:disabled, .btn:disabled { opacity: .5; cursor: default; }
+
+  /* Keep existing basic styling for inputs and selects */
+  input, select { font: inherit; font-size: .92rem; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 8px 12px; }
+
   input[type="text"], input[type="password"], input[type="url"], input[type="number"], input[type="date"], select { width: 100%; }
   input[type="checkbox"] { width: auto; }
   label { display: block; font-size: .85rem; color: var(--muted); }
@@ -365,12 +373,12 @@
 <body>
 <header class="topbar">
   <span class="brand">OnlyGuarder</span>
-  <button type="button" id="settings-back" class="settings-back" hidden aria-label="Back to settings sections">
+  <button type="button" id="settings-back" class="btn btn-secondary settings-back" hidden aria-label="Back to settings sections">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
   </button>
   <h1 id="topbar-title" class="page-title" hidden></h1>
   <span class="topbar-spacer"></span>
-  <button type="button" id="bell" class="bell" hidden aria-label="Notifications" title="Notifications">
+  <button type="button" id="bell" class="btn btn-secondary bell" hidden aria-label="Notifications" title="Notifications">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 10-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9z"/><path d="M10 21h4"/></svg>
     <span id="bell-count" class="bell-count" hidden></span>
   </button>
@@ -394,7 +402,7 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
     <span>Settings</span>
   </a>
-  <button type="button" id="logout">
+  <button type="button" id="logout" class="btn btn-secondary">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 012 2v12a2 2 0 01-2 2h-4M10 8l-4 4 4 4M6 12h10"/></svg>
     <span>Log out</span>
   </button>
@@ -405,7 +413,7 @@
 </main>
 <div class="session-prompt" id="session" hidden role="status" aria-live="polite">
   <span id="session-text"></span>
-  <button class="secondary small" id="extend">Extend</button>
+  <button class="btn btn-secondary btn-small" id="extend">Extend</button>
 </div>
 
 <script>
@@ -462,7 +470,8 @@ function svgEl(tag, attrs) {
 }
 
 function button(text, className, onClick) {
-  const node = el("button", className || "", text);
+  const classes = (className || "").split(" ").map(c => c === "secondary" ? "btn-secondary" : c === "danger" ? "btn-danger" : c === "small" ? "btn-small" : c).join(" ");
+  const node = el("button", "btn " + (classes.includes("btn-") ? classes : "btn-primary " + classes), text);
   node.type = "button";
   node.addEventListener("click", onClick);
   return node;
