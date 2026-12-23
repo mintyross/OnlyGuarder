@@ -245,6 +245,8 @@
   .settings-section-row .settings-section-summary { font-size: .84rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .settings-heading h2 { font-size: 1.22rem; }
   .settings-desc { margin: 4px 0 0; color: var(--muted); font-size: .92rem; }
+  /* Sections (Paired phones, Rooms, Pair a phone and the rest) are separate tiles with space between them */
+  .settings { display: grid; gap: 18px; min-width: 0; }
   .settings-group { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 14px; min-width: 0; }
   .settings-group h3 { font-size: 1rem; margin: 0; }
   .settings-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
@@ -285,6 +287,8 @@
   .settings-shell button.primary, .settings-dialog button.primary { background: var(--settings-primary); border-color: var(--settings-primary); }
   .settings-shell button, .settings-dialog button { min-height: 44px; }
   .settings-group .row { gap: 10px; }
+  /* Dialog rows stack their label above the control, since a dialog is too narrow for two columns */
+  .settings-dialog .settings-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .is-busy { position: relative; padding-left: 34px !important; pointer-events: none; }
   .is-busy::after { content: ""; position: absolute; left: 12px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .4); border-top-color: #fff; animation: settings-spin .7s linear infinite; }
   @keyframes settings-spin { to { transform: rotate(360deg); } }
@@ -302,7 +306,7 @@
   .settings-dots { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 8px; color: var(--text); flex: 0 0 auto; }
   .settings-dots:hover { background: var(--secondary); }
   .settings-dots svg { width: 20px; height: 20px; fill: currentColor; }
-  .settings-menu { position: absolute; z-index: 15; top: calc(100% + 4px); right: 0; min-width: 180px; max-width: min(220px, calc(100vw - 32px)); display: grid; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
+  .settings-menu { position: fixed; z-index: 40; top: 0; left: 0; min-width: 180px; max-width: min(220px, calc(100vw - 32px)); display: grid; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
   .settings-menu button { text-align: left; background: none; border: 0; border-radius: 6px; color: var(--text); font-size: .9rem; }
   .settings-menu button:hover { background: var(--secondary); }
   .settings-menu button.danger { background: none; border-color: transparent; color: var(--alert); }
@@ -2050,17 +2054,25 @@ let settingsDirty = false;
 let settingsLeaveAllowed = false;
 let settingsSay = (text, ok = false) => setStatus(text, !ok);
 
+// Only one row menu is open at a time. While open it sits in the body, so a scrolling table cannot clip it.
+let settingsOpenMenu = null;
+
 function closeSettingsMenus() {
-  for (const menu of document.querySelectorAll(".settings-menu:not([hidden])")) {
-    menu.hidden = true;
-    const trigger = menu.parentElement.querySelector(".settings-dots");
-    if (trigger) trigger.setAttribute("aria-expanded", "false");
-  }
+  if (!settingsOpenMenu) return;
+  const { menu, btn, wrap } = settingsOpenMenu;
+  settingsOpenMenu = null;
+  menu.hidden = true;
+  btn.setAttribute("aria-expanded", "false");
+  wrap.append(menu);
 }
 
 document.addEventListener("click", (event) => {
-  if (!event.target.closest(".settings-overflow")) closeSettingsMenus();
+  if (!event.target.closest(".settings-overflow, .settings-menu")) closeSettingsMenus();
 });
+
+// Scrolling or resizing moves the trigger, so an open menu follows it
+document.addEventListener("scroll", () => { if (settingsOpenMenu) settingsOpenMenu.place(); }, true);
+window.addEventListener("resize", () => { if (settingsOpenMenu) settingsOpenMenu.place(); });
 
 window.addEventListener("beforeunload", (event) => {
   if (settingsDirty && !settingsLeaveAllowed) {
@@ -2282,7 +2294,8 @@ function settingsChoiceRow(labelText, help, options, value, onChange, id) {
   if (help) text.append(el("p", "settings-help", help));
 
   const fieldset = el("fieldset", "settings-radio");
-  fieldset.append(el("legend", "", labelText));
+  // The visible label is the row's text, so the legend is kept only for screen readers
+  fieldset.append(el("legend", "settings-sr-only", labelText));
   const radios = [];
   for (const [val, label] of Object.entries(options)) {
     const item = el("label");
@@ -2331,25 +2344,19 @@ function settingsOverflow(label, items) {
   const menu = el("div", "settings-menu");
   menu.setAttribute("role", "menu");
   menu.hidden = true;
-  const placeMenu = () => {
-    menu.style.left = "";
-    menu.style.right = "0";
-    const rect = menu.getBoundingClientRect();
+  // Places the fixed menu under its trigger, above it when there is no room below, and inside the viewport
+  const place = () => {
     const pad = 8;
-    if (rect.right > window.innerWidth - pad) {
-      const shift = rect.right - (window.innerWidth - pad);
-      menu.style.right = `${-shift}px`;
-    }
-    const rect2 = menu.getBoundingClientRect();
-    if (rect2.left < pad) {
-      menu.style.right = "auto";
-      menu.style.left = `${pad - wrap.getBoundingClientRect().left}px`;
-    }
+    const box = btn.getBoundingClientRect();
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const left = Math.min(Math.max(box.right - width, pad), window.innerWidth - width - pad);
+    let top = box.bottom + 4;
+    if (top + height > window.innerHeight - pad && box.top - 4 - height >= pad) top = box.top - 4 - height;
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
   };
-  const close = () => {
-    menu.hidden = true;
-    btn.setAttribute("aria-expanded", "false");
-  };
+  const close = () => closeSettingsMenus();
   for (const item of items) {
     const choice = button(item.label, item.danger ? "danger" : "", () => {
       close();
@@ -2363,13 +2370,14 @@ function settingsOverflow(label, items) {
     event.stopPropagation();
     const opening = menu.hidden;
     closeSettingsMenus();
-    menu.hidden = !opening;
-    btn.setAttribute("aria-expanded", String(opening));
-    if (opening) {
-      placeMenu();
-      const first = menu.querySelector("button");
-      if (first) first.focus();
-    }
+    if (!opening) return;
+    document.body.append(menu);
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    settingsOpenMenu = { menu, btn, wrap, place };
+    place();
+    const first = menu.querySelector("button");
+    if (first) first.focus();
   });
   menu.addEventListener("keydown", (event) => {
     const choices = [...menu.querySelectorAll("button")];
@@ -3459,6 +3467,7 @@ function stopDashboard() {
 
 function renderPage() {
   if (!layout) return;
+  closeSettingsMenus();
   stopUpdateWatch();
   stopCameraPage();
   stopDashboard();
