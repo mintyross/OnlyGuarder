@@ -1,3 +1,14 @@
+## 2026-12-23, landscape preview fit (commit 4c65a91)
+
+Done: the Guard live preview now fits the frame in landscape. The 55% height cap added in ac16a10 is no longer used in landscape. In landscape the frame is the largest centred rectangle with the recording shape, computed by `PreviewFit` (guard/app/src/main/java/dev/onlyguarder/guard/PreviewFit.kt). The controls sit in a scrollable panel beside the preview. Portrait keeps its stacked layout and sizing formula. Rotation only changes layout params (the manifest already handles orientation), so the preview stream is not restarted.
+Verified: pure JVM Guard tests 49 passing, including 7 new in PreviewFitTest (16:9 and 4:3 in landscape and portrait areas, containment and ratio, empty input). MainActivity.kt parses without syntax errors.
+Not verified: the Android app was not compiled (no Android SDK here), so type errors are possible; no device test on the Poco; the report that controls could not be reached in landscape is not explained by the code, because the old layout already had a ScrollView.
+Pending: Poco device test: landscape should fill the screen with the whole frame visible and the controls should scroll; rotate back and confirm portrait is unchanged; confirm the preview stays live through rotation. Notion Roadmap not updated.
+Next step: run the Poco test. If the frame or the controls are wrong, send a screenshot and the logcat lines for SegmentRecorder.
+Open question: none.
+
+---
+
 ## 2026-12-23, overlay time and Guard preview buffer (commit 0d6c9ab)
 
 Done: motion-clip overlay advances per frame from the clip start (drawtext pts localtime expression); committed earlier as cba3dc3 and checked in this session.
