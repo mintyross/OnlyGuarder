@@ -15,6 +15,7 @@
     --text: #e8ebf0;
     --muted: #98a2ae;
     --accent: #3b7de0;
+    --settings-primary: #2f6fc8;
     --secondary: #2a323d;
     --live: #43a047;
     --offline: #7d8590;
@@ -223,8 +224,111 @@
     .gauge .value, .meter .fill, .compare .bar, .motion-row .strip .fill { transition: none; }
   }
 
+  /* Settings: navigation, rows, switches, dialogs and responsive lists */
+  .settings-back { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 8px; color: var(--text); }
+  .settings-back:hover { background: var(--secondary); }
+  .settings-back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .settings-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .settings-shell { display: grid; gap: 18px; width: 100%; min-width: 0; }
+  .settings-shell :focus-visible, .settings-dialog :focus-visible, .settings-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .settings-nav ul, .settings-section-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .settings-nav a, .settings-section-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 12px; border-radius: 8px; border: 1px solid transparent; color: var(--text); text-decoration: none; }
+  .settings-nav a:hover, .settings-section-row:hover { background: var(--secondary); }
+  .settings-nav a[aria-current="page"] { background: var(--secondary); border-color: var(--line); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+  .settings-nav svg, .settings-chevron { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .settings-section-row { border: 1px solid var(--line); background: var(--surface); }
+  .settings-section-row .settings-section-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .settings-section-row .settings-section-name { font-weight: 600; }
+  .settings-section-row .settings-section-summary { font-size: .84rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .settings-heading h2 { font-size: 1.22rem; }
+  .settings-desc { margin: 4px 0 0; color: var(--muted); font-size: .92rem; }
+  .settings-group { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 14px; min-width: 0; }
+  .settings-group h3 { font-size: 1rem; margin: 0; }
+  .settings-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  .settings-row { display: grid; gap: 8px; min-width: 0; }
+  .settings-row + .settings-row { border-top: 1px solid var(--line); padding-top: 14px; }
+  .settings-label { display: block; font-size: .95rem; color: var(--text); font-weight: 500; }
+  .settings-help { margin: 4px 0 0; color: var(--muted); font-size: .85rem; line-height: 1.35; }
+  .settings-error { margin: 4px 0 0; color: var(--alert); font-size: .85rem; }
+  .settings-control { min-width: 0; width: 100%; }
+  .settings-control input, .settings-control select { width: 100%; min-height: 44px; }
+  .settings-input-unit { display: flex; align-items: center; gap: 8px; }
+  .settings-input-unit input { flex: 1; min-width: 0; }
+  .settings-unit { color: var(--muted); font-size: .88rem; flex: 0 0 auto; }
+  input.settings-invalid, select.settings-invalid { border-color: var(--alert); }
+  .settings-switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; min-width: 44px; cursor: pointer; color: var(--text); font-size: .9rem; }
+  .settings-switch input[type="checkbox"] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .settings-switch-track { position: relative; width: 46px; height: 26px; flex: 0 0 auto; border-radius: 13px; background: var(--secondary); border: 1px solid var(--line); }
+  .settings-switch-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); }
+  .settings-switch input:checked + .settings-switch-track { background: var(--settings-primary); border-color: var(--settings-primary); }
+  .settings-switch input:checked + .settings-switch-track::after { transform: translateX(20px); background: #fff; }
+  .settings-switch input:focus-visible + .settings-switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .settings-switch-state { font-weight: 600; min-width: 26px; }
+  .settings-radio { border: 0; margin: 0; padding: 0; display: grid; gap: 2px; min-width: 0; }
+  .settings-radio legend { padding: 0 0 4px; font-size: .95rem; color: var(--text); font-weight: 500; }
+  .settings-radio label { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--text); font-size: .92rem; cursor: pointer; }
+  .settings-radio input { width: 18px; height: 18px; flex: 0 0 auto; }
+  .settings-choices .settings-radio { display: none; }
+  .settings-choices .settings-choice-select { display: grid; gap: 4px; }
+  .settings-choice-select label { font-size: .95rem; color: var(--text); font-weight: 500; }
+  .settings-checks { display: grid; gap: 2px; }
+  .settings-checks label { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--text); font-size: .92rem; cursor: pointer; }
+  .settings-checks input { width: 18px; height: 18px; flex: 0 0 auto; }
+  .settings-usage { display: grid; gap: 6px; }
+  .settings-usage-line { display: flex; justify-content: space-between; gap: 10px; font-size: .9rem; }
+  .settings-usage-line span:last-child { color: var(--muted); }
+  .settings-savebar { position: sticky; bottom: 0; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 -6px 20px rgba(0, 0, 0, .35); }
+  .settings-savebar .settings-unsaved { margin-right: auto; font-size: .9rem; color: var(--text); }
+  .settings-shell button.primary, .settings-dialog button.primary { background: var(--settings-primary); border-color: var(--settings-primary); }
+  .settings-shell button, .settings-dialog button { min-height: 44px; }
+  .settings-group .row { gap: 10px; }
+  .is-busy { position: relative; padding-left: 34px !important; pointer-events: none; }
+  .is-busy::after { content: ""; position: absolute; left: 12px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .4); border-top-color: #fff; animation: settings-spin .7s linear infinite; }
+  @keyframes settings-spin { to { transform: rotate(360deg); } }
+  .settings-cards { display: grid; gap: 10px; }
+  .settings-card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 56px 12px 12px; display: grid; gap: 4px; }
+  .settings-card-title { font-weight: 600; }
+  .settings-card-meta { font-size: .85rem; color: var(--muted); }
+  .settings-table-wrap { width: 100%; overflow-x: auto; }
+  .settings-table th, .settings-table td { padding: 10px 8px; }
+  .settings-table .settings-actions-head, .settings-actions-cell { width: 56px; text-align: right; }
+  .settings-overflow { position: relative; display: inline-block; }
+  .settings-dots { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 8px; color: var(--text); }
+  .settings-dots:hover { background: var(--secondary); }
+  .settings-dots svg { width: 20px; height: 20px; fill: currentColor; }
+  .settings-menu { position: absolute; z-index: 15; top: calc(100% + 4px); right: 0; min-width: 180px; max-width: min(220px, calc(100vw - 32px)); display: grid; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
+  .settings-menu button { text-align: left; background: none; border: 0; border-radius: 6px; color: var(--text); font-size: .9rem; }
+  .settings-menu button:hover { background: var(--secondary); }
+  .settings-menu button.danger { background: none; border-color: transparent; color: var(--alert); }
+  .settings-menu button.danger:hover { background: rgba(142, 43, 43, .28); }
+  .settings-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .7); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .settings-dialog { width: min(100%, 480px); max-height: calc(100vh - 32px); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; gap: 14px; }
+  .settings-dialog h2 { font-size: 1.15rem; margin: 0; }
+  .settings-dialog-body { display: grid; gap: 14px; }
+  .settings-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+  .settings-dialog .settings-error { margin: 0; }
+  .settings-status-card { display: grid; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .settings-status-top { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 1rem; }
+  .settings-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--offline); flex: 0 0 auto; }
+  .settings-dot.online { background: var(--live); }
+  .settings-status-meta { display: grid; gap: 4px; color: var(--muted); font-size: .88rem; }
+  .settings-code-panel { background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 8px; }
+  .settings-code-panel .code { margin: 0; font-size: 1.6rem; }
+  .settings-password-panel { display: grid; gap: 8px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .settings-password-value { font-family: monospace; font-size: 1.05rem; word-break: break-all; color: var(--text); }
+
+  @media (max-width: 899px) {
+    .settings-nav { display: none; }
+  }
+
   /* Laptop and desktop screens: wider content, more columns, larger player */
   @media (min-width: 900px) {
+    .settings-shell { grid-template-columns: 220px minmax(0, 1fr); align-items: start; gap: 24px; }
+    .settings-nav { position: sticky; top: 76px; }
+    .settings-row { grid-template-columns: minmax(0, 1fr) minmax(220px, 380px); align-items: start; gap: 20px; }
+    .settings-row .settings-control { justify-self: end; }
+    .settings-choices .settings-radio { display: grid; }
+    .settings-choices .settings-choice-select { display: none; }
     body.signed-in { padding-left: 204px; }
     body.signed-in .topbar .brand { display: none; }
     .nav { top: 0; right: auto; width: 204px; flex-direction: column; border-top: 0; border-right: 1px solid var(--line); padding: 0 12px 12px; }
@@ -251,6 +355,9 @@
 <body>
 <header class="topbar">
   <span class="brand">OnlyGuarder</span>
+  <button type="button" id="settings-back" class="settings-back" hidden aria-label="Back to settings sections">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+  </button>
   <h1 id="topbar-title" class="page-title" hidden></h1>
   <span class="topbar-spacer"></span>
   <button type="button" id="bell" class="bell" hidden aria-label="Notifications" title="Notifications">
@@ -355,6 +462,29 @@ function option(value, text) {
   const node = el("option", "", text);
   node.value = value;
   return node;
+}
+
+function field(labelText, input) {
+  const box = el("label", "field");
+  box.append(el("span", "", labelText), input);
+  return box;
+}
+
+function textInput(type, value, placeholder) {
+  const input = el("input");
+  input.type = type;
+  input.value = value;
+  if (placeholder) input.placeholder = placeholder;
+  return input;
+}
+
+function checkbox(text, checked) {
+  const label = el("label", "check");
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  label.append(input, " " + text);
+  return { label, input };
 }
 
 function setStatus(text, isAlert = false) {
@@ -1883,264 +2013,447 @@ async function sendControl(guard, body, state, doneText) {
 
 // Settings: every admin tool in one place
 
-function renderSettings(section) {
-  /* Removed individual H1s as now in topbar */
-  if (!isAdmin()) {
-    view.append(el("p", "muted", "Only admin users can open this page."));
+const SETTINGS_SECTION_INFO = {
+  storage: {
+    label: "Storage and alerts",
+    summary: "Quota, usage, ntfy and Telegram alerts",
+    description: "Set the recording limit and choose where alerts are sent.",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
+  },
+  cameras: {
+    label: "Cameras and rooms",
+    summary: "Paired phones, rooms and pairing codes",
+    description: "Manage paired phones, room assignments and pairing codes.",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>',
+  },
+  accounts: {
+    label: "Accounts and groups",
+    summary: "Viewer accounts, roles and room access",
+    description: "Manage who can watch and which rooms each group can see.",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 11a3 3 0 100-6M18 20c0-2.4-1-4.5-2.6-5.8"/></svg>',
+  },
+  server: {
+    label: "Server",
+    summary: "Status, version, updates and session",
+    description: "Check server status, install updates and manage your session.",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
+  },
+};
+
+let settingsDirty = false;
+let settingsLeaveAllowed = false;
+let settingsSay = (text, ok = false) => setStatus(text, !ok);
+
+function closeSettingsMenus() {
+  for (const menu of document.querySelectorAll(".settings-menu:not([hidden])")) {
+    menu.hidden = true;
+    const trigger = menu.parentElement.querySelector(".settings-dots");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+  }
+}
+
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".settings-overflow")) closeSettingsMenus();
+});
+
+window.addEventListener("beforeunload", (event) => {
+  if (settingsDirty && !settingsLeaveAllowed) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+
+function settingsAskLeave(action) {
+  if (!settingsDirty || settingsLeaveAllowed) {
+    action();
     return;
   }
-  const tabs = el("div", "toolbar");
-  for (const [id, label] of Object.entries(SETTINGS_SECTIONS)) {
-    const tab = el("a", id === section ? "btn" : "btn secondary", label);
-    tab.href = `#/settings/${id}`;
-    tabs.append(tab);
-  }
-  const note = el("div", "status", "");
-  note.setAttribute("role", "status");
-  const box = el("div", "settings", "Loading…");
-  view.append(tabs, note, box);
-
-  const token = renderToken;
-  const say = (text, ok = false) => { note.textContent = text; note.className = ok ? "status" : "status alert"; };
-  const report = (error) => say(error.message);
-  const draw = { storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, server: settingsServer }[section];
-  draw(box, say, token).catch((error) => { if (token === renderToken) report(error); });
+  settingsDialog({
+    title: "Discard unsaved changes?",
+    body: el("p", "settings-help", "You have unsaved changes. Leaving this section will discard them."),
+    actions: [
+      { label: "Stay", className: "secondary", action: (dialog) => dialog.close() },
+      {
+        label: "Leave without saving",
+        className: "danger",
+        action: (dialog) => {
+          settingsLeaveAllowed = true;
+          dialog.close();
+          action();
+        },
+      },
+    ],
+  });
 }
 
-function field(label, input) {
-  const box = el("label", "field");
-  box.append(el("span", "", label), input);
-  return box;
+document.addEventListener("click", (event) => {
+  if (!settingsDirty || settingsLeaveAllowed) return;
+  const link = event.target.closest("a[href^='#']");
+  if (!link || link.getAttribute("href") === location.hash) return;
+  event.preventDefault();
+  event.stopPropagation();
+  settingsAskLeave(() => { location.hash = link.getAttribute("href"); });
+}, true);
+
+function settingsWithBusy(btn, action) {
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  btn.classList.add("is-busy");
+  return Promise.resolve().then(action).finally(() => {
+    btn.disabled = false;
+    btn.removeAttribute("aria-busy");
+    btn.classList.remove("is-busy");
+  });
 }
 
-function textInput(type, value, placeholder) {
-  const input = el("input");
-  input.type = type;
-  input.value = value;
-  if (placeholder) input.placeholder = placeholder;
-  return input;
+function settingsDialog({ title, body, actions = [] }) {
+  const previous = document.activeElement;
+  const backdrop = el("div", "settings-backdrop");
+  const panel = el("section", "settings-dialog");
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  const heading = el("h2", "", title);
+  heading.id = "settings-dialog-title";
+  panel.setAttribute("aria-labelledby", heading.id);
+  const bodyBox = el("div", "settings-dialog-body");
+  if (body) bodyBox.append(body);
+  const errorLine = el("p", "settings-error", "");
+  errorLine.hidden = true;
+  bodyBox.append(errorLine);
+  const actionsBox = el("div", "settings-dialog-actions");
+  panel.append(heading, bodyBox, actionsBox);
+  backdrop.append(panel);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) handle.close();
+  });
+
+  const focusables = () => [...panel.querySelectorAll("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href]")]
+    .filter((node) => node.getClientRects().length > 0);
+  const handle = {
+    panel,
+    close() {
+      document.removeEventListener("keydown", onKey, true);
+      backdrop.remove();
+      if (previous && previous.isConnected) previous.focus();
+    },
+    error(text) {
+      errorLine.textContent = text || "";
+      errorLine.hidden = !text;
+    },
+    setBody(node) {
+      bodyBox.textContent = "";
+      if (node) bodyBox.append(node);
+      bodyBox.append(errorLine);
+    },
+    setActions(list) {
+      actionsBox.textContent = "";
+      for (const item of list) {
+        if (item instanceof HTMLElement) {
+          actionsBox.append(item);
+          continue;
+        }
+        const btn = button(item.label, item.className || "secondary", () => {
+          handle.error("");
+          settingsWithBusy(btn, () => item.action(handle)).catch((error) => handle.error(error.message));
+        });
+        actionsBox.append(btn);
+      }
+    },
+  };
+  const onKey = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      handle.close();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const list = focusables();
+    if (list.length === 0) {
+      event.preventDefault();
+      panel.focus();
+      return;
+    }
+    const first = list[0];
+    const last = list[list.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    } else if (!panel.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+  document.addEventListener("keydown", onKey, true);
+  handle.setActions(actions);
+  document.body.append(backdrop);
+  const firstFocus = panel.querySelector("input, select, button");
+  if (firstFocus) firstFocus.focus();
+  else panel.focus();
+  return handle;
 }
 
-function checkbox(text, checked) {
-  const label = el("label", "check");
+function settingsConfirm({ title, message, confirmLabel = "Delete", danger = true, onConfirm }) {
+  return settingsDialog({
+    title,
+    body: el("p", "settings-help", message),
+    actions: [
+      { label: "Cancel", className: "secondary", action: (dialog) => dialog.close() },
+      {
+        label: confirmLabel,
+        className: danger ? "danger" : "primary",
+        action: async (dialog) => {
+          await onConfirm();
+          dialog.close();
+        },
+      },
+    ],
+  });
+}
+
+function settingsSwitch(text, checked, apply, report = settingsSay) {
+  const label = el("label", "settings-switch");
   const input = el("input");
   input.type = "checkbox";
   input.checked = checked;
-  label.append(input, " " + text);
-  return { label, input };
-}
-
-async function settingsStorage(box, say, token) {
-  const settings = await api("GET", "/admin/settings");
-  if (token !== renderToken) return;
-  box.textContent = "";
-  const quota = textInput("number", settings.quota_bytes === null ? "" : String(settings.quota_bytes / 1e9));
-  quota.min = "0";
-  quota.step = "0.1";
-  const ntfy = textInput("url", settings.ntfy_url, "https://ntfy.example.net/onlyguarder");
-  const score = textInput("number", String(settings.alert_min_score));
-  score.min = "0";
-  score.max = "1";
-  score.step = "0.05";
-  const incidentGap = textInput("number", String(settings.incident_gap_seconds));
-  incidentGap.min = "0";
-  incidentGap.max = "3600";
-  incidentGap.step = "1";
-  const chat = textInput("text", settings.telegram_chat_id, "123456789");
-  chat.inputMode = "numeric";
-  const tokenInput = textInput("password", "");
-  tokenInput.autocomplete = "off";
-  const clear = checkbox("Remove the saved bot token", false);
-  const save = button("Save", "", async () => {
-    const quotaText = quota.value.trim();
-    const body = {
-      quota_bytes: quotaText === "" ? null : Math.round(Number(quotaText) * 1e9),
-      ntfy_url: ntfy.value.trim(),
-      alert_min_score: Number(score.value),
-      incident_gap_seconds: Math.max(0, Math.round(Number(incidentGap.value))),
-      telegram_chat_id: chat.value.trim(),
-    };
-    // The token is only sent when a new one is typed or removal is ticked, so the saved one is otherwise kept
-    if (clear.input.checked) body.telegram_bot_token = "";
-    else if (tokenInput.value.trim() !== "") body.telegram_bot_token = tokenInput.value.trim();
+  input.setAttribute("role", "switch");
+  input.setAttribute("aria-checked", String(checked));
+  const track = el("span", "settings-switch-track");
+  const state = el("span", "settings-switch-state", checked ? "On" : "Off");
+  label.append(input, track, state, el("span", "", text));
+  input.addEventListener("change", async () => {
+    const next = input.checked;
+    input.disabled = true;
+    input.setAttribute("aria-busy", "true");
+    input.setAttribute("aria-checked", String(next));
+    state.textContent = next ? "On" : "Off";
     try {
-      await api("PUT", "/admin/settings", body);
-      await settingsStorage(box, say, token);
-      say("Saved.", true);
+      await apply(next);
+      report("Saved.", true);
     } catch (error) {
-      say(error.message);
+      input.checked = !next;
+      input.setAttribute("aria-checked", String(!next));
+      state.textContent = next ? "Off" : "On";
+      report(error.message);
+    } finally {
+      input.disabled = false;
+      input.removeAttribute("aria-busy");
     }
   });
-  const actions = el("div", "toolbar");
-  actions.append(save);
-  const panel = el("section", "panel form");
-  panel.append(
-    el("h2", "", "Storage and alerts"),
-    field("Storage limit in GB (empty means no limit)", quota),
-    el("p", "muted", `Used: ${(settings.used_bytes / 1e9).toFixed(2)} GB`),
-    field("Push alerts: ntfy topic address (empty turns alerts off)", ntfy),
-    field("Alert from motion score (0 to 1)", score),
-    field("Incident gap in seconds (closer events are grouped)", incidentGap),
-    field("Telegram chat id (used when ntfy is off or fails; empty turns it off)", chat),
-    field("Telegram bot token (type a new one to replace the saved one)", tokenInput),
-    el("p", "muted", settings.telegram_bot_token_set ? "A bot token is saved." : "No bot token saved."),
-    clear.label,
-    actions,
-  );
-  box.append(panel);
+  return { label, input, state };
 }
 
-async function settingsCameras(box, say, token) {
-  const [guards, rooms] = await Promise.all([api("GET", "/admin/guards"), api("GET", "/admin/rooms")]);
-  if (token !== renderToken) return;
-  box.textContent = "";
-  // Redraws the section after a change, then refreshes the layout the other pages are built from
-  const done = async (text) => {
-    await settingsCameras(box, say, token);
-    say(text, true);
-    await loadLayout();
+function settingsRow(labelText, help, control, forId = "") {
+  const row = el("div", "settings-row");
+  const text = el("div", "settings-row-text");
+  if (forId) {
+    const label = el("label", "settings-label", labelText);
+    label.htmlFor = forId;
+    text.append(label);
+  } else {
+    text.append(el("span", "settings-label", labelText));
+  }
+  if (help) text.append(el("p", "settings-help", help));
+  const holder = el("div", "settings-control");
+  holder.append(control);
+  row.append(text, holder);
+  return row;
+}
+
+function settingsSwitchRow(labelText, help, checked, apply, report = settingsSay) {
+  const sw = settingsSwitch(labelText, checked, apply, report);
+  sw.label.prepend(el("span", "settings-sr-only", labelText));
+  const row = settingsRow(labelText, help, sw.label);
+  return { row, ...sw };
+}
+
+function settingsChoiceRow(labelText, help, options, value, onChange, id) {
+  const row = el("div", "settings-row settings-choices");
+  const text = el("div", "settings-row-text");
+  text.append(el("span", "settings-label", labelText));
+  if (help) text.append(el("p", "settings-help", help));
+
+  const fieldset = el("fieldset", "settings-radio");
+  fieldset.append(el("legend", "", labelText));
+  const radios = [];
+  for (const [val, label] of Object.entries(options)) {
+    const item = el("label");
+    const radio = el("input");
+    radio.type = "radio";
+    radio.id = `${id}-radio-${val}`;
+    radio.name = id + "-radio";
+    radio.value = val;
+    radio.checked = val === value;
+    radio.addEventListener("change", () => {
+      if (radio.checked) {
+        select.value = val;
+        onChange(val);
+      }
+    });
+    item.append(radio, " " + label);
+    fieldset.append(item);
+    radios.push(radio);
+  }
+  const selectWrap = el("div", "settings-choice-select");
+  const selectLabel = el("label", "", labelText);
+  selectLabel.htmlFor = id;
+  const select = el("select");
+  select.id = id;
+  for (const [val, label] of Object.entries(options)) select.append(option(val, label));
+  select.value = value;
+  select.addEventListener("change", () => {
+    for (const radio of radios) radio.checked = radio.value === select.value;
+    onChange(select.value);
+  });
+  selectWrap.append(selectLabel, select);
+  const holder = el("div", "settings-control");
+  holder.append(fieldset, selectWrap);
+  row.append(text, holder);
+  return { row, fieldset, select, radios, value: () => select.value };
+}
+
+function settingsOverflow(label, items) {
+  const wrap = el("div", "settings-overflow");
+  const btn = el("button", "settings-dots");
+  btn.type = "button";
+  btn.setAttribute("aria-label", `More actions for ${label}`);
+  btn.setAttribute("aria-haspopup", "menu");
+  btn.setAttribute("aria-expanded", "false");
+  btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>';
+  const menu = el("div", "settings-menu");
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+  const close = () => {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
   };
+  for (const item of items) {
+    const choice = button(item.label, item.danger ? "danger" : "", () => {
+      close();
+      item.action();
+    });
+    choice.type = "button";
+    choice.setAttribute("role", "menuitem");
+    menu.append(choice);
+  }
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const opening = menu.hidden;
+    closeSettingsMenus();
+    menu.hidden = !opening;
+    btn.setAttribute("aria-expanded", String(opening));
+    if (opening) {
+      const first = menu.querySelector("button");
+      if (first) first.focus();
+    }
+  });
+  menu.addEventListener("keydown", (event) => {
+    const choices = [...menu.querySelectorAll("button")];
+    const at = choices.indexOf(document.activeElement);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      btn.focus();
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      choices[(at + 1) % choices.length].focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      choices[(at - 1 + choices.length) % choices.length].focus();
+    }
+  });
+  wrap.append(btn, menu);
+  return wrap;
+}
 
-  box.append(el("h2", "", "Cameras"));
-  if (guards.length === 0) box.append(el("p", "muted", "No phones paired yet. Create a pairing code below."));
-  const cards = el("div", "grid");
-  for (const guard of guards) cards.append(guardPanel(guard, rooms, say, done));
-  box.append(cards);
-
-  box.append(el("h2", "", "Rooms"));
-  const panel = el("section", "panel form");
-  const table = el("table");
+function settingsList(items, headers, phone) {
+  const container = el("div", phone ? "settings-cards" : "settings-table-wrap");
+  if (phone) {
+    for (const item of items) {
+      const card = el("article", "settings-card");
+      const main = el("div", "settings-card-main");
+      main.append(el("div", "settings-card-title", item.primary));
+      for (const line of item.meta || []) main.append(el("div", "settings-card-meta", line));
+      card.append(main, settingsOverflow(item.primary, item.menu));
+      container.append(card);
+    }
+    return container;
+  }
+  const table = el("table", "settings-table");
+  const head = el("thead");
+  const headRow = el("tr");
+  for (const header of headers) headRow.append(el("th", "", header));
+  headRow.append(el("th", "settings-actions-head", ""));
+  head.append(headRow);
+  table.append(head);
   const body = el("tbody");
-  for (const room of rooms) {
+  for (const item of items) {
     const row = el("tr");
-    const count = guards.filter((g) => g.room_id === room.id).length;
-    row.append(el("td", "", room.name), el("td", "muted", `${count} camera${count === 1 ? "" : "s"}`));
-    const actions = el("td");
-    actions.append(button("Remove", "danger small", async () => {
-      if (!confirm(`Remove the room "${room.name}"? Its cameras stay paired but lose the room.`)) return;
-      try { await api("DELETE", `/admin/rooms/${room.id}`); await done(`${room.name} removed.`); } catch (error) { say(error.message); }
-    }));
+    row.append(el("td", "", item.primary));
+    for (const cell of item.cells || []) row.append(el("td", "", cell));
+    const actions = el("td", "settings-actions-cell");
+    actions.append(settingsOverflow(item.primary, item.menu));
     row.append(actions);
     body.append(row);
   }
   table.append(body);
-  if (rooms.length === 0) panel.append(el("p", "muted", "No rooms yet."));
-  else panel.append(table);
-  const roomName = textInput("text", "", "New room name");
-  roomName.maxLength = 40;
-  const addRoom = el("div", "toolbar");
-  addRoom.append(roomName, button("Add room", "", async () => {
-    const name = roomName.value.trim();
-    try { await api("POST", "/admin/rooms", { name }); await done(`${name} added.`); } catch (error) { say(error.message); }
-  }));
-  panel.append(addRoom);
-  box.append(panel);
-
-  box.append(el("h2", "", "Pair a phone"));
-  const pairing = el("section", "panel form");
-  const guardId = textInput("text", `guard-${guards.length + 1}`);
-  const result = el("div");
-  const actions = el("div", "toolbar");
-  actions.append(button("Create pairing code", "", async () => {
-    const id = guardId.value.trim();
-    try {
-      const reply = await api("POST", "/admin/pairing-codes", { guard_id: id });
-      result.textContent = "";
-      result.append(
-        el("div", "", `Enter this code on the phone for ${id}:`),
-        el("div", "code", reply.code),
-        el("div", "muted", `Valid for ${Math.round(reply.expires_in_seconds / 60)} minutes, and only once.`),
-      );
-    } catch (error) {
-      say(error.message);
-    }
-  }));
-  pairing.append(field("Guard id, as typed on the phone", guardId), actions, result);
-  box.append(pairing);
+  container.append(table);
+  return container;
 }
 
-function guardPanel(guard, rooms, say, done) {
-  const panel = el("section", "panel");
-  const id = guard.guard_id;
-  const path = `/admin/guards/${encodeURIComponent(id)}`;
-  const facts = [
-    `Last seen: ${guard.last_seen ? timeText(guard.last_seen) : "never"}`,
-    `Battery: ${guard.battery === null ? "-" : `${guard.battery}%`}`,
-    `Queued: ${guard.queue_size === null ? "-" : guard.queue_size}`,
-    `Mode: ${guard.recording === null ? "-" : (guard.recording ? "Recording" : "Paused")}`,
-    `Phone: ${guard.moving === null ? "-" : (guard.moving ? "Moving" : "Still")}`,
-    `Last movement: ${guard.last_movement ? timeText(guard.last_movement) : "never"}`,
-  ];
-  const list = el("div", "facts muted");
-  for (const fact of facts) list.append(el("div", "", fact));
+function settingsIconMarkup(info) {
+  const span = el("span", "settings-icon");
+  span.innerHTML = info.icon;
+  return span;
+}
 
-  const label = textInput("text", guard.label || "", "Gate camera");
-  label.maxLength = 40;
-  const room = el("select");
-  room.append(option("", "Not in a room"));
-  for (const r of rooms) room.append(option(String(r.id), r.name));
-  room.value = guard.room_id === null ? "" : String(guard.room_id);
-  const general = checkbox("General view of its room", Boolean(guard.general_view));
-  const syncGeneral = () => {
-    general.input.disabled = room.value === "";
-    if (general.input.disabled) general.input.checked = false;
+function settingsHeading(info) {
+  const head = el("div", "settings-heading");
+  head.append(el("h2", "", info.label), el("p", "settings-desc", info.description));
+  return head;
+}
+
+function settingsGroup(title, actionButton = null) {
+  const group = el("section", "settings-group");
+  const head = el("div", "settings-group-head");
+  head.append(el("h3", "", title));
+  if (actionButton) head.append(actionButton);
+  group.append(head);
+  return group;
+}
+
+function settingsCopyText(text, btn) {
+  const done = () => {
+    btn.textContent = "Copied.";
+    setTimeout(() => { btn.textContent = "Copy"; }, 2000);
   };
-  room.addEventListener("change", syncGeneral);
-  syncGeneral();
-  const sensitivity = el("select");
-  for (const [value, text] of Object.entries(SENSITIVITY_LABELS)) sensitivity.append(option(value, text));
-  sensitivity.value = guard.motion_sensitivity;
-
-  const actions = el("div", "toolbar");
-  actions.append(
-    button("Save", "", async () => {
-      try {
-        await api("PUT", `${path}/setup`, {
-          label: label.value.trim(),
-          room_id: room.value === "" ? null : Number(room.value),
-          general_view: general.input.checked,
-        });
-        if (sensitivity.value !== guard.motion_sensitivity) {
-          await api("PUT", `${path}/sensitivity`, { motion_sensitivity: sensitivity.value });
-        }
-        await done(`${id} saved.`);
-      } catch (error) {
-        say(error.message);
-      }
-    }),
-    button("Remove", "danger", async () => {
-      // The phone is refused after removal, and its footage stays until the storage quota removes it
-      if (!confirm(`Remove ${id}? The phone will be disconnected. Its recorded footage stays until the storage limit removes it.`)) return;
-      try { await api("DELETE", path); await done(`${id} removed.`); } catch (error) { say(error.message); }
-    }),
-  );
-  panel.append(
-    el("h3", "", guard.label ? `${guard.label} (${id})` : id), list,
-    field("Name", label), field("Room", room), general.label, field("Motion sensitivity", sensitivity), actions,
-  );
-  return panel;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => settingsFallbackCopy(text, done, btn));
+  } else {
+    settingsFallbackCopy(text, done, btn);
+  }
 }
 
-async function settingsAccounts(box, say, token) {
-  const [rooms, users, groups] = await Promise.all([
-    api("GET", "/admin/rooms"),
-    api("GET", "/admin/users"),
-    api("GET", "/admin/groups"),
-  ]);
-  if (token !== renderToken) return;
-  box.textContent = "";
-  const usersBox = el("div", "scroll");
-  const groupsBox = el("div");
-  const reload = () => settingsAccounts(box, say, token);
-  const report = (error) => say(error.message);
-  drawUsers(usersBox, users, reload, report);
-  drawGroups(groupsBox, groups, rooms, users, reload, report);
-  box.append(
-    el("h2", "", "Viewer accounts"), usersBox,
-    el("h2", "", "Groups"),
-    el("p", "muted", "A group decides which rooms its members see. Viewers see only the rooms of their groups."),
-    groupsBox,
-  );
+function settingsFallbackCopy(text, done, btn) {
+  const temp = el("textarea");
+  temp.value = text;
+  temp.style.position = "fixed";
+  temp.style.opacity = "0";
+  document.body.append(temp);
+  temp.select();
+  const ok = document.execCommand("copy");
+  temp.remove();
+  if (ok) done();
+  else btn.textContent = "Copy failed";
+}
+
+function settingsRandomPassword() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&-_";
+  const bytes = new Uint32Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((n) => chars[n % chars.length]).join("");
 }
 
 function stopUpdateWatch() {
@@ -2148,182 +2461,947 @@ function stopUpdateWatch() {
   updateTimer = null;
 }
 
-async function settingsServer(box, say, token) {
-  box.textContent = "";
-  const update = el("section", "panel");
-  const installed = el("p", "muted", "");
-  const loading = el("div", "loading");
-  loading.hidden = true;
-  loading.append(el("div", "loading-bar"), el("span", "", "Updating. This can take a few minutes."));
-  const message = el("div", "status", "");
-  const logs = checkbox("Show logs", false);
-  const log = el("pre", "log");
-  log.hidden = true;
-
-  const load = async () => {
-    const includeLog = logs.input.checked;
-    const status = await api("GET", `/admin/update?logs=${includeLog}`);
-    if (token !== renderToken) return false;
-    installed.textContent = status.installed_commit
-      ? `Installed version: ${status.installed_commit.slice(0, 7)}`
-      : "Installed version: not recorded yet";
-    const running = status.state === "running";
-    loading.hidden = !running;
-    updateButton.disabled = running;
-    message.textContent = status.message || "";
-    message.className = status.state === "success" ? "status" : "status alert";
-    log.hidden = !includeLog;
-    if (includeLog) log.textContent = status.log || "No log yet.";
-    if (!running) stopUpdateWatch();
-    return running;
-  };
-  // The server restarts during an update, so a failed poll is shown and the next one tries again
-  const failed = (error) => { message.textContent = error.message; message.className = "status alert"; };
-  const watch = () => {
-    if (updateTimer === null && token === renderToken) updateTimer = setInterval(() => load().catch(failed), 3000);
-  };
-  const updateButton = button("Update server", "", async () => {
-    try {
-      await api("POST", "/admin/update");
-      message.textContent = "";
-      await load();
-      watch();
-    } catch (error) {
-      // The server records why the updater did not start, so its message is shown first
-      await load().catch(() => failed(error));
-    }
-  });
-  logs.input.addEventListener("change", () => load().catch(failed));
-  update.append(
-    el("h2", "", "Update the server"),
-    el("p", "muted", "Fetches the newest version from the repository, runs its tests, and restarts the server with it. If the new version does not start, the previous version is restored."),
-    installed, updateButton, loading, message, logs.label, log,
-  );
-
-  const session = el("section", "panel");
-  session.append(
-    el("h2", "", "Session"),
-    el("p", "muted", `Logged in as ${me.username}. The session ends at ${timeText(sessionEndsAt / 1000)}.`),
-    button("Log out", "secondary", logOut),
-  );
-  box.append(update, session);
-  if (await load()) watch();
+function syncSettingsBack() {
+  const detail = /^#\/settings\/[a-z]+/.test(location.hash);
+  $("settings-back").hidden = !(window.innerWidth < 900 && detail);
 }
 
-function drawUsers(box, users, reload, report) {
-  box.textContent = "";
-  const table = el("table");
-  const head = el("tr");
-  head.append(el("th", "", "Name"), el("th", "", "Role"), el("th", "", "Groups"), el("th", "", ""));
-  const thead = el("thead");
-  thead.append(head);
-  table.append(thead);
-  const body = el("tbody");
-  for (const user of users) {
-    const row = el("tr");
-    row.append(el("td", "", user.username));
-    row.append(el("td", "", user.is_admin ? "Admin" : "Viewer"));
-    row.append(el("td", "", user.groups.map((g) => g.name).join(", ") || "None"));
-    const actions = el("td", "row");
-    actions.append(button(user.is_admin ? "Make viewer" : "Make admin", "secondary small", async () => {
-      try { await api("PUT", `/admin/users/${user.id}`, { is_admin: !user.is_admin }); await reload(); } catch (error) { report(error); }
-    }));
-    actions.append(button("New password", "secondary small", async () => {
-      const password = prompt(`New password for ${user.username} (at least 8 characters)`);
-      if (!password) return;
-      try { await api("PUT", `/admin/users/${user.id}`, { password }); report({ message: "Password changed. The user is signed out." }); } catch (error) { report(error); }
-    }));
-    actions.append(button("Delete", "danger small", async () => {
-      if (!confirm(`Delete the account "${user.username}"?`)) return;
-      try { await api("DELETE", `/admin/users/${user.id}`); await reload(); } catch (error) { report(error); }
-    }));
-    row.append(actions);
-    body.append(row);
+window.addEventListener("hashchange", syncSettingsBack);
+let settingsWasWide = window.innerWidth >= 900;
+window.addEventListener("resize", () => {
+  const wide = window.innerWidth >= 900;
+  syncSettingsBack();
+  if (wide !== settingsWasWide) {
+    settingsWasWide = wide;
+    if (!settingsDirty && route().name === "settings") renderPage();
   }
-  table.append(body);
-  box.append(table);
+});
 
-  const form = el("div", "toolbar");
-  const name = el("input");
-  name.type = "text";
-  name.placeholder = "Username";
-  name.maxLength = 40;
-  const password = el("input");
-  password.type = "password";
-  password.placeholder = "Password (8+ characters)";
-  const adminBox = el("input");
-  adminBox.type = "checkbox";
-  const adminLabel = el("label", "checks");
-  adminLabel.append(adminBox, " Admin");
-  form.append(name, password, adminLabel, button("Add account", "", async () => {
-    try {
-      await api("POST", "/admin/users", { username: name.value.trim(), password: password.value, is_admin: adminBox.checked });
-      await reload();
-    } catch (error) { report(error); }
-  }));
-  box.append(form);
-}
+$("settings-back").addEventListener("click", () => {
+  settingsAskLeave(() => { location.hash = "#/settings"; });
+});
 
-function drawGroups(box, groups, rooms, users, reload, report) {
-  box.textContent = "";
-  for (const group of groups) {
-    const panel = el("section", "panel");
+function renderSettings(section) {
+  settingsDirty = false;
+  settingsLeaveAllowed = false;
+  closeSettingsMenus();
+  const phone = window.innerWidth < 900;
+  $("topbar-title").textContent = phone ? SETTINGS_SECTION_INFO[section].label : "Settings";
+  syncSettingsBack();
+  if (!isAdmin()) {
+    view.append(el("p", "muted", "Only admin users can open this page."));
+    return;
+  }
+
+  if (phone && !/^#\/settings\/[a-z]+/.test(location.hash)) {
+    const list = el("ul", "settings-section-list");
+    for (const [id, info] of Object.entries(SETTINGS_SECTION_INFO)) {
+      const li = el("li");
+      const link = el("a", "settings-section-row");
+      link.href = `#/settings/${id}`;
+      const copy = el("div", "settings-section-copy");
+      copy.append(el("span", "settings-section-name", info.label), el("span", "settings-section-summary", info.summary));
+      const chevron = el("span", "settings-chevron");
+      chevron.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+      link.append(settingsIconMarkup(info), copy, chevron);
+      li.append(link);
+      list.append(li);
+    }
+    const heading = el("div", "settings-heading");
+    heading.append(el("h2", "", "Settings"), el("p", "settings-desc", "Choose a section to manage."));
+    const shell = el("div", "settings-shell");
+    shell.append(heading, list);
+    view.append(shell);
+    return;
+  }
+
+  const shell = el("div", "settings-shell");
+  const nav = el("nav", "settings-nav");
+  nav.setAttribute("aria-label", "Settings sections");
+  const navUl = el("ul");
+  for (const [id, info] of Object.entries(SETTINGS_SECTION_INFO)) {
+    const li = el("li");
+    const link = el("a");
+    link.href = `#/settings/${id}`;
+    link.append(settingsIconMarkup(info), el("span", "", info.label));
+    if (id === section) link.setAttribute("aria-current", "page");
+    li.append(link);
+    navUl.append(li);
+  }
+  nav.append(navUl);
+
+  const content = el("div", "settings-content");
+  const note = el("div", "status", "");
+  note.setAttribute("role", "status");
+  const box = el("div", "settings");
+  content.append(note, box);
+  shell.append(nav, content);
+  view.append(shell);
+
+  const token = renderToken;
+  const say = (text, ok = false) => {
+    note.textContent = text;
+    note.className = ok ? "status" : "status alert";
+  };
+  settingsSay = say;
+  const report = (error) => say(error.message);
+  const markDirty = () => {
+    settingsDirty = true;
+    updateSaveBar();
+  };
+  let updateSaveBar = () => {};
+
+  // ------ Storage and alerts ------
+
+  async function settingsStorage(box, say, token) {
+    const settings = await api("GET", "/admin/settings");
+    if (token !== renderToken) return;
+    box.textContent = "";
+    settingsDirty = false;
+    box.append(settingsHeading(SETTINGS_SECTION_INFO.storage));
+
+    const quota = el("input");
+    quota.id = "settings-quota";
+    quota.type = "number";
+    quota.min = "0";
+    quota.step = "0.1";
+    quota.inputMode = "decimal";
+    quota.placeholder = "50";
+    quota.value = settings.quota_bytes === null ? "" : String(settings.quota_bytes / 1e9);
+    const quotaWrap = el("div", "settings-input-unit");
+    quotaWrap.append(quota, el("span", "settings-unit", "GB"));
+    const quotaError = el("p", "settings-error", "");
+    quotaError.hidden = true;
+
+    const used = settings.used_bytes || 0;
+    const total = settings.quota_bytes;
+    const pct = total ? Math.min(100, (used / total) * 100) : 0;
+    const usage = el("div", "settings-usage");
+    const usageLine = el("div", "settings-usage-line");
+    usageLine.append(el("span", "", "Used"), el("span", "", total ? `${sizeText(used)} / ${sizeText(total)}` : `${sizeText(used)} / no limit`));
+    const meter = el("div", "meter");
+    const fill = el("div", "fill" + (pct >= 95 ? " full" : pct >= 80 ? " warn" : ""));
+    fill.style.width = `${pct}%`;
+    meter.append(fill);
+    usage.append(usageLine, meter);
+
+    const storageGroup = settingsGroup("Storage limit");
+    storageGroup.append(
+      usage,
+      settingsRow("Storage limit", "Empty means no limit. Oldest footage is removed first.", quotaWrap, quota.id),
+      quotaError,
+    );
+    box.append(storageGroup);
+
+    const ntfy = el("input");
+    ntfy.id = "settings-ntfy";
+    ntfy.type = "url";
+    ntfy.inputMode = "url";
+    ntfy.autocomplete = "off";
+    ntfy.placeholder = "https://ntfy.example.net/onlyguarder";
+    ntfy.value = settings.ntfy_url || "";
+    const ntfyError = el("p", "settings-error", "");
+    ntfyError.hidden = true;
+
+    const score = el("input");
+    score.id = "settings-score";
+    score.type = "number";
+    score.min = "0";
+    score.max = "1";
+    score.step = "0.05";
+    score.inputMode = "decimal";
+    score.value = String(settings.alert_min_score);
+    const scoreError = el("p", "settings-error", "");
+    scoreError.hidden = true;
+
+    const gap = el("input");
+    gap.id = "settings-gap";
+    gap.type = "number";
+    gap.min = "0";
+    gap.max = "3600";
+    gap.step = "1";
+    gap.inputMode = "numeric";
+    gap.value = String(settings.incident_gap_seconds);
+    const gapWrap = el("div", "settings-input-unit");
+    gapWrap.append(gap, el("span", "settings-unit", "seconds"));
+    const gapError = el("p", "settings-error", "");
+    gapError.hidden = true;
+
+    const chat = el("input");
+    chat.id = "settings-chat";
+    chat.type = "text";
+    chat.inputMode = "numeric";
+    chat.autocomplete = "off";
+    chat.placeholder = "123456789";
+    chat.value = settings.telegram_chat_id || "";
+    const chatError = el("p", "settings-error", "");
+    chatError.hidden = true;
+
+    const botToken = el("input");
+    botToken.id = "settings-bot-token";
+    botToken.type = "password";
+    botToken.autocomplete = "off";
+    botToken.placeholder = "Type a new token to replace the saved one";
+    const tokenHelp = el("p", "settings-help", settings.telegram_bot_token_set ? "A bot token is saved." : "No bot token saved.");
+    const clearToken = settingsSwitchRow(
+      "Remove the saved bot token",
+      "Applies immediately. The saved Telegram bot token is deleted.",
+      false,
+      async (next) => {
+        if (!next) return;
+        await api("PUT", "/admin/settings", {
+          quota_bytes: settings.quota_bytes,
+          ntfy_url: settings.ntfy_url,
+          alert_min_score: settings.alert_min_score,
+          incident_gap_seconds: settings.incident_gap_seconds,
+          telegram_chat_id: settings.telegram_chat_id,
+          telegram_bot_token: "",
+        });
+        settings.telegram_bot_token_set = false;
+        tokenHelp.textContent = "No bot token saved.";
+        botToken.value = "";
+      },
+    );
+
+    const alertGroup = settingsGroup("Alerts");
+    alertGroup.append(
+      settingsRow("Push alert address (ntfy)", "A topic address such as https://ntfy.example.net/onlyguarder. Empty turns push alerts off.", ntfy, ntfy.id),
+      ntfyError,
+      settingsRow("Alert from motion score", "Send an alert when motion reaches this score, from 0 to 1.", score, score.id),
+      scoreError,
+      settingsRow("Incident gap", "Events closer than this are grouped into one incident.", gapWrap, gap.id),
+      gapError,
+      settingsRow("Telegram chat id", "Numeric chat id, used when ntfy is off or fails. Empty turns Telegram off.", chat, chat.id),
+      chatError,
+      settingsRow("Telegram bot token", "Type a new token to replace the saved one.", botToken, botToken.id),
+      tokenHelp,
+      clearToken.row,
+    );
+    box.append(alertGroup);
+
+    const fields = [
+      { input: quota, error: quotaError, label: "Storage limit", check: (raw) => raw === "" || (!Number.isNaN(Number(raw)) && Number(raw) >= 0) ? "" : "Enter a number of 0 or more, or leave it empty for no limit." },
+      { input: ntfy, error: ntfyError, label: "Push alert address", check: (raw) => raw === "" || /^https?:\/\/\S+$/.test(raw) ? "" : "Enter an http:// or https:// address, or leave it empty." },
+      { input: score, error: scoreError, label: "Alert from motion score", check: (raw) => raw !== "" && !Number.isNaN(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 1 ? "" : "Enter a number from 0 to 1." },
+      { input: gap, error: gapError, label: "Incident gap", check: (raw) => raw !== "" && /^\d+$/.test(raw) && Number(raw) <= 3600 ? "" : "Enter a whole number of seconds from 0 to 3600." },
+      { input: chat, error: chatError, label: "Telegram chat id", check: (raw) => /^-?\d*$/.test(raw) ? "" : "Enter a numeric chat id, or leave it empty." },
+    ];
+    const validate = () => {
+      let ok = true;
+      for (const field of fields) {
+        const message = field.check(field.input.value.trim());
+        field.error.textContent = message;
+        field.error.hidden = !message;
+        field.input.classList.toggle("settings-invalid", Boolean(message));
+        if (message) ok = false;
+      }
+      return ok;
+    };
+    for (const field of fields) {
+      field.input.addEventListener("input", () => {
+        field.error.hidden = true;
+        field.input.classList.remove("settings-invalid");
+        markDirty();
+      });
+    }
+
+    const unsaved = el("span", "settings-unsaved", "Unsaved changes");
+    unsaved.hidden = true;
+    const discard = button("Discard", "secondary", () => { settingsStorage(box, say, token).catch(report); });
+    discard.hidden = true;
+    const save = button("Save", "primary", async () => {
+      if (!validate()) {
+        say("Fix the highlighted fields before saving.");
+        return;
+      }
+      const body = {
+        quota_bytes: quota.value.trim() === "" ? null : Math.round(Number(quota.value) * 1e9),
+        ntfy_url: ntfy.value.trim(),
+        alert_min_score: Number(score.value),
+        incident_gap_seconds: Math.max(0, Math.round(Number(gap.value))),
+        telegram_chat_id: chat.value.trim(),
+      };
+      if (botToken.value.trim() !== "") body.telegram_bot_token = botToken.value.trim();
+      await settingsWithBusy(save, async () => {
+        try {
+          await api("PUT", "/admin/settings", body);
+          await settingsStorage(box, say, token);
+          say("Saved.", true);
+        } catch (error) {
+          report(error);
+        }
+      });
+    });
+    save.disabled = true;
+    const saveBar = el("div", "settings-savebar");
+    saveBar.append(unsaved, discard, save);
+    box.append(saveBar);
+
+    updateSaveBar = () => {
+      saveBar.hidden = !settingsDirty;
+      unsaved.hidden = !settingsDirty;
+      discard.hidden = !settingsDirty;
+      save.disabled = !settingsDirty;
+    };
+    updateSaveBar();
+  }
+
+  // ------ Cameras and rooms ------
+
+  async function settingsCameras(box, say, token) {
+    const [guards, rooms] = await Promise.all([api("GET", "/admin/guards"), api("GET", "/admin/rooms")]);
+    if (token !== renderToken) return;
+    box.textContent = "";
+    const phone = window.innerWidth < 900;
+    box.append(settingsHeading(SETTINGS_SECTION_INFO.cameras));
+
+    const reload = async (text) => {
+      await settingsCameras(box, say, token);
+      say(text, true);
+      await loadLayout();
+    };
+
+    const guardItems = guards.map((guard) => {
+      const id = guard.guard_id;
+      const path = `/admin/guards/${encodeURIComponent(id)}`;
+      const name = guard.label ? `${guard.label} (${id})` : id;
+      const roomName = guard.room_name || "Not in a room";
+      const sensitivity = SENSITIVITY_LABELS[guard.motion_sensitivity] || guard.motion_sensitivity;
+      const facts = [
+        `Last seen: ${guard.last_seen ? timeText(guard.last_seen) : "never"}`,
+        `Battery: ${guard.battery === null ? "-" : `${guard.battery}%`}`,
+        `Queued: ${guard.queue_size === null ? "-" : guard.queue_size}`,
+        `Mode: ${guard.recording === null ? "-" : (guard.recording ? "Recording" : "Paused")}`,
+        `Phone: ${guard.moving === null ? "-" : (guard.moving ? "Moving" : "Still")}`,
+        `Last movement: ${guard.last_movement ? timeText(guard.last_movement) : "never"}`,
+      ];
+      return {
+        primary: name,
+        cells: [roomName, sensitivity],
+        meta: [`Room: ${roomName}`, `Motion sensitivity: ${sensitivity}`, facts[0], facts[1]],
+        menu: [
+          { label: "Edit settings", action: () => editGuardDialog(guard, rooms, facts, reload, say) },
+          {
+            label: "Remove phone",
+            danger: true,
+            action: () => settingsConfirm({
+              title: `Remove ${name}?`,
+              message: `The phone ${id} will be disconnected and cannot upload again. Its recorded footage stays until the storage limit removes it.`,
+              confirmLabel: "Remove phone",
+              onConfirm: async () => {
+                try { await api("DELETE", path); await reload(`${id} removed.`); } catch (error) { say(error.message); }
+              },
+            }),
+          },
+        ],
+      };
+    });
+    const guardGroup = settingsGroup("Paired phones");
+    if (guards.length === 0) guardGroup.append(el("p", "muted", "No phones paired yet. Create a pairing code below."));
+    else guardGroup.append(settingsList(guardItems, ["Name", "Room", "Motion sensitivity"], phone));
+    box.append(guardGroup);
+
+    const roomItems = rooms.map((room) => {
+      const count = guards.filter((g) => g.room_id === room.id).length;
+      return {
+        primary: room.name,
+        cells: [`${count} camera${count === 1 ? "" : "s"}`],
+        meta: [`${count} camera${count === 1 ? "" : "s"}`],
+        menu: [
+          {
+            label: "Remove room",
+            danger: true,
+            action: () => settingsConfirm({
+              title: `Remove the room "${room.name}"?`,
+              message: `The room "${room.name}" will be deleted. Its cameras stay paired but lose their room and general view.`,
+              confirmLabel: "Remove room",
+              onConfirm: async () => {
+                try { await api("DELETE", `/admin/rooms/${room.id}`); await reload(`${room.name} removed.`); } catch (error) { say(error.message); }
+              },
+            }),
+          },
+        ],
+      };
+    });
+    const roomGroup = settingsGroup("Rooms", button("Add room", "secondary", () => {
+      const dialog = settingsDialog({
+        title: "Add room",
+        body: settingsRow("Room name", "Choose a short name you will recognise.", (() => {
+          const input = el("input");
+          input.id = "settings-new-room";
+          input.type = "text";
+          input.maxLength = 40;
+          input.placeholder = "Kitchen";
+          return input;
+        })(), "settings-new-room"),
+        actions: [
+          { label: "Cancel", className: "secondary", action: (d) => d.close() },
+          {
+            label: "Add room",
+            className: "primary",
+            action: async (d) => {
+              const input = d.panel.querySelector("#settings-new-room");
+              const name = input.value.trim();
+              if (!name) {
+                d.error("Enter a room name.");
+                return;
+              }
+              try { await api("POST", "/admin/rooms", { name }); d.close(); await reload(`${name} added.`); } catch (error) { d.error(error.message); }
+            },
+          },
+        ],
+      });
+      const input = dialog.panel.querySelector("#settings-new-room");
+      input.addEventListener("input", () => dialog.error(""));
+    }));
+    if (rooms.length === 0) roomGroup.append(el("p", "muted", "No rooms yet."));
+    else roomGroup.append(settingsList(roomItems, ["Name", "Cameras"], phone));
+    box.append(roomGroup);
+
+    const pairGroup = settingsGroup("Pair a phone", button("Create pairing code", "primary", () => {
+      const dialog = settingsDialog({
+        title: "Create pairing code",
+        body: settingsRow("Guard id", "Type this id on the phone during pairing.", (() => {
+          const input = el("input");
+          input.id = "settings-pair-id";
+          input.type = "text";
+          input.value = `guard-${guards.length + 1}`;
+          input.maxLength = 40;
+          return input;
+        })(), "settings-pair-id"),
+        actions: [
+          { label: "Cancel", className: "secondary", action: (d) => d.close() },
+          {
+            label: "Create pairing code",
+            className: "primary",
+            action: async (d) => {
+              const input = d.panel.querySelector("#settings-pair-id");
+              const id = input.value.trim();
+              if (!id) {
+                d.error("Enter a guard id.");
+                return;
+              }
+              try {
+                const reply = await api("POST", "/admin/pairing-codes", { guard_id: id });
+                const result = el("div", "settings-code-panel");
+                result.append(
+                  el("p", "settings-help", `Enter this code on the phone for ${id}:`),
+                  el("div", "code", reply.code),
+                  el("p", "settings-help", `Valid for ${Math.round(reply.expires_in_seconds / 60)} minutes, and only once.`),
+                );
+                const copy = button("Copy", "secondary", () => settingsCopyText(reply.code, copy));
+                d.setBody(result);
+                d.setActions([{ label: "Done", className: "primary", action: (handle) => handle.close() }]);
+                d.panel.querySelector(".settings-dialog-actions").prepend(copy);
+              } catch (error) {
+                d.error(error.message);
+              }
+            },
+          },
+        ],
+      });
+      const input = dialog.panel.querySelector("#settings-pair-id");
+      input.addEventListener("input", () => dialog.error(""));
+    }));
+    pairGroup.append(el("p", "settings-help", "A one-time code lets an Android camera connect to this server."));
+    box.append(pairGroup);
+  }
+
+  function editGuardDialog(guard, rooms, facts, reload, say) {
+    const id = guard.guard_id;
+    const path = `/admin/guards/${encodeURIComponent(id)}`;
+    const current = { ...guard };
+    const factList = el("div", "facts muted");
+    for (const fact of facts) factList.append(el("div", "", fact));
+
     const name = el("input");
+    name.id = "settings-guard-name";
+    name.type = "text";
+    name.maxLength = 40;
+    name.placeholder = "Gate camera";
+    name.value = current.label || "";
+
+    const room = el("select");
+    room.id = "settings-guard-room";
+    room.append(option("", "Not in a room"));
+    for (const r of rooms) room.append(option(String(r.id), r.name));
+    room.value = current.room_id === null ? "" : String(current.room_id);
+
+    const dialogError = el("p", "settings-error", "");
+    dialogError.hidden = true;
+    const general = settingsSwitchRow(
+      "General view of its room",
+      "Only one camera can be the general view of a room. Disabled until a room is chosen.",
+      Boolean(current.general_view),
+      async (next) => {
+        await api("PUT", `${path}/setup`, {
+          label: current.label || "",
+          room_id: current.room_id,
+          general_view: next,
+        });
+        current.general_view = next;
+      },
+      (message, ok) => {
+        dialogError.textContent = ok ? "" : message;
+        dialogError.hidden = ok;
+        if (ok) say("Saved.", true);
+        else say(message);
+      },
+    );
+    general.input.disabled = room.value === "";
+    const syncGeneral = () => {
+      general.input.disabled = room.value === "";
+      general.state.textContent = general.input.checked && !general.input.disabled ? "On" : "Off";
+    };
+    syncGeneral();
+
+    const applyRoom = async () => {
+      const roomId = room.value === "" ? null : Number(room.value);
+      const generalView = roomId === null ? false : Boolean(current.general_view);
+      await settingsWithBusy(room, async () => {
+        try {
+          await api("PUT", `${path}/setup`, { label: current.label || "", room_id: roomId, general_view: generalView });
+          current.room_id = roomId;
+          current.room_name = roomId === null ? null : rooms.find((r) => r.id === roomId).name;
+          current.general_view = generalView;
+          general.input.checked = generalView;
+          general.input.setAttribute("aria-checked", String(generalView));
+          say("Saved.", true);
+        } catch (error) {
+          room.value = current.room_id === null ? "" : String(current.room_id);
+          say(error.message);
+        }
+      });
+    };
+    room.addEventListener("change", () => {
+      syncGeneral();
+      applyRoom();
+    });
+
+    const sensitivity = settingsChoiceRow("Motion sensitivity", "Higher sensitivity detects smaller movement.", SENSITIVITY_LABELS, current.motion_sensitivity, () => {}, "settings-guard-sensitivity");
+
+    const body = el("div", "settings-dialog-body");
+    body.append(factList, settingsRow("Name", "Shown on camera cards and room views.", name, name.id), settingsRow("Room", "Changing the room applies immediately.", room, room.id), general.row, dialogError, sensitivity.row);
+
+    settingsDialog({
+      title: `Edit ${current.label ? `${current.label} (${id})` : id}`,
+      body,
+      actions: [
+        { label: "Cancel", className: "secondary", action: (d) => d.close() },
+        {
+          label: "Save",
+          className: "primary",
+          action: async (d) => {
+            const label = name.value.trim();
+            if (!label) {
+              d.error("Enter a camera name.");
+              return;
+            }
+            try {
+              await api("PUT", `${path}/setup`, {
+                label,
+                room_id: current.room_id,
+                general_view: general.input.checked,
+              });
+              if (sensitivity.value() !== current.motion_sensitivity) {
+                await api("PUT", `${path}/sensitivity`, { motion_sensitivity: sensitivity.value() });
+              }
+              d.close();
+              await reload(`${id} saved.`);
+            } catch (error) {
+              d.error(error.message);
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  // ------ Accounts and groups ------
+
+  async function settingsAccounts(box, say, token) {
+    const [rooms, users, groups] = await Promise.all([
+      api("GET", "/admin/rooms"),
+      api("GET", "/admin/users"),
+      api("GET", "/admin/groups"),
+    ]);
+    if (token !== renderToken) return;
+    box.textContent = "";
+    const phone = window.innerWidth < 900;
+    box.append(settingsHeading(SETTINGS_SECTION_INFO.accounts));
+
+    const reload = async (text) => {
+      await settingsAccounts(box, say, token);
+      if (text) say(text, true);
+    };
+
+    const userItems = users.map((user) => ({
+      primary: user.username,
+      cells: [user.is_admin ? "Admin" : "Viewer", user.groups.map((g) => g.name).join(", ") || "None"],
+      meta: [`Role: ${user.is_admin ? "Admin" : "Viewer"}`, `Groups: ${user.groups.map((g) => g.name).join(", ") || "None"}`],
+      menu: [
+        { label: "Edit account", action: () => editAccountDialog(user, reload, say) },
+        { label: "New password", action: () => passwordDialog(user, reload, say) },
+        {
+          label: "Delete account",
+          danger: true,
+          action: () => settingsConfirm({
+            title: `Delete the account "${user.username}"?`,
+            message: `The account "${user.username}" will be deleted, its sessions ended and its group memberships removed.`,
+            confirmLabel: "Delete account",
+            onConfirm: async () => {
+              try { await api("DELETE", `/admin/users/${user.id}`); await reload(`Account "${user.username}" deleted.`); } catch (error) { say(error.message); }
+            },
+          }),
+        },
+      ],
+    }));
+    const accountsGroup = settingsGroup("Viewer accounts", button("Add account", "secondary", () => {
+      const username = el("input");
+      username.id = "settings-new-username";
+      username.type = "text";
+      username.maxLength = 40;
+      username.autocomplete = "off";
+      username.placeholder = "Username";
+      const password = el("input");
+      password.id = "settings-new-password";
+      password.type = "password";
+      password.autocomplete = "new-password";
+      password.placeholder = "At least 8 characters";
+      const role = settingsChoiceRow("Role", "Admins can change settings. Viewers can only watch.", { admin: "Admin", viewer: "Viewer" }, "viewer", () => {}, "settings-new-role");
+      const body = el("div", "settings-dialog-body");
+      body.append(
+        settingsRow("Username", "The name used to sign in.", username, username.id),
+        settingsRow("Password", "At least 8 characters.", password, password.id),
+        role.row,
+      );
+      const dialog = settingsDialog({
+        title: "Add account",
+        body,
+        actions: [
+          { label: "Cancel", className: "secondary", action: (d) => d.close() },
+          {
+            label: "Add account",
+            className: "primary",
+            action: async (d) => {
+              const name = username.value.trim();
+              if (!name) { d.error("Enter a username."); return; }
+              if (password.value.length < 8) { d.error("The password must be at least 8 characters."); return; }
+              try {
+                await api("POST", "/admin/users", { username: name, password: password.value, is_admin: role.value() === "admin" });
+                d.close();
+                await reload(`Account "${name}" added.`);
+              } catch (error) { d.error(error.message); }
+            },
+          },
+        ],
+      });
+      username.addEventListener("input", () => dialog.error(""));
+      password.addEventListener("input", () => dialog.error(""));
+    }));
+    accountsGroup.append(settingsList(userItems, ["Name", "Role", "Groups"], phone));
+    box.append(accountsGroup);
+
+    const groupItems = groups.map((group) => ({
+      primary: group.name,
+      cells: [
+        rooms.filter((r) => group.room_ids.includes(r.id)).map((r) => r.name).join(", ") || "None",
+        users.filter((u) => group.user_ids.includes(u.id)).map((u) => u.username).join(", ") || "None",
+      ],
+      meta: [
+        `Rooms: ${rooms.filter((r) => group.room_ids.includes(r.id)).map((r) => r.name).join(", ") || "None"}`,
+        `Accounts: ${users.filter((u) => group.user_ids.includes(u.id)).map((u) => u.username).join(", ") || "None"}`,
+      ],
+      menu: [
+        { label: "Edit group", action: () => editGroupDialog(group, rooms, users, reload, say) },
+        {
+          label: "Delete group",
+          danger: true,
+          action: () => settingsConfirm({
+            title: `Delete the group "${group.name}"?`,
+            message: `The group "${group.name}" will be deleted. Its members will lose the room access granted by this group.`,
+            confirmLabel: "Delete group",
+            onConfirm: async () => {
+              try { await api("DELETE", `/admin/groups/${group.id}`); await reload(`Group "${group.name}" deleted.`); } catch (error) { say(error.message); }
+            },
+          }),
+        },
+      ],
+    }));
+    const groupsGroup = settingsGroup("Groups", button("Add group", "secondary", () => {
+      const name = el("input");
+      name.id = "settings-new-group";
+      name.type = "text";
+      name.maxLength = 40;
+      name.placeholder = "Family";
+      const dialog = settingsDialog({
+        title: "Add group",
+        body: settingsRow("Group name", "A group decides which rooms its members see.", name, name.id),
+        actions: [
+          { label: "Cancel", className: "secondary", action: (d) => d.close() },
+          {
+            label: "Add group",
+            className: "primary",
+            action: async (d) => {
+              const value = name.value.trim();
+              if (!value) { d.error("Enter a group name."); return; }
+              try {
+                await api("POST", "/admin/groups", { name: value });
+                d.close();
+                await reload(`Group "${value}" added.`);
+              } catch (error) { d.error(error.message); }
+            },
+          },
+        ],
+      });
+      name.addEventListener("input", () => dialog.error(""));
+    }));
+    groupsGroup.append(el("p", "settings-help", "A group decides which rooms its members see. Viewers see only the rooms of their groups."));
+    if (groupItems.length === 0) groupsGroup.append(el("p", "muted", "No groups yet."));
+    else groupsGroup.append(settingsList(groupItems, ["Name", "Rooms", "Accounts"], phone));
+    box.append(groupsGroup);
+  }
+
+  function editAccountDialog(user, reload, say) {
+    const role = settingsChoiceRow("Role", "The last admin cannot be made a viewer.", { admin: "Admin", viewer: "Viewer" }, user.is_admin ? "admin" : "viewer", () => {}, "settings-user-role");
+    const accountBody = el("div", "settings-dialog-body");
+    accountBody.append(el("p", "settings-help", `Signed in as ${user.username}.`), role.row);
+    settingsDialog({
+      title: `Edit ${user.username}`,
+      body: accountBody,
+      actions: [
+        { label: "Cancel", className: "secondary", action: (d) => d.close() },
+        {
+          label: "Save",
+          className: "primary",
+          action: async (d) => {
+            try {
+              await api("PUT", `/admin/users/${user.id}`, { is_admin: role.value() === "admin" });
+              d.close();
+              await reload("Saved.");
+            } catch (error) {
+              d.error(error.message);
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  function passwordDialog(user, reload, say) {
+    const password = el("input");
+    password.id = "settings-reset-password";
+    password.type = "text";
+    password.autocomplete = "off";
+    password.placeholder = "At least 8 characters";
+    const body = el("div", "settings-dialog-body");
+    body.append(
+      el("p", "settings-help", `Set a new password for ${user.username}. This signs the account out everywhere.`),
+      settingsRow("New password", "At least 8 characters.", password, password.id),
+    );
+    const generate = button("Generate", "secondary", () => {
+      password.value = settingsRandomPassword();
+      dialog.error("");
+    });
+    const dialog = settingsDialog({
+      title: `New password for ${user.username}`,
+      body,
+      actions: [
+        generate,
+        { label: "Cancel", className: "secondary", action: (d) => d.close() },
+        {
+          label: "Reset password",
+          className: "primary",
+          action: async (d) => {
+            if (password.value.length < 8) {
+              d.error("The password must be at least 8 characters.");
+              return;
+            }
+            try {
+              await api("PUT", `/admin/users/${user.id}`, { password: password.value });
+              const reveal = el("div", "settings-password-panel");
+              reveal.append(
+                el("p", "settings-help", `New password for ${user.username}:`),
+                el("div", "settings-password-value", password.value),
+                el("p", "settings-help", "Copy it now. This password will not be shown again. The account has been signed out."),
+              );
+              const copy = button("Copy", "secondary", () => settingsCopyText(password.value, copy));
+              d.setBody(reveal);
+              d.setActions([
+                copy,
+                { label: "Done", className: "primary", action: (handle) => { handle.close(); reload(); } },
+              ]);
+            } catch (error) {
+              d.error(error.message);
+            }
+          },
+        },
+      ],
+    });
+    password.addEventListener("input", () => dialog.error(""));
+  }
+
+  function editGroupDialog(group, rooms, users, reload, say) {
+    const name = el("input");
+    name.id = "settings-group-name";
     name.type = "text";
     name.maxLength = 40;
     name.value = group.name;
-    const roomChecks = el("div", "checks");
-    const roomBoxes = rooms.map((room) => {
-      const label = el("label");
-      const box_ = el("input");
-      box_.type = "checkbox";
-      box_.value = String(room.id);
-      box_.checked = group.room_ids.includes(room.id);
-      label.append(box_, " " + room.name);
-      roomChecks.append(label);
-      return box_;
+    const makeChecks = (options, selected, prefix) => {
+      const box = el("div", "settings-checks");
+      const boxes = options.map((item) => {
+        const check = el("input");
+        check.type = "checkbox";
+        check.id = `${prefix}-${item.id}`;
+        check.checked = selected.includes(item.id);
+        const label = el("label");
+        label.append(check, " " + item.name);
+        box.append(label);
+        return { id: item.id, input: check };
+      });
+      return { box, boxes };
+    };
+    const roomChecks = makeChecks(rooms, group.room_ids, "settings-group-rooms");
+    const userChecks = makeChecks(users.map((u) => ({ id: u.id, name: u.username + (u.is_admin ? " (admin)" : "") })), group.user_ids, "settings-group-users");
+    const body = el("div", "settings-dialog-body");
+    body.append(
+      settingsRow("Group name", "Shown in the account list.", name, name.id),
+    );
+    const roomSection = el("div");
+    roomSection.append(el("span", "settings-label", "Rooms"), roomChecks.box);
+    const userSection = el("div");
+    userSection.append(el("span", "settings-label", "Accounts"), userChecks.box);
+    body.append(roomSection, userSection);
+    settingsDialog({
+      title: `Edit group "${group.name}"`,
+      body,
+      actions: [
+        { label: "Cancel", className: "secondary", action: (d) => d.close() },
+        {
+          label: "Save group",
+          className: "primary",
+          action: async (d) => {
+            const value = name.value.trim();
+            if (!value) { d.error("Enter a group name."); return; }
+            try {
+              await api("PUT", `/admin/groups/${group.id}`, {
+                name: value,
+                room_ids: roomChecks.boxes.filter((b) => b.input.checked).map((b) => b.id),
+                user_ids: userChecks.boxes.filter((b) => b.input.checked).map((b) => b.id),
+              });
+              d.close();
+              await reload("Saved.");
+            } catch (error) {
+              d.error(error.message);
+            }
+          },
+        },
+      ],
     });
-    const userChecks = el("div", "checks");
-    const userBoxes = users.map((user) => {
-      const label = el("label");
-      const box_ = el("input");
-      box_.type = "checkbox";
-      box_.value = String(user.id);
-      box_.checked = group.user_ids.includes(user.id);
-      label.append(box_, " " + user.username + (user.is_admin ? " (admin)" : ""));
-      userChecks.append(label);
-      return box_;
-    });
-    const actions = el("div", "row");
-    actions.append(button("Save group", "", async () => {
-      try {
-        await api("PUT", `/admin/groups/${group.id}`, {
-          name: name.value.trim(),
-          room_ids: roomBoxes.filter((b) => b.checked).map((b) => Number(b.value)),
-          user_ids: userBoxes.filter((b) => b.checked).map((b) => Number(b.value)),
-        });
-        await reload();
-      } catch (error) { report(error); }
-    }));
-    actions.append(button("Delete group", "danger", async () => {
-      if (!confirm(`Delete the group "${group.name}"?`)) return;
-      try { await api("DELETE", `/admin/groups/${group.id}`); await reload(); } catch (error) { report(error); }
-    }));
-    panel.append(el("label", "", "Group name"), name, el("label", "", "Rooms"), roomChecks, el("label", "", "Accounts"), userChecks, actions);
-    box.append(panel);
   }
-  const form = el("div", "toolbar");
-  const newName = el("input");
-  newName.type = "text";
-  newName.maxLength = 40;
-  newName.placeholder = "New group name";
-  form.append(newName, button("Add group", "", async () => {
+
+  // ------ Server ------
+
+  async function settingsServer(box, say, token) {
+    box.textContent = "";
+    box.append(settingsHeading(SETTINGS_SECTION_INFO.server));
+
+    const statusCard = el("section", "settings-status-card");
+    const statusTop = el("div", "settings-status-top");
+    const dot = el("span", "settings-dot");
+    const statusText = el("span", "", "Checking status…");
+    statusTop.append(dot, statusText);
+    const versionLine = el("div", "", "Version: not recorded yet");
+    const updateLine = el("div", "", "Last update: not recorded yet");
+    const statusMeta = el("div", "settings-status-meta");
+    statusMeta.append(versionLine, updateLine);
+    statusCard.append(statusTop, statusMeta);
+    box.append(statusCard);
+
+    const loading = el("div", "loading");
+    loading.hidden = true;
+    loading.append(el("div", "loading-bar"), el("span", "", "Updating. This can take a few minutes."));
+    const message = el("div", "status", "");
+    const logsSwitch = settingsSwitchRow("Show logs", "Reveals the output of the last server update.", false, () => load());
+    const log = el("pre", "log");
+    log.hidden = true;
+    let finishUpdate = null;
+
+    const updateGroup = settingsGroup("Update the server", button("Update server", "primary", async (event) => {
+      const btn = event.currentTarget;
+      await settingsWithBusy(btn, async () => {
+        try {
+          await api("POST", "/admin/update");
+          message.textContent = "";
+          const running = await load();
+          if (running) await new Promise((resolve) => { finishUpdate = resolve; watch(); });
+        } catch (error) {
+          await load().catch(() => { message.textContent = error.message; message.className = "status alert"; });
+        }
+      });
+    }));
+    updateGroup.append(
+      el("p", "settings-help", "Fetches the newest version from the repository, runs its tests, and restarts the server with it. If the new version does not start, the previous version is restored."),
+      loading, message, logsSwitch.row, log,
+    );
+    box.append(updateGroup);
+
+    const session = settingsGroup("Session");
+    session.append(
+      el("p", "settings-help", `Logged in as ${me.username}. The session ends at ${timeText(sessionEndsAt / 1000)}.`),
+      el("div", "row", button("Log out", "secondary", logOut)),
+    );
+    box.append(session);
+
+    const load = async () => {
+      const includeLog = logsSwitch.input.checked;
+      const status = await api("GET", `/admin/update?logs=${includeLog}`);
+      if (token !== renderToken) return false;
+      dot.classList.add("online");
+      statusText.textContent = "Online";
+      versionLine.textContent = status.installed_commit
+        ? `Version: ${status.installed_commit.slice(0, 7)}`
+        : "Version: not recorded yet";
+      updateLine.textContent = status.updated_at
+        ? `Last update: ${sinceText(status.updated_at)}`
+        : "Last update: not recorded yet";
+      const running = status.state === "running";
+      loading.hidden = !running;
+      message.textContent = status.message || "";
+      message.className = status.state === "success" ? "status" : "status alert";
+      logsSwitch.state.textContent = includeLog ? "On" : "Off";
+      log.hidden = !includeLog;
+      if (includeLog) log.textContent = status.log || "No log yet.";
+      if (!running) {
+        stopUpdateWatch();
+        if (finishUpdate) {
+          const done = finishUpdate;
+          finishUpdate = null;
+          done();
+        }
+      }
+      return running;
+    };
+    const failed = (error) => {
+      dot.classList.remove("online");
+      statusText.textContent = "Offline";
+      message.textContent = error.message;
+      message.className = "status alert";
+    };
+    const watch = () => {
+      if (updateTimer === null && token === renderToken) updateTimer = setInterval(() => load().catch(failed), 3000);
+    };
     try {
-      await api("POST", "/admin/groups", { name: newName.value.trim() });
-      await reload();
-    } catch (error) { report(error); }
-  }));
-  box.append(form);
+      if (await load()) watch();
+    } catch (error) {
+      failed(error);
+    }
+  }
+
+  if (token === renderToken) {
+    const draw = { storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, server: settingsServer }[section];
+    draw(box, say, token).catch((error) => { if (token === renderToken) report(error); });
+  }
 }
 
 // Pages, navigation and session
