@@ -114,9 +114,9 @@ class MainActivity : Activity() {
             attachPreview(texture)
         }
 
-        // A new view size resets the buffer size, so it is set again along with the turn of the picture
+        // The buffer size is fixed when a surface is attached. A layout change only moves the picture,
+        // because resizing a buffer that the camera is writing to stops the preview stream.
         override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
-            setPreviewBuffer(texture)
             applyPreviewTransform()
         }
 
@@ -781,6 +781,7 @@ class MainActivity : Activity() {
 
     /** Sizes the preview to match the phone's orientation and the chosen recording shape. */
     private fun updatePreviewSize(resolution: VideoResolution) {
+        val resolutionChanged = resolution != previewResolution
         previewResolution = resolution
         if (!::previewFrame.isInitialized) return
         val rotation = displayRotation()
@@ -810,7 +811,8 @@ class MainActivity : Activity() {
         }
         
         if (previewView.isAvailable) {
-            previewView.surfaceTexture?.let { setPreviewBuffer(it) }
+            // A new buffer size needs a new surface, so the camera session is rebuilt with that size
+            if (resolutionChanged && visible) previewView.surfaceTexture?.let { attachPreview(it) }
             previewView.post { applyPreviewTransform() }
         }
     }
