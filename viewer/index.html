@@ -31,8 +31,11 @@
   h2:first-child { margin-top: 0; }
 
   /* The topbar and sidebar aligned for layout */
-  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; min-height: 51px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 6px 28px; gap: 10px; }
-  .topbar .page-title { margin: 0; font-size: 1rem; }
+  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; min-height: 51px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 6px 16px; gap: 10px; }
+  .topbar .page-title { margin: 0; font-size: 1rem; min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 899px) {
+    .topbar .page-title { font-size: .95rem; }
+  }
   .brand { font-weight: 700; font-size: 1rem; }
   .topbar-spacer { flex: 1; }
   .bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; background: none; border-color: transparent; color: var(--text); }
@@ -286,14 +289,17 @@
   .is-busy::after { content: ""; position: absolute; left: 12px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .4); border-top-color: #fff; animation: settings-spin .7s linear infinite; }
   @keyframes settings-spin { to { transform: rotate(360deg); } }
   .settings-cards { display: grid; gap: 10px; }
-  .settings-card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 56px 12px 12px; display: grid; gap: 4px; }
+  .settings-card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+  .settings-card-main { min-width: 0; display: grid; gap: 4px; }
   .settings-card-title { font-weight: 600; }
   .settings-card-meta { font-size: .85rem; color: var(--muted); }
   .settings-table-wrap { width: 100%; overflow-x: auto; }
-  .settings-table th, .settings-table td { padding: 10px 8px; }
-  .settings-table .settings-actions-head, .settings-actions-cell { width: 56px; text-align: right; }
-  .settings-overflow { position: relative; display: inline-block; }
-  .settings-dots { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 8px; color: var(--text); }
+  .settings-table { width: 100%; }
+  .settings-table th, .settings-table td { padding: 10px 8px; vertical-align: middle; }
+  .settings-table .settings-actions-head, .settings-actions-cell { width: 44px; padding-left: 0; padding-right: 0; text-align: right; white-space: nowrap; }
+  .settings-overflow { position: relative; display: inline-flex; justify-content: flex-end; }
+  .settings-card .settings-overflow { align-self: start; }
+  .settings-dots { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 8px; color: var(--text); flex: 0 0 auto; }
   .settings-dots:hover { background: var(--secondary); }
   .settings-dots svg { width: 20px; height: 20px; fill: currentColor; }
   .settings-menu { position: absolute; z-index: 15; top: calc(100% + 4px); right: 0; min-width: 180px; max-width: min(220px, calc(100vw - 32px)); display: grid; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
@@ -2318,13 +2324,28 @@ function settingsOverflow(label, items) {
   const wrap = el("div", "settings-overflow");
   const btn = el("button", "settings-dots");
   btn.type = "button";
-  btn.setAttribute("aria-label", `More actions for ${label}`);
+  btn.setAttribute("aria-label", `Actions for ${label}`);
   btn.setAttribute("aria-haspopup", "menu");
   btn.setAttribute("aria-expanded", "false");
   btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>';
   const menu = el("div", "settings-menu");
   menu.setAttribute("role", "menu");
   menu.hidden = true;
+  const placeMenu = () => {
+    menu.style.left = "";
+    menu.style.right = "0";
+    const rect = menu.getBoundingClientRect();
+    const pad = 8;
+    if (rect.right > window.innerWidth - pad) {
+      const shift = rect.right - (window.innerWidth - pad);
+      menu.style.right = `${-shift}px`;
+    }
+    const rect2 = menu.getBoundingClientRect();
+    if (rect2.left < pad) {
+      menu.style.right = "auto";
+      menu.style.left = `${pad - wrap.getBoundingClientRect().left}px`;
+    }
+  };
   const close = () => {
     menu.hidden = true;
     btn.setAttribute("aria-expanded", "false");
@@ -2345,6 +2366,7 @@ function settingsOverflow(label, items) {
     menu.hidden = !opening;
     btn.setAttribute("aria-expanded", String(opening));
     if (opening) {
+      placeMenu();
       const first = menu.querySelector("button");
       if (first) first.focus();
     }
@@ -2358,10 +2380,10 @@ function settingsOverflow(label, items) {
       btn.focus();
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
-      choices[(at + 1) % choices.length].focus();
+      if (choices.length) choices[(at + 1) % choices.length].focus();
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      choices[(at - 1 + choices.length) % choices.length].focus();
+      if (choices.length) choices[(at - 1 + choices.length) % choices.length].focus();
     }
   });
   wrap.append(btn, menu);
@@ -2486,7 +2508,10 @@ function renderSettings(section) {
   settingsLeaveAllowed = false;
   closeSettingsMenus();
   const phone = window.innerWidth < 900;
-  $("topbar-title").textContent = phone ? SETTINGS_SECTION_INFO[section].label : "Settings";
+  const titleEl = $("topbar-title");
+  const title = phone ? SETTINGS_SECTION_INFO[section].label : "Settings";
+  titleEl.textContent = title;
+  titleEl.title = title;
   syncSettingsBack();
   if (!isAdmin()) {
     view.append(el("p", "muted", "Only admin users can open this page."));
@@ -3443,11 +3468,16 @@ function renderPage() {
   view.textContent = "";
   const current = route();
   const titleEl = $("topbar-title");
-  if (current.name === "dashboard") { titleEl.textContent = "Dashboard"; titleEl.hidden = false; }
-  else if (current.name === "cameras" || current.name === "camera") { titleEl.textContent = "Cameras"; titleEl.hidden = false; }
-  else if (current.name === "events") { titleEl.textContent = "Events"; titleEl.hidden = false; }
-  else if (current.name === "settings") { titleEl.textContent = "Settings"; titleEl.hidden = false; }
-  else titleEl.hidden = true;
+  const setTitle = (text) => {
+    titleEl.textContent = text;
+    titleEl.title = text;
+    titleEl.hidden = false;
+  };
+  if (current.name === "dashboard") setTitle("Dashboard");
+  else if (current.name === "cameras" || current.name === "camera") setTitle("Cameras");
+  else if (current.name === "events") setTitle("Events");
+  else if (current.name === "settings") setTitle("Settings");
+  else { titleEl.hidden = true; titleEl.removeAttribute("title"); }
   highlightNav(current.name === "camera" ? "cameras" : current.name);
   if (current.name === "dashboard") renderDashboard();
   else if (current.name === "cameras") renderCameras(current.query);
@@ -3572,7 +3602,12 @@ function updateSessionText() {
   $("session").hidden = left > SESSION_PROMPT_MS;
 }
 
+function settingsHasDialog() {
+  return Boolean(document.querySelector(".settings-backdrop"));
+}
+
 async function loadLayout(force = false) {
+  if (document.hidden && !force) return;
   try {
     const next = await api("GET", "/layout");
     me = next.user;
@@ -3583,13 +3618,12 @@ async function loadLayout(force = false) {
     const changed = key !== layoutKey;
     const motionChanged = motionKey !== lastMotionKey;
     layout = next;
-    setStatus(`Updated ${new Date().toLocaleTimeString()}`);
     const name = route().name;
     const active = document.activeElement;
     const typing = view.contains(active) && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName);
-    // Settings reloads itself after its own actions, and a page is never rebuilt under a field in use.
-    // The keys stay old in that case, so the change is picked up by a later poll.
-    if (!force && !first && (name === "settings" || typing)) return;
+    const settingsBlocked = name === "settings" && (settingsDirty || typing || settingsHasDialog());
+    // A page is never rebuilt under a field in use, and Settings pauses while unsaved or a dialog is open.
+    if (!force && !first && (typing || settingsBlocked)) return;
     layoutKey = key;
     lastMotionKey = motionKey;
     // A new detection reloads the open event list; other changes rebuild the page
