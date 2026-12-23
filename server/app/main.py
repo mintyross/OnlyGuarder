@@ -384,7 +384,7 @@ def footage_video_filter(top_file: Path, started_at: float, font: str | None) ->
         return "drawtext=" + ":".join(options)
 
     # The epoch is formatted from a number here, so no user text reaches the expression
-    time_expression = f"%{{localtime\\:{started_at:.3f}+t\\:%Y-%m-%d %H\\\\\\:%M\\\\\\:%S}}"
+    time_expression = f"%{{strftime\\:'%Y-%m-%d %H\\\\\\:%M\\\\\\:%S'\\:{started_at:.3f}+t}}"
     return ",".join(
         [
             # Frame timestamps start at zero, so the expression counts from the clip's first frame

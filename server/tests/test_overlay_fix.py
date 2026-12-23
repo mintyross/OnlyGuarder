@@ -9,6 +9,6 @@ def test_footage_video_filter_has_advancing_time():
     assert "text='%{" in video_filter
     assert str(started_at) in video_filter
     # Ensure it's not just a fixed timestamp
-    assert "localtime" in video_filter
+    assert "strftime" in video_filter
     # Ensure it doesn't look like a hardcoded timestamp
     assert "2026-12-23" not in video_filter
