@@ -3606,6 +3606,11 @@ function settingsHasDialog() {
   return Boolean(document.querySelector(".settings-backdrop"));
 }
 
+// An open row menu is kept while a refresh waits, so its focus and position survive the poll
+function settingsMenuOpen() {
+  return Boolean(document.querySelector(".settings-menu:not([hidden])"));
+}
+
 async function loadLayout(force = false) {
   if (document.hidden && !force) return;
   try {
@@ -3621,8 +3626,8 @@ async function loadLayout(force = false) {
     const name = route().name;
     const active = document.activeElement;
     const typing = view.contains(active) && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName);
-    const settingsBlocked = name === "settings" && (settingsDirty || typing || settingsHasDialog());
-    // A page is never rebuilt under a field in use, and Settings pauses while unsaved or a dialog is open.
+    const settingsBlocked = name === "settings" && (settingsDirty || typing || settingsHasDialog() || settingsMenuOpen());
+    // A page is never rebuilt under a field in use, and Settings pauses while unsaved, a dialog or a row menu is open.
     if (!force && !first && (typing || settingsBlocked)) return;
     layoutKey = key;
     lastMotionKey = motionKey;
