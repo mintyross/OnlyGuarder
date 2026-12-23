@@ -171,8 +171,8 @@ def test_stamp_filter_counts_time_from_the_clip_start(tmp_path):
     video_filter = main.footage_video_filter(tmp_path / "top.txt", STARTED_AT, None)
     fixed_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(STARTED_AT))
     # The time is an expression evaluated per frame from the start epoch
-    assert "text='%{strftime" in video_filter
-    assert f"{STARTED_AT:.3f}+t" in video_filter
+    assert "text='%{pts" in video_filter
+    assert f"{STARTED_AT:.3f}" in video_filter
     # The fixed time string must not be written into the filter
     assert fixed_time not in video_filter
     # Only the camera label is read from a text file
