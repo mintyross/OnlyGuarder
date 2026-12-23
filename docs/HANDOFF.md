@@ -1,3 +1,16 @@
+## 2026-12-23, overlay time and Guard preview buffer (commit 0d6c9ab)
+
+Done: motion-clip overlay advances per frame from the clip start (drawtext pts localtime expression); committed earlier as cba3dc3 and checked in this session.
+Done: Guard live preview fix in guard/app/src/main/java/dev/onlyguarder/guard/MainActivity.kt. The preview surface buffer size is set once when the surface is attached; a resolution change re-attaches the surface; a layout change only moves the picture. Merged to main as 0d6c9ab (fast-forward from cba3dc3).
+Verified: server suite 198 passed, 0 skipped on Linux (ffmpeg 6.1.1), including the real-ffmpeg test that compares frames at 0.2 s and 60.2 s of a 61 s clip and checks the first frame against an event-start clip.
+Not verified: the Android app was not compiled (no Android SDK here); the Guard preview fix was not run on the Poco; the root cause (a7cdd78 resizing the live preview buffer) is inferred from the diff, not confirmed on a device; no pure JVM test covers the fix.
+Pending: Poco device test of the preview (after rotating to landscape, after a resolution change, after leaving and returning to the Live screen; check logcat for SegmentRecorder); Notion Roadmap not updated; branch fix/guard-preview-buffer still exists on origin; README.md still describes the old admin panel (needs the owner's approval); the eight defaults in docs/UI_SCOPE.md section 9 still await confirmation.
+Correction: the Batch 3 entry below names commit b85b18d. Batch 3 is b00f70c; b85b18d is Batch 2.
+Next step: run the Poco device test. If the preview still fails, build 2200711 and a7cdd78 on the Poco to find the breaking commit.
+Open question: delete the branch fix/guard-preview-buffer? The repository has moved to mintyross/OnlyGuarder; should the remote URL be updated?
+
+---
+
 ## 2026-12-22, Batch 3: Guard App Preview & Battery Guidance (commit b85b18d)
 
 Done: Implemented battery optimization tip in MainActivity.kt UI to alert users on low battery.
