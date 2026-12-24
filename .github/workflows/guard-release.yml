@@ -17,7 +17,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-34"
       - name: Validate tag and signing secrets
         env:
           TAG: ${{ github.ref_name }}
