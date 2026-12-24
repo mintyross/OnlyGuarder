@@ -12,7 +12,7 @@ android {
         // Android 7.0 is the design floor. Test phone runs 7.1.2.
         minSdk = 24
         targetSdk = 34
-        versionName = "0.1.0"
+        versionName = providers.gradleProperty("guardVersionName").orElse("0.1.0").get()
         versionCode = versionName.split(".").let { parts ->
             parts[0].toInt() * 1_000_000 + parts[1].toInt() * 1_000 + parts[2].toInt()
         }
@@ -21,6 +21,15 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            val storePath = providers.gradleProperty("guardStoreFile").orNull
+            if (storePath != null) {
+                signingConfig = signingConfigs.create("releaseUpload").apply {
+                    storeFile = file(storePath)
+                    storePassword = providers.gradleProperty("guardStorePassword").get()
+                    keyAlias = providers.gradleProperty("guardKeyAlias").get()
+                    keyPassword = providers.gradleProperty("guardKeyPassword").get()
+                }
+            }
         }
     }
 
