@@ -1,6 +1,7 @@
 """Ingestion, timeline, viewer and admin API for the OnlyGuarder server."""
 
 import hashlib
+import html
 import hmac
 import io
 import json
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Literal, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response as RawResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
@@ -415,7 +416,7 @@ def stamp_video(source: Path, top_line: str, started_at: float) -> bool:
         output = work_dir / "stamped.mp4"
 
         video_filter = footage_video_filter(top_file, started_at, font)
-        command = [
+        base = [
             ffmpeg,
             "-y",
             "-loglevel",
@@ -424,21 +425,21 @@ def stamp_video(source: Path, top_line: str, started_at: float) -> bool:
             str(source),
             "-vf",
             video_filter,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "26",
             "-c:a",
             "copy",
             "-movflags",
             "+faststart",
             str(output),
         ]
-        result = subprocess.run(command, capture_output=True, timeout=900)
-        if result.returncode != 0 or not output.exists():
-            log.warning("ffmpeg could not stamp a clip: %s", result.stderr[-300:].decode("utf-8", "replace"))
+        errors = []
+        for encoder_args in (["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "26"], ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26"]):
+            output.unlink(missing_ok=True)
+            result = subprocess.run([*base[:-2], *encoder_args, *base[-2:]], capture_output=True, timeout=900)
+            if result.returncode == 0 and output.exists():
+                break
+            errors.append(result.stderr[-300:].decode("utf-8", "replace"))
+        else:
+            log.warning("ffmpeg could not stamp a clip with hardware or CPU encoders: %s", errors[-1])
             return False
         if not source.exists():
             # The quota removed the clip while it was being stamped
@@ -577,7 +578,7 @@ def create_app(
     admin_password: Optional[str] = None,
     notify: Optional[Callable[[str, str], None]] = None,
     pairing_ttl_s: int = PAIRING_TTL_S,
-    watermark: bool = True,
+    watermark: bool = False,
     update_starter: Optional[Callable[[], None]] = None,
     startup_grace_s: float = ONLINE_WINDOW_S,
 ) -> FastAPI:
@@ -2181,6 +2182,47 @@ def create_app(
             headers["Content-Disposition"] = f'attachment; filename="{filename}"'
         return FileResponse(cached, media_type="video/mp4", headers=headers)
 
+    @app.get("/guards/{guard_id}/range/video")
+    def get_range_video(
+        guard_id: str,
+        from_ts: float = Query(..., alias="from"),
+        to_ts: float = Query(..., alias="to"),
+        download: bool = True,
+        user: dict = Depends(require_session),
+    ):
+        require_camera_access(user, guard_id)
+        if to_ts <= from_ts:
+            raise HTTPException(status_code=422, detail="to must be after from")
+        if to_ts - from_ts > 6 * 60 * 60:
+            raise HTTPException(status_code=422, detail="selected range cannot exceed 6 hours")
+        with connect() as db:
+            rows = db.execute(
+                "SELECT path, started_at, ended_at FROM segments "
+                "WHERE guard_id = ? AND started_at < ? AND ended_at > ? ORDER BY started_at",
+                (guard_id, to_ts, from_ts),
+            ).fetchall()
+            camera = db.execute(
+                "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id WHERE d.guard_id = ?",
+                (guard_id,),
+            ).fetchone()
+        parts = []
+        for seg_path, seg_start, seg_end in rows:
+            path = Path(seg_path)
+            piece_start, piece_end = max(from_ts, seg_start), min(to_ts, seg_end)
+            if path.exists() and piece_end > piece_start:
+                parts.append((path, piece_start - seg_start, piece_end - piece_start))
+        if not parts:
+            raise HTTPException(status_code=404, detail="no footage covers this range")
+        cache_name = f"range_{guard_id}_{from_ts:.3f}_{to_ts:.3f}.mp4"
+        cached = data_dir / "event_clips" / cache_name
+        if not cached.exists():
+            label = " · ".join(part for part in ((camera[0] or guard_id), camera[1]) if part) if camera else guard_id
+            if not clip_video(parts, cached) or not stamp_video(cached, label, from_ts):
+                cached.unlink(missing_ok=True)
+                raise HTTPException(status_code=503, detail="could not prepare merged video")
+        headers = {"Content-Disposition": f'attachment; filename="{guard_id}_range.mp4"'} if download else {}
+        return FileResponse(cached, media_type="video/mp4", headers=headers)
+
     @app.get("/guards/{guard_id}/segments/{segment_id}/video")
     def get_video(
         guard_id: str,
@@ -2201,6 +2243,39 @@ def create_app(
             filename = f"{guard_id}_{time.strftime('%Y%m%d_%H%M%S', time.localtime(row[1]))}_{segment_id}.mp4"
             headers["Content-Disposition"] = f'attachment; filename="{filename}"'
         return FileResponse(row[0], media_type="video/mp4", headers=headers)
+
+    @app.get("/guards/{guard_id}/segments/{segment_id}/subtitles.vtt")
+    def get_segment_subtitles(guard_id: str, segment_id: int, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
+        with connect() as db:
+            row = db.execute(
+                "SELECT s.started_at, s.ended_at, d.label, r.name "
+                "FROM segments s JOIN devices d ON d.guard_id = s.guard_id "
+                "LEFT JOIN rooms r ON r.id = d.room_id "
+                "WHERE s.id = ? AND s.guard_id = ?",
+                (segment_id, guard_id),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="segment not found")
+
+        def stamp(seconds: float) -> str:
+            millis = max(0, round(seconds * 1000))
+            hours, millis = divmod(millis, 3_600_000)
+            minutes, millis = divmod(millis, 60_000)
+            secs, millis = divmod(millis, 1000)
+            return f"{hours:02}:{minutes:02}:{secs:02}.{millis:03}"
+
+        duration = row[1] - row[0]
+        label = html.escape(" · ".join(part for part in (row[2] or guard_id, row[3]) if part))
+        cues = ["WEBVTT", ""]
+        second = 0
+        while second < duration:
+            cue_end = min(duration, second + 1)
+            stamp_text = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row[0] + second))
+            cues.extend((str(second + 1), f"{stamp(second)} --> {stamp(cue_end)}", f"{label} · {stamp_text}", ""))
+            second += 1
+        text = "\n".join(cues)
+        return RawResponse(text, media_type="text/vtt; charset=utf-8", headers={"Cache-Control": "private, max-age=3600"})
 
     if VIEWER_DIR.exists():
         app.mount("/", StaticFiles(directory=VIEWER_DIR, html=True), name="viewer")

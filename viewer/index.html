@@ -50,9 +50,9 @@
   .notif-row:hover { border-color: var(--accent); }
   .notif-row .when { font-size: .78rem; color: var(--muted); }
   .notif-row .head { display: flex; gap: 8px; align-items: baseline; font-weight: 600; font-size: .9rem; }
-  .notif-row .head span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .notif-row .head span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .notif-row .kind { font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
-  .notif-row .body { font-size: .85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .notif-row .body { font-size: .85rem; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
   .nav-brand { display: none; }
   /* A bar along the bottom on phones, and a sidebar on wider screens */
   .nav { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; background: var(--surface); border-top: 1px solid var(--line); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
@@ -118,6 +118,7 @@
   .day-nav input[type="date"] { width: auto; }
   .timeline-wrap { position: relative; padding-top: 18px; user-select: none; touch-action: none; }
   .timeline-track { position: relative; height: 28px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: visible; }
+  .tl-selection { position: absolute; top: -1px; bottom: -1px; background: rgba(91, 156, 255, .28); border: 1px solid var(--accent); pointer-events: none; z-index: 2; }
   .tl-seg { position: absolute; top: 3px; bottom: 3px; background: var(--accent); opacity: .75; border-radius: 3px; pointer-events: none; }
   .tl-inc { position: absolute; top: -12px; width: 8px; height: 10px; margin-left: -4px; background: #f0a830; border-radius: 2px 2px 0 0; cursor: pointer; border: 0; padding: 0; }
   .tl-inc:hover, .tl-inc:focus-visible { background: #ffc65c; outline: none; }
@@ -1177,6 +1178,11 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
     v.playsInline = true;
     v.preload = "auto";
     v.hidden = true;
+    const captions = el("track");
+    captions.kind = "subtitles";
+    captions.srclang = "en";
+    captions.label = "Camera and time";
+    v.append(captions);
     return v;
   };
   const videos = [makeVideo(), makeVideo()];
@@ -1188,11 +1194,20 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
   let live = true;
   let playing = false;
   let muted = false;
+  let playbackRate = 1;
   let currentEpoch = null;
 
   const activeVideo = () => videos[activeSlot];
   const standbyVideo = () => videos[1 - activeSlot];
   const segUrl = (seg) => `/guards/${encodeURIComponent(guard)}/segments/${seg.id}/video`;
+  const subtitleUrl = (seg) => `/guards/${encodeURIComponent(guard)}/segments/${seg.id}/subtitles.vtt`;
+  const setSegment = (video, seg) => {
+    video.dataset.segId = String(seg.id);
+    video.src = segUrl(seg);
+    const captions = video.querySelector("track");
+    captions.src = subtitleUrl(seg);
+    captions.track.mode = "showing";
+  };
 
   const preloadNext = (idx) => {
     const nextSeg = segments[idx + 1] || null;
@@ -1201,8 +1216,7 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
     standby.pause();
     if (nextSeg) {
       if (standby.dataset.segId !== String(nextSeg.id)) {
-        standby.dataset.segId = String(nextSeg.id);
-        standby.src = segUrl(nextSeg);
+        setSegment(standby, nextSeg);
         standby.load();
       }
     } else {
@@ -1238,9 +1252,9 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
       segIndex = nextIdx;
       const nextVideo = activeVideo();
       nextVideo.muted = muted;
+      nextVideo.playbackRate = playbackRate;
       if (nextVideo.dataset.segId !== String(segments[nextIdx].id)) {
-        nextVideo.dataset.segId = String(segments[nextIdx].id);
-        nextVideo.src = segUrl(segments[nextIdx]);
+        setSegment(nextVideo, segments[nextIdx]);
       }
       nextVideo.currentTime = 0;
       syncVisibility();
@@ -1265,10 +1279,10 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
     playing = autoPlay;
     const v = activeVideo();
     v.muted = muted;
+    v.playbackRate = playbackRate;
     if (segIndex !== idx || v.dataset.segId !== String(seg.id)) {
       segIndex = idx;
-      v.dataset.segId = String(seg.id);
-      v.src = segUrl(seg);
+      setSegment(v, seg);
       v.onloadedmetadata = () => {
         v.onloadedmetadata = null;
         v.currentTime = offset;
@@ -1297,6 +1311,10 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
       onState();
     },
     seek,
+    setPlaybackRate(rate) {
+      playbackRate = rate;
+      videos.forEach((video) => { video.playbackRate = rate; });
+    },
     play() {
       if (live) {
         if (segments.length > 0) seek(segments[0].started_at, true);
@@ -1396,8 +1414,16 @@ function renderCamera(guard, query = new URLSearchParams()) {
   fpsSelect.addEventListener("change", () => {
     setSnapshotPollMs(Number(fpsSelect.value));
   });
+  const speedSelect = el("select", "secondary small");
+  speedSelect.setAttribute("aria-label", "Playback speed");
+  for (const speed of [1, 1.5, 2, 4, 8]) {
+    const option = el("option", "", `${speed}×`);
+    option.value = speed;
+    speedSelect.append(option);
+  }
+  speedSelect.addEventListener("change", () => engine.setPlaybackRate(Number(speedSelect.value)));
   const timeReadout = el("span", "muted", "Live");
-  playerBar.append(liveBtn, playBtn, muteBtn, fsBtn, fpsSelect, el("span", "spacer"), timeReadout);
+  playerBar.append(liveBtn, playBtn, muteBtn, fsBtn, fpsSelect, speedSelect, el("span", "spacer"), timeReadout);
 
   const tlPanel = el("section", "panel timeline-panel");
   const initialT = query.get("t");
@@ -1414,13 +1440,34 @@ function renderCamera(guard, query = new URLSearchParams()) {
 
   const tlWrap = el("div", "timeline-wrap");
   const tlTrack = el("div", "timeline-track");
+  const selection = el("div", "tl-selection");
+  selection.hidden = true;
   const playhead = el("div", "tl-playhead");
   playhead.hidden = true;
-  tlTrack.append(playhead);
+  tlTrack.append(selection, playhead);
   const ticks = el("div", "tl-ticks");
   for (const label of ["00:00", "06:00", "12:00", "18:00", "24:00"]) ticks.append(el("span", "", label));
   tlWrap.append(tlTrack, ticks);
-  tlPanel.append(dayNav, tlWrap);
+  let selectMode = false;
+  let rangeStart = null;
+  let rangeEnd = null;
+  const rangeInfo = el("span", "muted", "Select a time range to download one video.");
+  const rangeButton = button("Select range", "secondary small", () => {
+    selectMode = !selectMode;
+    rangeButton.textContent = selectMode ? "Cancel selection" : "Select range";
+    tlTrack.style.cursor = selectMode ? "crosshair" : "pointer";
+    if (!selectMode) { selection.hidden = true; rangeStart = rangeEnd = null; rangeInfo.textContent = "Select a time range to download one video."; }
+  });
+  const downloadRange = button("Download merged video", "primary small", () => {
+    if (rangeStart === null || rangeEnd === null || rangeStart === rangeEnd) return;
+    const from = Math.min(rangeStart, rangeEnd);
+    const to = Math.max(rangeStart, rangeEnd);
+    window.location.href = `/guards/${encodeURIComponent(guard)}/range/video?from=${from}&to=${to}&download=1`;
+  });
+  downloadRange.disabled = true;
+  const rangeControls = el("div", "row");
+  rangeControls.append(rangeButton, downloadRange, rangeInfo);
+  tlPanel.append(dayNav, tlWrap, rangeControls);
 
   const tip = el("div", "tl-tip");
   tip.hidden = true;
@@ -1589,14 +1636,29 @@ function renderCamera(guard, query = new URLSearchParams()) {
     const rect = tlTrack.getBoundingClientRect();
     if (rect.width <= 0) return;
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    engine.seek(dayStartEpoch + ratio * DAY_SECONDS, true);
+    const epoch = dayStartEpoch + ratio * DAY_SECONDS;
+    if (selectMode) {
+      rangeEnd = epoch;
+      const a = Math.min(rangeStart, rangeEnd), b = Math.max(rangeStart, rangeEnd);
+      selection.style.left = `${((a - dayStartEpoch) / DAY_SECONDS) * 100}%`;
+      selection.style.width = `${((b - a) / DAY_SECONDS) * 100}%`;
+      selection.hidden = false;
+      downloadRange.disabled = b - a < 1;
+      rangeInfo.textContent = `${timeText(a)} – ${timeText(b)} (${durationText(b - a)})`;
+    } else engine.seek(epoch, true);
   };
   let dragging = false;
   tlTrack.addEventListener("pointerdown", (event) => {
     if (event.target.classList.contains("tl-inc")) return;
     dragging = true;
     tlTrack.setPointerCapture(event.pointerId);
-    seekAtClientX(event.clientX);
+    if (selectMode) {
+      const rect = tlTrack.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+      rangeStart = dayStartEpoch + ratio * DAY_SECONDS;
+      rangeEnd = rangeStart;
+      seekAtClientX(event.clientX);
+    } else seekAtClientX(event.clientX);
   });
   tlTrack.addEventListener("pointermove", (event) => {
     if (dragging) seekAtClientX(event.clientX);

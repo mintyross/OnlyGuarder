@@ -16,7 +16,7 @@ STARTED_AT = 1765000000.0
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, watermark=True)
     http = TestClient(app)
     assert http.post("/login", json={"password": ADMIN}).status_code == 200
     return http
@@ -103,6 +103,47 @@ def test_uploaded_segment_is_listed_as_not_watermarked_until_stamped(client):
     assert segments[0]["watermarked"] is False
 
 
+def test_segment_subtitles_include_camera_and_timestamp(client):
+    upload(client, started_at=1000.0, payload=b"fake-mp4")
+    segment = client.get("/guards/guard-1/segments").json()[0]
+    response = client.get(f"/guards/guard-1/segments/{segment['id']}/subtitles.vtt")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/vtt")
+    assert response.text.startswith("WEBVTT")
+    assert "guard-1" in response.text
+    assert "00:01:00.000" in response.text
+
+
+def test_range_download_returns_one_burned_video(client, monkeypatch):
+    upload(client, started_at=1000.0, payload=b"first")
+    upload(client, started_at=1060.0, payload=b"second")
+    calls = []
+
+    def fake_clip(parts, output):
+        calls.append(("clip", len(parts)))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"merged")
+        return True
+
+    def fake_stamp(path, label, started_at):
+        calls.append(("stamp", label, started_at))
+        return True
+
+    monkeypatch.setattr(main, "clip_video", fake_clip)
+    monkeypatch.setattr(main, "stamp_video", fake_stamp)
+    response = client.get("/guards/guard-1/range/video?from=1010&to=1110&download=1")
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].endswith('filename="guard-1_range.mp4"')
+    assert response.content == b"merged"
+    assert calls[0] == ("clip", 2)
+    assert calls[1][0] == "stamp"
+
+
+def test_range_download_rejects_long_ranges(client):
+    response = client.get("/guards/guard-1/range/video?from=0&to=21601")
+    assert response.status_code == 422
+
+
 def test_stamping_keeps_the_clip_playable(tmp_path):
     source = tmp_path / "clip.mp4"
     make_real_video(source)
@@ -136,7 +177,7 @@ def test_label_with_special_characters_does_not_break_stamping(tmp_path):
 def test_watermark_worker_marks_the_segment_after_stamping(tmp_path, monkeypatch):
     done = []
     monkeypatch.setattr(main, "stamp_video", lambda source, top, started_at: done.append((top, started_at)) or True)
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, watermark=True)
     http = TestClient(app)
     http.post("/login", json={"password": ADMIN})
     http.put("/admin/guards/guard-1/setup", json={"label": "Hall", "room_id": None, "general_view": False})
@@ -156,7 +197,7 @@ def test_watermark_worker_marks_the_segment_after_stamping(tmp_path, monkeypatch
 def test_worker_passes_the_clip_start_to_the_stamp(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(main, "stamp_video", lambda source, top, started_at: calls.append(started_at) or False)
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, watermark=True)
     http = TestClient(app)
     http.post("/login", json={"password": ADMIN})
     upload(http, started_at=1000.0)
@@ -273,3 +314,4 @@ def test_event_clip_with_real_ffmpeg_has_exact_event_length(client, tmp_path):
     )
     duration = float(probe.stdout.strip())
     assert 0.7 <= duration <= 1.3
+
