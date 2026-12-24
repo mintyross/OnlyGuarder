@@ -425,6 +425,7 @@ def stamp_video(source: Path, top_line: str, started_at: float) -> bool:
             str(source),
             "-vf",
             video_filter,
+            "-c:v",
             "-c:a",
             "copy",
             "-movflags",
@@ -434,7 +435,10 @@ def stamp_video(source: Path, top_line: str, started_at: float) -> bool:
         errors = []
         for encoder_args in (["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "26"], ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26"]):
             output.unlink(missing_ok=True)
-            result = subprocess.run([*base[:-2], *encoder_args, *base[-2:]], capture_output=True, timeout=900)
+            command = [*base]
+            video_codec_index = command.index("-c:v")
+            command[video_codec_index:video_codec_index + 1] = encoder_args
+            result = subprocess.run(command, capture_output=True, timeout=900)
             if result.returncode == 0 and output.exists():
                 break
             errors.append(result.stderr[-300:].decode("utf-8", "replace"))
