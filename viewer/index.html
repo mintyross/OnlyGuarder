@@ -117,6 +117,7 @@
   .day-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
   .day-nav input[type="date"] { width: auto; }
   .timeline-wrap { position: relative; padding-top: 18px; user-select: none; touch-action: none; }
+  .timeline-wrap.zoomed { overflow-x: auto; overflow-y: hidden; touch-action: pan-x; }
   .timeline-track { position: relative; height: 28px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: visible; }
   .tl-selection { position: absolute; top: -1px; bottom: -1px; background: rgba(91, 156, 255, .28); border: 1px solid var(--accent); pointer-events: none; z-index: 2; }
   .tl-seg { position: absolute; top: 3px; bottom: 3px; background: var(--accent); opacity: .75; border-radius: 3px; pointer-events: none; }
@@ -1436,7 +1437,26 @@ function renderCamera(guard, query = new URLSearchParams()) {
   const nextDayBtn = button("→", "secondary small", () => loadDay(shiftDateText(activeDay, 1)));
   const todayBtn = button("Today", "secondary small", () => loadDay(todayDateText()));
   const dayStatus = el("span", "muted", "");
-  dayNav.append(prevDayBtn, dayInput, nextDayBtn, todayBtn, dayStatus);
+  const zoomSelect = el("select", "secondary small");
+  zoomSelect.setAttribute("aria-label", "Timeline zoom");
+  for (const zoom of [1, 2, 4, 8]) {
+    const option = el("option", "", `${zoom}×`);
+    option.value = zoom;
+    zoomSelect.append(option);
+  }
+  zoomSelect.addEventListener("change", () => {
+    const zoom = Number(zoomSelect.value);
+    tlTrack.style.width = `${zoom * 100}%`;
+    ticks.style.width = `${zoom * 100}%`;
+    tlWrap.classList.toggle("zoomed", zoom > 1);
+    ticks.textContent = "";
+    const everyHours = 6 / zoom;
+    for (let hour = 0; hour <= 24.0001; hour += everyHours) {
+      const label = `${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
+      ticks.append(el("span", "", label));
+    }
+  });
+  dayNav.append(prevDayBtn, dayInput, nextDayBtn, todayBtn, zoomSelect, dayStatus);
 
   const tlWrap = el("div", "timeline-wrap");
   const tlTrack = el("div", "timeline-track");

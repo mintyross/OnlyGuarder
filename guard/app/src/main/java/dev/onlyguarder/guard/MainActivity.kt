@@ -2,9 +2,12 @@ package dev.onlyguarder.guard
 
 import android.Manifest
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -17,6 +20,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.text.InputFilter
 import android.text.InputType
 import android.util.Size
@@ -33,6 +37,8 @@ import android.widget.Switch
 import android.widget.TextView
 import org.json.JSONException
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 
 /**
@@ -42,6 +48,13 @@ import java.util.Locale
  */
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
+    private val updatePrefs by lazy { getSharedPreferences("guard_update", MODE_PRIVATE) }
+    private val downloadComplete = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id == updatePrefs.getLong("download_id", -2L)) openDownloadedApk(id)
+        }
+    }
 
     // Live screen state. The binder exists only while the service runs and the app is open
     private var binder: GuardService.GuardBinder? = null
@@ -137,6 +150,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val filter = android.content.IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadComplete, filter, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(downloadComplete, filter)
         window.statusBarColor = BACKGROUND
         window.navigationBarColor = BACKGROUND
         setupRoot = buildSetupScreen()
@@ -149,6 +165,90 @@ class MainActivity : Activity() {
             showLive()
         } else {
             showSetup()
+        }
+        checkForGuardUpdate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls()) {
+            updatePrefs.getString("pending_url", null)?.let { url ->
+                updatePrefs.edit().remove("pending_url").apply()
+                downloadGuardApk(url)
+            }
+        }
+        val savedId = updatePrefs.getLong("download_id", -1L)
+        if (savedId >= 0L) {
+            val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            manager.query(DownloadManager.Query().setFilterById(savedId)).use { cursor ->
+                if (cursor.moveToFirst() && cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL) {
+                    updatePrefs.edit().remove("download_id").apply()
+                    openDownloadedApk(savedId)
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(downloadComplete) }
+        super.onDestroy()
+    }
+
+    private fun checkForGuardUpdate() {
+        val now = System.currentTimeMillis()
+        if (now - updatePrefs.getLong("last_check", 0L) < 6 * 60 * 60 * 1000L) return
+        updatePrefs.edit().putLong("last_check", now).apply()
+        Thread {
+            val release = try {
+                val connection = URL("https://api.github.com/repos/mintyross/OnlyGuarder/releases/latest").openConnection() as HttpURLConnection
+                connection.connectTimeout = 8000
+                connection.readTimeout = 8000
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                connection.setRequestProperty("User-Agent", "OnlyGuarder-Android")
+                if (connection.responseCode !in 200..299) null
+                else ReleaseUpdate.parseLatest(connection.inputStream.bufferedReader().use { it.readText() })
+            } catch (_: Exception) { null }
+            val current = if (Build.VERSION.SDK_INT >= 28) packageManager.getPackageInfo(packageName, 0).longVersionCode else packageManager.getPackageInfo(packageName, 0).versionCode.toLong()
+            if (release != null && release.versionCode > current) runOnUiThread {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Guard update ${release.tag}")
+                    .setMessage(release.notes.ifBlank { "A newer Guard app is available on GitHub." } + "\n\nAndroid will ask you to confirm installation.")
+                    .setNegativeButton("Later", null)
+                    .setPositiveButton("Download and install") { _, _ -> beginGuardUpdate(release.apkUrl) }
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun beginGuardUpdate(url: String) {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            updatePrefs.edit().putString("pending_url", url).apply()
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        downloadGuardApk(url)
+    }
+
+    private fun downloadGuardApk(url: String) {
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle("OnlyGuarder Guard update")
+            .setDescription("Downloading the signed Guard APK")
+            .setMimeType("application/vnd.android.package-archive")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalFilesDir(this, android.os.Environment.DIRECTORY_DOWNLOADS, "onlyguarder-update.apk")
+        val id = (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+        updatePrefs.edit().putLong("download_id", id).apply()
+    }
+
+    private fun openDownloadedApk(id: Long) {
+        val uri = (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).getUriForDownloadedFile(id)
+        if (uri == null) return
+        val install = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { startActivity(install) } catch (_: Exception) {
+            android.app.AlertDialog.Builder(this).setMessage("Android could not open the downloaded update. Install it from the GitHub Releases page.")
+                .setPositiveButton("Open Releases") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mintyross/OnlyGuarder/releases"))) }
+                .setNegativeButton("Close", null).show()
         }
     }
 
