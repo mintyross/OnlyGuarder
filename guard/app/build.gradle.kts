@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val guardVersionName = providers.gradleProperty("guardVersionName").orElse("0.1.0").get()
+
 android {
     namespace = "dev.onlyguarder.guard"
     compileSdk = 34
@@ -12,8 +14,8 @@ android {
         // Android 7.0 is the design floor. Test phone runs 7.1.2.
         minSdk = 24
         targetSdk = 34
-        versionName = providers.gradleProperty("guardVersionName").orElse("0.1.0").get()
-        versionCode = versionName.split(".").let { parts ->
+        versionName = guardVersionName
+        versionCode = guardVersionName.split(".").let { parts ->
             parts[0].toInt() * 1_000_000 + parts[1].toInt() * 1_000 + parts[2].toInt()
         }
     }
