@@ -38,9 +38,9 @@
   }
   .brand { font-weight: 700; font-size: 1rem; }
   .topbar-spacer { flex: 1; }
-  .bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; background: none; border-color: transparent; color: var(--text); }
+  .btn.bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; background: none; border-color: transparent; color: var(--text); }
   .bell:hover { background: var(--secondary); }
-  .bell svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .bell svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .bell-count { position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #d9534f; color: #fff; font-size: .7rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
   /* The panel keeps its rounded corners because the panel itself never scrolls; the list inside does */
   .notif-panel { position: fixed; z-index: 36; top: 52px; right: 12px; width: min(380px, calc(100vw - 24px)); max-height: min(72vh, calc(100vh - 64px)); overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0, 0, 0, .55); display: flex; flex-direction: column; }
@@ -223,7 +223,11 @@
   .day-strip button { padding: 0; border: 0; border-radius: 2px; background: var(--field); min-width: 0; }
   .day-strip button.has-motion { background: var(--accent); opacity: .85; }
   .day-strip button:hover { opacity: 1; outline: 1px solid var(--text); }
-  .dash-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: start; }
+  .dash-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: stretch; }
+  .dash-lower > * { grid-column: 1 / -1; margin: 0; min-width: 0; }
+  .dash-lower > .dash-alerts { align-self: start; }
+  .dash-notifs { display: flex; flex-direction: column; }
+  .dash-notifs .notif-column { flex: 1 1 auto; min-height: 0; align-content: start; }
   .notif-column { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
   .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .panel-head h2 { margin: 0; }
@@ -284,6 +288,10 @@
   .settings-choices .settings-radio { display: none; }
   .settings-choices .settings-choice-select { display: grid; gap: 4px; }
   .settings-choice-select label { font-size: .95rem; color: var(--text); font-weight: 500; }
+  .settings-slider { display: grid; gap: 6px; min-width: 0; width: min(100%, 320px); }
+  .settings-slider input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+  .settings-slider-scale { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); }
+  .settings-slider-scale span.on { color: var(--text); font-weight: 600; }
   .settings-checks { display: grid; gap: 2px; }
   .settings-checks label { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--text); font-size: .92rem; cursor: pointer; }
   .settings-checks input { width: 18px; height: 18px; flex: 0 0 auto; }
@@ -366,7 +374,14 @@
     .modal video { max-height: 74vh; }
     .live-frame { max-width: 960px; }
     .stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
-    .dash-lower { grid-template-columns: minmax(0, 1fr) 320px; }
+    .dash-cards, .dash-lower { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dash-lower > .dash-strips, .dash-lower > .dash-recent { grid-column: 1 / -2; }
+    .dash-lower > .dash-alerts, .dash-lower > .dash-notifs { grid-column: -2 / -1; }
+    .dash-lower > .dash-strips, .dash-lower > .dash-alerts { grid-row: 1; }
+    .dash-lower > .dash-recent, .dash-lower > .dash-notifs { grid-row: 2; }
+  }
+  @media (min-width: 1280px) {
+    .dash-cards, .dash-lower { grid-template-columns: repeat(var(--dash-cols, 4), minmax(0, 1fr)); }
   }
 </style>
 </head>
@@ -1747,10 +1762,10 @@ function renderDashboard() {
   /* Removed individual H1s as now in topbar */
   const cards = el("div", "dash-cards");
   const lower = el("div", "dash-lower");
-  const left = el("div", "dash-grid");
-  // a plain wrapper: a scrolling wrapper would cut the rounded corners off the panels inside
-  const right = el("div");
-  lower.append(left, right);
+  // Cards and lower panels share one column count, so a side tile is as wide as a card
+  const dashColumns = isAdmin() ? "4" : "3";
+  cards.style.setProperty("--dash-cols", dashColumns);
+  lower.style.setProperty("--dash-cols", dashColumns);
   view.append(cards, lower);
 
   const camCard = button("", "dash-card", () => { location.hash = "#/cameras?offline=1"; });
@@ -1817,14 +1832,16 @@ function renderDashboard() {
   const recentPanel = el("section", "panel");
   const recentTiles = el("div", "event-grid");
   recentPanel.append(el("h2", "", "Recent incidents"), recentTiles);
-  left.append(stripsPanel, recentPanel);
+  stripsPanel.classList.add("dash-strips");
+  recentPanel.classList.add("dash-recent");
 
   const notifPanel = el("section", "panel");
+  notifPanel.classList.add("dash-notifs");
   const notifList = el("div", "notif-column");
   notifList.id = "dashboard-notifs";
   notifPanel.append(el("h2", "", "Notifications"), notifList);
-  right.append(notifPanel);
 
+  let alertsPanel = null;
   if (isAdmin()) {
     const alerts = el("section", "panel");
     const note = el("div", "muted", "");
@@ -1853,8 +1870,11 @@ function renderDashboard() {
       el("div", "mode-switch", segmented),
       note,
     );
-    right.append(alerts);
+    alerts.classList.add("dash-alerts");
+    alertsPanel = alerts;
   }
+  // Alerts sits above Notifications; Recent incidents shares a row with Notifications so they match in height
+  lower.append(stripsPanel, recentPanel, ...(alertsPanel ? [alertsPanel] : []), notifPanel);
 
   const drawStats = (stats) => {
     const { cameras_online: online, cameras_total: total } = stats;
@@ -1959,8 +1979,8 @@ function renderDashboard() {
   if (isAdmin()) {
     api("GET", "/admin/settings").then((settings) => {
       if (token !== renderToken) return;
-      const home = right.querySelector(".mode-switch button");
-      const away = right.querySelectorAll(".mode-switch button")[1];
+      const home = lower.querySelector(".mode-switch button");
+      const away = lower.querySelectorAll(".mode-switch button")[1];
       const mode = settings.alerts_mode || "away";
       home.classList.toggle("on", mode === "home");
       away.classList.toggle("on", mode === "away");
@@ -2340,6 +2360,41 @@ function settingsChoiceRow(labelText, help, options, value, onChange, id) {
   holder.append(fieldset, selectWrap);
   row.append(text, holder);
   return { row, fieldset, select, radios, value: () => select.value };
+}
+
+// Slider over the options in their object order, from the lowest level on the left to the highest on the right
+function settingsSliderRow(labelText, help, options, value, id) {
+  const keys = Object.keys(options);
+  const row = el("div", "settings-row");
+  const text = el("div", "settings-row-text");
+  const label = el("label", "settings-label", labelText);
+  label.htmlFor = id;
+  text.append(label);
+  if (help) text.append(el("p", "settings-help", help));
+
+  const holder = el("div", "settings-control settings-slider");
+  const input = el("input");
+  input.type = "range";
+  input.id = id;
+  input.min = "0";
+  input.max = String(keys.length - 1);
+  input.step = "1";
+  input.value = String(Math.max(0, keys.indexOf(value)));
+  const scale = el("div", "settings-slider-scale");
+  const marks = keys.map((key) => el("span", "", options[key]));
+  scale.append(...marks);
+
+  const show = () => {
+    const index = Number(input.value);
+    marks.forEach((mark, i) => mark.classList.toggle("on", i === index));
+    input.setAttribute("aria-valuetext", options[keys[index]]);
+  };
+  input.addEventListener("input", show);
+  show();
+
+  holder.append(input, scale);
+  row.append(text, holder);
+  return { row, input, value: () => keys[Number(input.value)] };
 }
 
 function settingsOverflow(label, items) {
@@ -3020,7 +3075,7 @@ function renderSettings(section) {
       applyRoom();
     });
 
-    const sensitivity = settingsChoiceRow("Motion sensitivity", "Higher sensitivity detects smaller movement.", SENSITIVITY_LABELS, current.motion_sensitivity, () => {}, "settings-guard-sensitivity");
+    const sensitivity = settingsSliderRow("Motion sensitivity", "Higher sensitivity detects smaller movement.", SENSITIVITY_LABELS, current.motion_sensitivity, "settings-guard-sensitivity");
 
     const body = el("div", "settings-dialog-body");
     body.append(factList, settingsRow("Name", "Shown on camera cards and room views.", name, name.id), settingsRow("Room", "Changing the room applies immediately.", room, room.id), general.row, dialogError, sensitivity.row);
