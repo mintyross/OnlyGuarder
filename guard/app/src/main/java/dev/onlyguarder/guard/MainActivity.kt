@@ -10,10 +10,11 @@ import android.content.Intent
 import android.net.Uri
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Matrix
-import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Bundle
@@ -315,7 +316,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (activeScreen == SCREEN_LIVE) applyLiveLayout()
+        if (activeScreen == SCREEN_LIVE) {
+            applyLiveLayout()
+            previewView.post { applyPreviewTransform() }
+            renderCompose()
+        }
     }
 
     override fun onStart() {
@@ -858,6 +863,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onStopServiceConfirmed() {
+        if (binder == null || !GuardConfig.isServiceEnabled(this)) {
+            ensurePermissionsThenStart()
+            return
+        }
         android.app.AlertDialog.Builder(this)
             .setTitle("Stop the Guard service?")
             .setMessage("Recording and uploads will stop. The service stays stopped after reboot until you start it again.")
@@ -932,8 +941,8 @@ class MainActivity : ComponentActivity() {
             roomName = roomName,
             serverConnected = current?.serverReachable == true,
             lastContact = lastContact,
-            motionScore = ((current?.motionScore ?: 0.0) * 100).toInt(),
-            motionThreshold = (sensitivity.changedFraction * 100).toInt(),
+            motionScore = (current?.motionScore ?: 0.0) * 100.0,
+            motionThreshold = sensitivity.changedFraction * 100.0,
             sensitivity = sensitivity.label(),
             sensitivityChoices = MotionSensitivity.values().map { it.label() },
             resolution = GuardConfig.loadResolution(this).label,
@@ -953,6 +962,10 @@ class MainActivity : ComponentActivity() {
             androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             batterySummary = batterySummary,
             permissionSummary = "Camera ${if (cameraPermission) "allowed" else "not allowed"} · Microphone ${if (microphonePermission) "allowed" else "not allowed"}",
+            cameraPermission = if (cameraPermission) "Allowed" else "Not allowed",
+            microphonePermission = if (microphonePermission) "Allowed" else "Not allowed",
+            serviceRunning = binder != null && GuardConfig.isServiceEnabled(this),
+            previewAspectRatio = previewAspectRatio(),
             updateStatus = updateStatus,
             updateDetail = updateDetail,
             lockMode = uiLockMode,
@@ -1113,29 +1126,38 @@ class MainActivity : ComponentActivity() {
         val viewHeight = previewView.height.toFloat()
         if (viewWidth <= 0f || viewHeight <= 0f) return
 
-        val rotation = displayRotation()
-        val matrix = Matrix()
-        val viewRect = RectF(0f, 0f, viewWidth, viewHeight)
-        val bufferSize = Size(previewResolution.width, previewResolution.height)
-        
-        // Ensure buffer dimensions account for orientation
-        val landscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
-        val bufferWidth = if (landscape) bufferSize.height else bufferSize.width
-        val bufferHeight = if (landscape) bufferSize.width else bufferSize.height
-        
-        val bufferRect = RectF(0f, 0f, bufferWidth.toFloat(), bufferHeight.toFloat())
-        val centerX = viewRect.centerX()
-        val centerY = viewRect.centerY()
-
-        bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
-        matrix.setRectToRect(bufferRect, viewRect, Matrix.ScaleToFit.CENTER)
-        
-        if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
-            matrix.postRotate((90 * (rotation - 2)).toFloat(), centerX, centerY)
-        } else if (rotation == Surface.ROTATION_180) {
-            matrix.postRotate(180f, centerX, centerY)
+        val sourceWidth = previewResolution.width.toFloat()
+        val sourceHeight = previewResolution.height.toFloat()
+        val displayDegrees = displayRotation() * 90
+        val rotation = ((cameraSensorOrientation() - displayDegrees) % 360 + 360) % 360
+        val rotatedWidth = if (rotation == 90 || rotation == 270) sourceHeight else sourceWidth
+        val rotatedHeight = if (rotation == 90 || rotation == 270) sourceWidth else sourceHeight
+        val scale = maxOf(viewWidth / rotatedWidth, viewHeight / rotatedHeight)
+        val left = (viewWidth - rotatedWidth * scale) / 2f
+        val top = (viewHeight - rotatedHeight * scale) / 2f
+        val values = when (rotation) {
+            90 -> floatArrayOf(0f, -scale, left + sourceHeight * scale, scale, 0f, top, 0f, 0f, 1f)
+            180 -> floatArrayOf(-scale, 0f, left + sourceWidth * scale, 0f, -scale, top + sourceHeight * scale, 0f, 0f, 1f)
+            270 -> floatArrayOf(0f, scale, left, -scale, 0f, top + sourceWidth * scale, 0f, 0f, 1f)
+            else -> floatArrayOf(scale, 0f, left, 0f, scale, top, 0f, 0f, 1f)
         }
+        val matrix = Matrix().apply { setValues(values) }
         previewView.setTransform(matrix)
+    }
+
+    private fun cameraSensorOrientation(): Int = runCatching {
+        val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val ids = manager.cameraIdList
+        val backCamera = ids.firstOrNull { id ->
+            manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+        } ?: ids.first()
+        manager.getCameraCharacteristics(backCamera).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+    }.getOrDefault(90)
+
+    private fun previewAspectRatio(): Float {
+        val displayDegrees = displayRotation() * 90
+        val rotation = ((cameraSensorOrientation() - displayDegrees) % 360 + 360) % 360
+        return if (rotation == 90 || rotation == 270) previewResolution.height.toFloat() / previewResolution.width else previewResolution.width.toFloat() / previewResolution.height
     }
 
     private fun pushPreview() {
@@ -1348,7 +1370,7 @@ class MainActivity : ComponentActivity() {
 
     private fun MotionSensitivity.label(): String = when (this) {
         MotionSensitivity.LOW -> "Low"
-        MotionSensitivity.MEDIUM -> "Medium"
+        MotionSensitivity.MEDIUM -> "Mid"
         MotionSensitivity.HIGH -> "High"
         MotionSensitivity.MAXIMUM -> "Max"
     }

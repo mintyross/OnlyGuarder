@@ -2,6 +2,7 @@ package dev.onlyguarder.guard
 
 import android.view.TextureView
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
@@ -80,8 +82,8 @@ data class GuardUiState(
     val roomName: String = "Room not set",
     val serverConnected: Boolean = false,
     val lastContact: String = "Not available",
-    val motionScore: Int = 0,
-    val motionThreshold: Int = 0,
+    val motionScore: Double = 0.0,
+    val motionThreshold: Double = 0.0,
     val sensitivity: String = "Normal",
     val sensitivityChoices: List<String> = listOf("Low", "Normal", "High"),
     val resolution: String = "Default",
@@ -101,6 +103,10 @@ data class GuardUiState(
     val androidVersion: String = "",
     val batterySummary: String = "Not available",
     val permissionSummary: String = "Not available",
+    val cameraPermission: String = "Not available",
+    val microphonePermission: String = "Not available",
+    val serviceRunning: Boolean = false,
+    val previewAspectRatio: Float = 16f / 9f,
     val updateStatus: GuardUiUpdateStatus = GuardUiUpdateStatus.IDLE,
     val updateDetail: String = "",
     val lockMode: GuardUiLockMode = GuardUiLockMode.NONE,
@@ -230,14 +236,14 @@ private fun GuardHome(state: GuardUiState, callbacks: GuardUiCallbacks, previewV
                 GuardControls(state, callbacks)
             }
             Column(Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                PreviewCard(previewView, state.previewLabel)
+                PreviewCard(previewView, state.previewLabel, state.previewAspectRatio)
                 Text("${state.cameraName} · ${state.roomName}", style = MaterialTheme.typography.titleMedium)
             }
         }
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             StateCard(state, status.first, status.second)
-            PreviewCard(previewView, state.previewLabel)
+            PreviewCard(previewView, state.previewLabel, state.previewAspectRatio)
             MotionCard(state)
             PrimaryGuardAction(state.status, callbacks)
             GuardControls(state, callbacks)
@@ -278,10 +284,10 @@ private fun StateCard(state: GuardUiState, title: String, detail: String) {
 }
 
 @Composable
-private fun PreviewCard(previewView: TextureView?, label: String) {
+private fun PreviewCard(previewView: TextureView?, label: String, aspectRatio: Float) {
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF060908)), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().aspectRatio(aspectRatio.coerceIn(0.5f, 2f)), contentAlignment = Alignment.Center) {
                 if (previewView != null) {
                     AndroidView(
                         factory = { previewView },
@@ -301,7 +307,7 @@ private fun MotionCard(state: GuardUiState) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Motion detector", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("Score ${state.motionScore} · threshold ${state.motionThreshold}", style = MaterialTheme.typography.bodyLarge)
+            Text("Score ${"%.1f".format(java.util.Locale.US, state.motionScore)} · threshold ${"%.1f".format(java.util.Locale.US, state.motionThreshold)}", style = MaterialTheme.typography.bodyLarge)
             Text("Detector signal, not a count of people.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -403,7 +409,7 @@ private fun InputField(label: String, value: String, onChange: (String) -> Unit,
 @Composable
 private fun DeviceScreen(state: GuardUiState, callbacks: GuardUiCallbacks) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        InfoCard("Device status", listOf("App version" to state.appVersion, "Android" to state.androidVersion, "Battery" to state.batterySummary, "Permissions" to state.permissionSummary, "Actual resolution" to state.actualResolution, "Last server contact" to state.lastContact))
+        InfoCard("Device status", listOf("App version" to state.appVersion, "Android" to state.androidVersion, "Battery" to state.batterySummary, "Actual resolution" to state.actualResolution, "Last server contact" to state.lastContact), listOf("Camera" to state.cameraPermission, "Microphone" to state.microphonePermission))
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Updates", style = MaterialTheme.typography.titleLarge)
@@ -419,8 +425,8 @@ private fun DeviceScreen(state: GuardUiState, callbacks: GuardUiCallbacks) {
                 }
             }
         }
-        OutlinedButton(onClick = callbacks.onStopService, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Stop service…") }
-        Text("Stopping ends recording and may leave the camera stopped after reboot.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(onClick = callbacks.onStopService, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(if (state.serviceRunning) "Stop service" else "Start service") }
+        Text(if (state.serviceRunning) "Stopping ends recording and may leave the camera stopped after reboot." else "Starting resumes recording and uploads." , style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -433,14 +439,22 @@ private fun updateCopy(state: GuardUiState): String = when (state.updateStatus) 
 }
 
 @Composable
-private fun InfoCard(title: String, rows: List<Pair<String, String>>) {
+private fun InfoCard(title: String, rows: List<Pair<String, String>>, bullets: List<Pair<String, String>> = emptyList()) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
             rows.forEach { (label, value) ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(value.ifBlank { "Not available" }, fontWeight = FontWeight.Medium)
+                    Text(value.ifBlank { "Not available" }, modifier = Modifier.weight(1f).padding(start = 16.dp), textAlign = TextAlign.End, fontWeight = FontWeight.Medium)
+                }
+            }
+            if (bullets.isNotEmpty()) {
+                Text("Permissions", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                bullets.forEach { (label, value) ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text("• $label: $value", modifier = Modifier.weight(1f), textAlign = TextAlign.End, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }
