@@ -159,11 +159,11 @@ The Guard app is published as an APK file on the project's **GitHub Releases** p
 1. On the phone, open the release page in a browser and download the newest APK file.
 2. Open the downloaded file. Android will ask whether you allow installs from this source. Allow it for the browser or file manager you used, then install.
 
-> [!WARNING]
-> **Releases are not published yet.** Until the first release, the APK must be built from the `guard/` folder. The steps are in the expandable section below.
+> [!NOTE]
+> Signed APK releases are available on the project's **GitHub Releases** page. Build from the `guard/` folder only for development or recovery; the steps are in the expandable section below.
 
 <details>
-<summary><b>Build the APK yourself (until the first release)</b></summary>
+<summary><b>Build the APK yourself (development or recovery)</b></summary>
 
 1. On any computer, install [Android Studio](https://developer.android.com/studio).
 2. Open the `guard/` folder from the project as a project.
