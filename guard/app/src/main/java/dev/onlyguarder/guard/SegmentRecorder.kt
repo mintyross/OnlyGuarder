@@ -58,6 +58,9 @@ class SegmentRecorder(
     private val scorer = MotionScorer()
     private val tracker = MotionEventTracker(onEvent = onMotion)
     private var analysisReader: ImageReader? = null
+    // Recorder outputs must be supported by this camera. Keep the choices in sync with the
+    // camera's advertised MediaRecorder sizes instead of silently retrying 480p forever.
+    @Volatile private var supportedResolutions: Set<VideoResolution> = setOf(VideoResolution.SD)
 
     // Read on the recorder thread for every frame, so a change applies without restarting the segment
     @Volatile private var motionSensitivity = sensitivity
@@ -96,8 +99,23 @@ class SegmentRecorder(
             running = false
             return
         }
-        sensorOrientation = cameraManager.getCameraCharacteristics(cameraId)
-            .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: DEFAULT_SENSOR_ORIENTATION
+        val characteristics = cameraManager.getCameraCharacteristics(cameraId)
+        sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION)
+            ?: DEFAULT_SENSOR_ORIENTATION
+        supportedResolutions = characteristics
+            .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(MediaRecorder::class.java)
+            ?.let { sizes ->
+                VideoResolution.values().filter { choice ->
+                    sizes.any { size ->
+                        (size.width == choice.width && size.height == choice.height) ||
+                            (size.width == choice.height && size.height == choice.width)
+                    }
+                }.toSet()
+            }
+            ?.ifEmpty { setOf(VideoResolution.SD) }
+            ?: setOf(VideoResolution.SD)
+        effectiveResolution = chooseSupportedResolution(effectiveResolution)
         if (analysisReader == null) {
             analysisReader = ImageReader.newInstance(VIDEO_WIDTH, VIDEO_HEIGHT, ImageFormat.YUV_420_888, 2)
                 .also { reader -> reader.setOnImageAvailableListener({ onAnalysisFrame(it) }, handler) }
@@ -166,11 +184,26 @@ class SegmentRecorder(
     /** Changes the recording size. A running segment is closed, and a new one starts at the new size. */
     fun setResolution(value: VideoResolution) {
         handler.post {
-            if (effectiveResolution == value) return@post
-            effectiveResolution = value
+            val supported = chooseSupportedResolution(value)
+            if (effectiveResolution == supported) return@post
+            effectiveResolution = supported
             if (running && recorder != null) rotateSegment()
         }
     }
+
+    private fun chooseSupportedResolution(requested: VideoResolution): VideoResolution {
+        val supported = supportedResolutions
+        return VideoResolution.values()
+            .filter { it in supported && it.width <= requested.width && it.height <= requested.height }
+            .maxByOrNull { it.width.toLong() * it.height }
+            ?: supported.firstOrNull()
+            ?: VideoResolution.SD
+    }
+
+    private fun lowerSupportedResolution(current: VideoResolution): VideoResolution? =
+        VideoResolution.values()
+            .filter { it in supportedResolutions && it.width * it.height < current.width * current.height }
+            .maxByOrNull { it.width.toLong() * it.height }
 
     /** Applies a new sensitivity to the frames that arrive from now on. */
     fun updateSensitivity(sensitivity: MotionSensitivity) {
@@ -279,14 +312,19 @@ class SegmentRecorder(
             openSession()
         } catch (e: Exception) {
             Log.e(TAG, "Could not start segment", e)
-            // A size the phone cannot record falls back to 480p, so recording never stops for it
-            if (effectiveResolution != VideoResolution.SD) {
-                Log.w(TAG, "Recording size ${effectiveResolution.label} refused, falling back to 480p")
-                effectiveResolution = VideoResolution.SD
-            }
+            // Do not mark the requested size as supported based on a generic recorder failure.
+            // A camera may advertise a size it cannot use with the current output combination.
+            Log.w(TAG, "Could not prepare recording at ${effectiveResolution.label}")
             recorder?.release()
             recorder = null
-            retryLater()
+            val lower = lowerSupportedResolution(effectiveResolution)
+            if (lower != null) {
+                Log.w(TAG, "Retrying recording at ${lower.label}")
+                effectiveResolution = lower
+                beginSegment()
+            } else {
+                retryLater()
+            }
         }
     }
 
@@ -347,7 +385,18 @@ class SegmentRecorder(
                         openSession(allowPreview = false)
                     } else {
                         Log.e(TAG, "Capture session failed to configure")
-                        retryLater()
+                        val lower = lowerSupportedResolution(effectiveResolution)
+                        if (lower != null) {
+                            session.close()
+                            sessionGeneration++
+                            recorder?.release()
+                            recorder = null
+                            recorderStarted = false
+                            effectiveResolution = lower
+                            beginSegment()
+                        } else {
+                            retryLater()
+                        }
                     }
                 }
             }, handler)

@@ -11,6 +11,7 @@ import java.util.UUID
 
 /** The camera name and room saved on the server, with the rooms the owner can choose from. */
 data class GuardSetup(val label: String, val roomId: Int?, val rooms: List<Pair<Int, String>>)
+data class HeartbeatControl(val sensitivity: MotionSensitivity?, val previewFps: Float)
 
 /**
  * The server refused the device token, which happens when the owner removed this phone.
@@ -36,17 +37,20 @@ class ServerClient(private val config: GuardConfig) {
     }
 
     /**
-     * Sends the battery, queue and recording state. Returns the motion sensitivity the admin panel has set,
-     * or null when the server did not send one. Throws IOException when the server is unreachable.
+     * Sends battery, queue and recording state and returns current server controls. Throws IOException when unreachable.
      */
-    fun sendHeartbeat(battery: Int, queueSize: Int, recording: Boolean, moving: Boolean): MotionSensitivity? {
+    fun sendHeartbeat(battery: Int, queueSize: Int, recording: Boolean, moving: Boolean): HeartbeatControl {
         val body = """{"battery": $battery, "queue_size": $queueSize, "recording": $recording, "moving": $moving}"""
         val reply = post("/guards/${config.guardId}/heartbeat", "application/json") { out ->
             out.writeBytes(body)
         }
-        if (reply.code !in 200..299) return null
-        val name = JSONObject(reply.body).optString("motion_sensitivity", "")
-        return MotionSensitivity.values().firstOrNull { it.name.equals(name, ignoreCase = true) }
+        if (reply.code !in 200..299) return HeartbeatControl(null, SnapshotSender.DEFAULT_FPS)
+        val json = JSONObject(reply.body)
+        val name = json.optString("motion_sensitivity", "")
+        val sensitivity = MotionSensitivity.values().firstOrNull { it.name.equals(name, ignoreCase = true) }
+        val previewFps = json.optDouble("preview_fps", SnapshotSender.DEFAULT_FPS.toDouble())
+            .toFloat().coerceIn(SnapshotSender.MIN_FPS, SnapshotSender.MAX_FPS)
+        return HeartbeatControl(sensitivity, previewFps)
     }
 
     /**

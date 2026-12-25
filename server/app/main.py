@@ -90,7 +90,8 @@ CREATE TABLE IF NOT EXISTS devices (
     guard_id TEXT PRIMARY KEY,
     token_hash TEXT NOT NULL,
     created_at REAL NOT NULL,
-    motion_sensitivity TEXT NOT NULL DEFAULT 'medium'
+    motion_sensitivity TEXT NOT NULL DEFAULT 'medium',
+    desired_preview_fps REAL NOT NULL DEFAULT 0.5
 );
 CREATE TABLE IF NOT EXISTS movements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -201,6 +202,7 @@ class ControlRequest(BaseModel):
     recording: bool
     # None keeps the phone's current recording size
     resolution: Optional[Literal["SD", "HD", "FULL_HD"]] = None
+    preview_fps: Optional[float] = Field(default=None, ge=0.5, le=5.0)
 
 
 class MovementEvent(BaseModel):
@@ -508,8 +510,16 @@ def clip_video(parts: list[tuple[Path, float, float]], output: Path) -> bool:
             "veryfast",
             "-crf",
             "26",
+            # Keep exported clips compatible with common desktop players, including players
+            # that do not support the camera's source pixel format or color subsampling.
+            "-pix_fmt",
+            "yuv420p",
             "-c:a",
-            "copy",
+            "aac",
+            "-b:a",
+            "128k",
+            "-avoid_negative_ts",
+            "make_zero",
             "-movflags",
             "+faststart",
             str(dest),
@@ -610,6 +620,7 @@ def create_app(
             # What the owner asked for on the phone. The phone reads it from the heartbeat reply and applies it.
             "desired_recording": "INTEGER NOT NULL DEFAULT 1",
             "desired_resolution": "TEXT",
+            "desired_preview_fps": "REAL NOT NULL DEFAULT 0.5",
         },
         "segments": {
             "watermarked": "INTEGER NOT NULL DEFAULT 0",
@@ -1192,12 +1203,13 @@ def create_app(
         validate_guard_id(guard_id)
         with connect() as db:
             cursor = db.execute(
-                "UPDATE devices SET desired_recording = ?, desired_resolution = ? WHERE guard_id = ?",
-                (int(body.recording), body.resolution, guard_id),
+                "UPDATE devices SET desired_recording = ?, desired_resolution = ?, "
+                "desired_preview_fps = COALESCE(?, desired_preview_fps) WHERE guard_id = ?",
+                (int(body.recording), body.resolution, body.preview_fps, guard_id),
             )
             if cursor.rowcount == 0:
                 raise HTTPException(status_code=404, detail="unknown guard")
-        return {"recording": body.recording, "resolution": body.resolution}
+        return {"recording": body.recording, "resolution": body.resolution, "preview_fps": body.preview_fps}
 
     @app.delete("/admin/guards/{guard_id}", dependencies=[Depends(require_admin)])
     def remove_guard(guard_id: str):
@@ -1539,19 +1551,22 @@ def create_app(
                 (guard_id, time.time(), body.battery, body.queue_size, int(body.recording), int(body.moving)),
             )
             row = db.execute(
-                "SELECT motion_sensitivity, desired_recording, desired_resolution FROM devices WHERE guard_id = ?",
+                "SELECT motion_sensitivity, desired_recording, desired_resolution, desired_preview_fps "
+                "FROM devices WHERE guard_id = ?",
                 (guard_id,),
             ).fetchone()
         # Each phone gets its own sensitivity, which the admin panel or the phone itself can change
         sensitivity = row[0] if row else DEFAULT_MOTION_SENSITIVITY
         recording = bool(row[1]) if row else True
         resolution = row[2] if row else None
+        preview_fps = row[3] if row else 0.5
         # The phone applies recording and resolution when they change, so the reply carries the current request
         return {
             "ok": True,
             "motion_sensitivity": sensitivity,
             "recording": recording,
             "resolution": resolution,
+            "preview_fps": preview_fps,
         }
 
     @app.get("/guards/{guard_id}/setup")
@@ -1741,7 +1756,7 @@ def create_app(
             rooms = db.execute("SELECT id, name FROM rooms ORDER BY name COLLATE NOCASE").fetchall()
             cameras = db.execute(
                 "SELECT d.guard_id, d.label, d.room_id, d.general_view, h.last_seen, h.recording, "
-                "h.moving, d.motion_sensitivity, d.desired_recording, d.desired_resolution, "
+                "h.moving, d.motion_sensitivity, d.desired_recording, d.desired_resolution, d.desired_preview_fps, "
                 "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_motion, "
                 "(SELECT MAX(e.started_at) FROM events e WHERE e.guard_id = d.guard_id) AS last_event "
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
@@ -1781,10 +1796,11 @@ def create_app(
                 "motion_sensitivity": c[7],
                 "desired_recording": bool(c[8]),
                 "desired_resolution": c[9],
+                "desired_preview_fps": c[10],
                 "snapshot_at": snapshot_time(c[0]),
                 # The viewer reloads a camera's motion list when this changes
-                "last_motion_at": c[10],
-                "last_event_at": c[11],
+                "last_motion_at": c[11],
+                "last_event_at": c[12],
             }
             for c in visible_cameras
         ]
@@ -1803,6 +1819,7 @@ def create_app(
                     "motion_sensitivity": DEFAULT_MOTION_SENSITIVITY,
                     "desired_recording": False,
                     "desired_resolution": None,
+                    "desired_preview_fps": 0.5,
                     "snapshot_at": None,
                     "last_motion_at": None,
                     "last_event_at": last_event_at,

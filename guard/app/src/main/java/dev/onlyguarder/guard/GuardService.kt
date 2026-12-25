@@ -118,7 +118,8 @@ class GuardService : Service() {
                         batteryPercent(), currentQueue.pendingCount(), recording, moving,
                     )
                     serverReachable = true
-                    applyServerSensitivity(wanted)
+                    applyServerSensitivity(wanted.sensitivity)
+                    snapshotSender?.setPreviewFps(wanted.previewFps)
                 } catch (e: DeviceRemovedException) {
                     // The loop ends here, because the service stops itself after the pairing is cleared
                     onRemovedFromServer()

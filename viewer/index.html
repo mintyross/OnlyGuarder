@@ -51,6 +51,8 @@
   .notif-row .when { font-size: .78rem; color: var(--muted); }
   .notif-row .head { display: flex; gap: 8px; align-items: baseline; font-weight: 600; font-size: .9rem; }
   .notif-row .head span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .notif-row .head .kind { flex: 0 0 auto; white-space: nowrap; overflow-wrap: normal; }
+  .notif-row .head > span:last-child { flex: 1 1 auto; }
   .notif-row .kind { font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
   .notif-row .body { font-size: .85rem; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
   .nav-brand { display: none; }
@@ -122,8 +124,7 @@
   .timeline-track { position: relative; height: 28px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: visible; }
   .tl-selection { position: absolute; top: -1px; bottom: -1px; background: rgba(91, 156, 255, .28); border: 1px solid var(--accent); pointer-events: none; z-index: 2; }
   .tl-seg { position: absolute; top: 3px; bottom: 3px; background: var(--accent); opacity: .75; border-radius: 3px; pointer-events: none; }
-  .tl-inc { position: absolute; top: -12px; width: 8px; height: 10px; margin-left: -4px; background: #f0a830; border-radius: 2px 2px 0 0; cursor: pointer; border: 0; padding: 0; }
-  .tl-inc:hover, .tl-inc:focus-visible { background: #ffc65c; outline: none; }
+  .tl-inc { position: absolute; top: 3px; bottom: 3px; min-width: 3px; background: #ff477e; border-radius: 3px; box-shadow: 0 0 7px rgba(255, 71, 126, .8); pointer-events: none; }
   .tl-playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 2; }
   .tl-ticks { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-top: 4px; }
   .tl-tip { position: fixed; z-index: 35; width: 176px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.55); pointer-events: none; }
@@ -229,9 +230,9 @@
   .dash-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: stretch; }
   .dash-lower > * { grid-column: 1 / -1; margin: 0; min-width: 0; }
   .dash-lower > .dash-alerts { align-self: start; }
-  .dash-notifs { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .dash-notifs { display: flex; flex-direction: column; min-width: 0; min-height: 0; max-height: 60vh; overflow: hidden; }
   .dash-notifs .notif-column { flex: 1 1 auto; min-height: 0; align-content: start; }
-  .notif-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: 60vh; overflow-y: auto; overflow-x: hidden; }
+  .notif-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-y: auto; overflow-x: hidden; }
   .notif-column > * { min-width: 0; max-width: 100%; }
   .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .panel-head h2 { margin: 0; }
@@ -1407,19 +1408,31 @@ function renderCamera(guard, query = new URLSearchParams()) {
   const playBtn = button("Play", "small", () => engine.togglePlay());
   const muteBtn = button("Mute", "secondary small", () => engine.toggleMute());
   const fsBtn = button("Full screen", "secondary small", () => engine.toggleFullscreen());
-  const fpsValues = [0.5, 1, 2, 5, 10];
   const fpsSlider = el("input", "");
-  fpsSlider.type = "range"; fpsSlider.min = "0"; fpsSlider.max = String(fpsValues.length - 1); fpsSlider.step = "1";
-  fpsSlider.value = String(Math.max(0, [2000, 1000, 500, 200, 100].indexOf(snapshotPollMs)));
+  fpsSlider.type = "range"; fpsSlider.min = "0.5"; fpsSlider.max = "5"; fpsSlider.step = "0.1";
+  fpsSlider.value = String(cam.desired_preview_fps ?? 0.5);
+  setSnapshotPollMs(Math.round(1000 / Number(fpsSlider.value)));
   fpsSlider.setAttribute("aria-label", "Live preview frame rate");
-  const fpsLabel = el("span", "muted", `${fpsValues[Number(fpsSlider.value)]} FPS`);
+  const fpsLabel = el("span", "muted", `${Number(fpsSlider.value).toFixed(1)} FPS target`);
+  const fpsStatus = el("span", "muted", isAdmin() ? "Phone applies changes within about 30 seconds." : "Capture rate is set by an admin.");
+  fpsSlider.disabled = !isAdmin();
+  fpsSlider.title = isAdmin() ? "Target snapshot rate for this camera" : "Only an admin can change the camera capture rate";
   fpsSlider.addEventListener("input", () => {
-    const index = Number(fpsSlider.value);
-    setSnapshotPollMs([2000, 1000, 500, 200, 100][index]);
-    fpsLabel.textContent = `${fpsValues[index]} FPS`;
+    const fps = Number(fpsSlider.value);
+    setSnapshotPollMs(Math.round(1000 / fps));
+    fpsLabel.textContent = `${fps.toFixed(1)} FPS target`;
+  });
+  fpsSlider.addEventListener("change", () => {
+    if (!isAdmin()) return;
+    const fps = Number(fpsSlider.value);
+    sendControl(cam.guard_id, {
+      recording: cam.desired_recording,
+      resolution: cam.desired_resolution,
+      preview_fps: fps,
+    }, fpsStatus, `Preview target set to ${fps.toFixed(1)} FPS. The phone applies it within about 30 seconds.`);
   });
   const speedSlider = el("input", "");
-  speedSlider.type = "range"; speedSlider.min = "1"; speedSlider.max = "8"; speedSlider.step = "0.5"; speedSlider.value = "1";
+  speedSlider.type = "range"; speedSlider.min = "1"; speedSlider.max = "8"; speedSlider.step = "0.1"; speedSlider.value = "1";
   speedSlider.setAttribute("aria-label", "Playback speed");
   const speedLabel = el("span", "muted", "1×");
   speedSlider.addEventListener("input", () => {
@@ -1428,7 +1441,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
     speedLabel.textContent = `${speed}×`;
   });
   const timeReadout = el("span", "muted", "Live");
-  playerBar.append(liveBtn, playBtn, muteBtn, fsBtn, el("span", "muted", "FPS"), fpsSlider, fpsLabel, el("span", "muted", "Speed"), speedSlider, speedLabel, el("span", "spacer"), timeReadout);
+  playerBar.append(liveBtn, playBtn, muteBtn, fsBtn, el("span", "muted", "FPS"), fpsSlider, fpsLabel, fpsStatus, el("span", "muted", "Speed"), speedSlider, speedLabel, el("span", "spacer"), timeReadout);
 
   const tlPanel = el("section", "panel timeline-panel");
   const initialT = query.get("t");
@@ -1442,12 +1455,14 @@ function renderCamera(guard, query = new URLSearchParams()) {
   const todayBtn = button("Today", "secondary small", () => loadDay(todayDateText()));
   const dayStatus = el("span", "muted", "");
   const zoomSlider = el("input", "");
-  zoomSlider.type = "range"; zoomSlider.min = "1"; zoomSlider.max = "8"; zoomSlider.step = "1"; zoomSlider.value = "1";
+  zoomSlider.type = "range"; zoomSlider.min = "1"; zoomSlider.max = "8"; zoomSlider.step = "0.1"; zoomSlider.value = "1";
   zoomSlider.setAttribute("aria-label", "Timeline zoom");
   const zoomLabel = el("span", "muted", "1×");
   zoomSlider.addEventListener("input", () => {
+    const current = engine.currentTime();
+    const anchorRatio = current === null ? 0.5 : Math.max(0, Math.min(1, (current - dayStartEpoch) / DAY_SECONDS));
     const zoom = Number(zoomSlider.value);
-    zoomLabel.textContent = `${zoom}×`;
+    zoomLabel.textContent = `${zoom}\u00d7`;
     tlTrack.style.width = `${zoom * 100}%`;
     ticks.style.width = `${zoom * 100}%`;
     tlWrap.classList.toggle("zoomed", zoom > 1);
@@ -1457,6 +1472,10 @@ function renderCamera(guard, query = new URLSearchParams()) {
       const label = `${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
       ticks.append(el("span", "", label));
     }
+    if (zoom > 1) {
+      const contentX = anchorRatio * tlTrack.scrollWidth;
+      tlWrap.scrollLeft = Math.max(0, contentX - tlWrap.clientWidth / 2);
+    } else tlWrap.scrollLeft = 0;
   });
   dayNav.append(prevDayBtn, dayInput, nextDayBtn, todayBtn, el("span", "muted", "Zoom"), zoomSlider, zoomLabel, dayStatus);
 
@@ -1490,17 +1509,6 @@ function renderCamera(guard, query = new URLSearchParams()) {
   const rangeControls = el("div", "row");
   rangeControls.append(rangeButton, downloadRange, rangeInfo);
   tlPanel.append(dayNav, tlWrap, rangeControls);
-
-  const tip = el("div", "tl-tip");
-  tip.hidden = true;
-  const tipImg = el("img");
-  tipImg.alt = "";
-  const tipTime = el("div", "");
-  const tipMeta = el("div", "tl-tip-meta");
-  const tipBody = el("div", "tl-tip-body");
-  tipBody.append(tipTime, tipMeta);
-  tip.append(tipImg, tipBody);
-  document.body.append(tip);
 
   const side = el("aside", "cam-side");
   const info = el("section", "panel");
@@ -1577,32 +1585,13 @@ function renderCamera(guard, query = new URLSearchParams()) {
       tlTrack.append(block);
     }
     for (const inc of data.incidents) {
-      const pos = Math.max(0, Math.min(100, ((inc.started_at - dayStartEpoch) / DAY_SECONDS) * 100));
-      const mark = el("button", "tl-inc");
-      mark.type = "button";
-      mark.style.left = `${pos}%`;
-      mark.setAttribute("aria-label", `Incident at ${timeText(inc.started_at)}`);
-      const showTip = () => {
-        const rect = mark.getBoundingClientRect();
-        tipImg.hidden = false;
-        tipImg.onerror = () => { tipImg.hidden = true; };
-        tipImg.src = `/guards/${encodeURIComponent(guard)}/events/${inc.picture_event_id}/picture`;
-        tipTime.textContent = timeText(inc.started_at);
-        tipMeta.textContent = `score ${inc.max_score.toFixed(2)} · ${durationText(inc.ended_at - inc.started_at)}`;
-        tip.style.left = `${Math.max(8, Math.min(window.innerWidth - 184, rect.left - 80))}px`;
-        tip.style.top = `${Math.max(8, rect.top - 150)}px`;
-        tip.hidden = false;
-      };
-      const hideTip = () => { tip.hidden = true; };
-      mark.addEventListener("mouseenter", showTip);
-      mark.addEventListener("focus", showTip);
-      mark.addEventListener("mouseleave", hideTip);
-      mark.addEventListener("blur", hideTip);
-      mark.addEventListener("click", (event) => {
-        event.stopPropagation();
-        hideTip();
-        engine.seek(inc.started_at, true);
-      });
+      const start = Math.max(dayStartEpoch, inc.started_at);
+      const end = Math.min(dayStartEpoch + DAY_SECONDS, inc.ended_at);
+      if (end <= start) continue;
+      const mark = el("div", "tl-inc");
+      mark.style.left = `${((start - dayStartEpoch) / DAY_SECONDS) * 100}%`;
+      mark.style.width = `${Math.max(0.25, ((end - start) / DAY_SECONDS) * 100)}%`;
+      mark.title = `Incident at ${timeText(inc.started_at)} (${durationText(inc.ended_at - inc.started_at)})`;
       tlTrack.append(mark);
     }
 
@@ -1671,7 +1660,6 @@ function renderCamera(guard, query = new URLSearchParams()) {
   };
   let dragging = false;
   tlTrack.addEventListener("pointerdown", (event) => {
-    if (event.target.classList.contains("tl-inc")) return;
     dragging = true;
     tlTrack.setPointerCapture(event.pointerId);
     if (selectMode) {
@@ -1723,7 +1711,6 @@ function renderCamera(guard, query = new URLSearchParams()) {
   cameraCleanup = () => {
     document.removeEventListener("keydown", onKeyDown);
     engine.destroy();
-    tip.remove();
   };
 
   live.append(frame, playerBar, tlPanel);

@@ -10,7 +10,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Sends a still picture of the camera to the server at most every [INTERVAL_MS], for the live preview.
+ * Sends still pictures of the camera at the server-requested cadence for the live preview.
  * JPEG encoding and the upload run on their own thread, so the camera callback never waits for the network.
  * A picture is dropped while the previous one is still being sent.
  */
@@ -18,11 +18,16 @@ class SnapshotSender(private val client: ServerClient, private val eventPictures
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
     private val pictureWorker: ExecutorService = Executors.newSingleThreadExecutor()
     private var lastOfferedMs = 0L
+    @Volatile private var intervalMs = intervalFor(DEFAULT_FPS)
     @Volatile private var busy = false
     @Volatile private var pictureBusy = false
 
     /** Called on the camera thread, so it only checks the timing before a frame is copied. */
-    fun wants(nowMs: Long): Boolean = !busy && nowMs - lastOfferedMs >= INTERVAL_MS
+    fun wants(nowMs: Long): Boolean = !busy && nowMs - lastOfferedMs >= intervalMs
+
+    fun setPreviewFps(fps: Float) {
+        intervalMs = intervalFor(fps.coerceIn(MIN_FPS, MAX_FPS))
+    }
 
     /** Called on the camera thread with NV21 bytes of one frame. Returns true when the picture was queued. */
     fun offer(nv21: ByteArray, width: Int, height: Int, nowMs: Long): Boolean {
@@ -76,8 +81,11 @@ class SnapshotSender(private val client: ServerClient, private val eventPictures
     }
 
     companion object {
-        const val INTERVAL_MS = 2_000L
+        const val DEFAULT_FPS = 0.5f
+        const val MIN_FPS = 0.5f
+        const val MAX_FPS = 5.0f
         const val QUALITY = 60
         private const val TAG = "SnapshotSender"
+        private fun intervalFor(fps: Float): Long = (1000f / fps).toLong().coerceAtLeast(200L)
     }
 }
