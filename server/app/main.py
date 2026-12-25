@@ -904,13 +904,16 @@ def create_app(
     # Footage watermark, done one clip at a time in the background so uploads never wait for ffmpeg
 
     stamp_queue: "queue.Queue[tuple]" = queue.Queue()
+    stamp_lock = threading.Lock()
 
     def stamp_worker() -> None:
         while True:
             segment_id, path, top_line, started_at = stamp_queue.get()
             try:
                 target = Path(path)
-                if target.exists() and stamp_video(target, top_line, started_at):
+                with stamp_lock:
+                    stamped = target.exists() and stamp_video(target, top_line, started_at)
+                if stamped:
                     with connect() as db:
                         db.execute(
                             "UPDATE segments SET size_bytes = ?, watermarked = 1 WHERE id = ?",
@@ -1675,11 +1678,21 @@ def create_app(
     ):
         check_guard(guard_id, x_guard_token)
         data = await request.body()
-        validate_jpeg_upload(data, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_SIDE, "event picture")
-        target = event_picture_path(guard_id, started_at)
+        image = validate_jpeg_upload(data, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_SIDE, "event picture")
+        with connect() as db:
+            row = db.execute(
+                "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id WHERE d.guard_id = ?",
+                (guard_id,),
+            ).fetchone()
+        label, room_name = row if row else ("", None)
+        top_line = " · ".join(part for part in (label or guard_id, room_name) if part)
+        time_line = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started_at))
+        stamped = draw_watermark(image, top_line, time_line)
+        raw_target = event_picture_path(guard_id, started_at)
+        target = raw_target.with_name(raw_target.stem + "_stamped.jpg")
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_name(target.name + ".part")
-        partial.write_bytes(data)
+        stamped.save(partial, "JPEG", quality=SNAPSHOT_QUALITY)
         partial.replace(target)
         return {"ok": True}
 
@@ -2124,21 +2137,45 @@ def create_app(
             if event is None:
                 raise HTTPException(status_code=404, detail="event not found")
             phone_pic = event_picture_path(guard_id, event[0])
+            stamped_phone_pic = phone_pic.with_name(phone_pic.stem + "_stamped.jpg")
+            if stamped_phone_pic.exists():
+                return FileResponse(stamped_phone_pic, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
             if phone_pic.exists():
-                return FileResponse(phone_pic, media_type="image/jpeg")
+                camera = db.execute(
+                    "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id WHERE d.guard_id = ?",
+                    (guard_id,),
+                ).fetchone()
+                label, room_name = camera if camera else ("", None)
+                raw_image = Image.open(phone_pic).convert("RGB")
+                top_line = " · ".join(part for part in (label or guard_id, room_name) if part)
+                time_line = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(event[0]))
+                stamped = draw_watermark(raw_image, top_line, time_line)
+                stamped_phone_pic.parent.mkdir(parents=True, exist_ok=True)
+                stamped.save(stamped_phone_pic, "JPEG", quality=SNAPSHOT_QUALITY)
+                return FileResponse(stamped_phone_pic, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
             seg = db.execute(
                 "SELECT path, started_at FROM segments "
                 "WHERE guard_id = ? AND started_at < ? AND ended_at > ? ORDER BY started_at LIMIT 1",
                 (guard_id, event[1], event[0]),
             ).fetchone()
+            camera = db.execute(
+                "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id WHERE d.guard_id = ?",
+                (guard_id,),
+            ).fetchone()
         if seg is None or not Path(seg[0]).exists():
             raise HTTPException(status_code=404, detail="no footage covers this event")
-        cached = data_dir / "event_pictures" / f"event_{event_id}.jpg"
+        cached = data_dir / "event_pictures" / f"event_{event_id}_stamped.jpg"
         if cached.exists():
             return FileResponse(cached, media_type="image/jpeg")
         offset_s = max(0.0, (event[0] + event[1]) / 2.0 - seg[1])
         if not extract_event_picture(Path(seg[0]), offset_s, cached):
             raise HTTPException(status_code=404, detail="could not extract event picture")
+        image = Image.open(cached).convert("RGB")
+        label, room_name = camera if camera else ("", None)
+        top_line = " · ".join(part for part in (label or guard_id, room_name) if part)
+        time_line = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime((event[0] + event[1]) / 2.0))
+        stamped = draw_watermark(image, top_line, time_line)
+        stamped.save(cached, "JPEG", quality=SNAPSHOT_QUALITY)
         return FileResponse(cached, media_type="image/jpeg")
 
     @app.get("/guards/{guard_id}/events/{event_id}/video")
@@ -2165,6 +2202,10 @@ def create_app(
                 "WHERE guard_id = ? AND started_at < ? AND ended_at > ? ORDER BY started_at",
                 (guard_id, clip_end, clip_start),
             ).fetchall()
+            camera = db.execute(
+                "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id WHERE d.guard_id = ?",
+                (guard_id,),
+            ).fetchone()
         parts = []
         for seg_path, seg_start, seg_end in rows:
             path = Path(seg_path)
@@ -2176,10 +2217,14 @@ def create_app(
                 parts.append((path, piece_start - seg_start, piece_end - piece_start))
         if not parts:
             raise HTTPException(status_code=404, detail="no footage covers this event")
-        cache_name = f"event_{event_id}_{clip_start:.3f}_{clip_end:.3f}.mp4" if (from_ts is not None or to_ts is not None) else (f"event_{event_id}_{clip_end:.3f}.mp4" if to_ts is not None else f"event_{event_id}.mp4")
+        cache_name = f"event_stamped_v2_{event_id}_{clip_start:.3f}_{clip_end:.3f}.mp4"
         cached = data_dir / "event_clips" / cache_name
-        if not cached.exists() and not clip_video(parts, cached):
-            raise HTTPException(status_code=503, detail="could not prepare event clip")
+        if not cached.exists():
+            label, room_name = camera if camera else ("", None)
+            top_line = " · ".join(part for part in (label or guard_id, room_name) if part)
+            if not clip_video(parts, cached) or not stamp_video(cached, top_line, clip_start):
+                cached.unlink(missing_ok=True)
+                raise HTTPException(status_code=503, detail="could not prepare event clip")
         headers = {}
         if download:
             filename = f"{guard_id}_event_{event_id}.mp4"
@@ -2237,11 +2282,23 @@ def create_app(
         require_camera_access(user, guard_id)
         with connect() as db:
             row = db.execute(
-                "SELECT path, started_at FROM segments WHERE id = ? AND guard_id = ?",
+                "SELECT s.path, s.started_at, s.watermarked, d.label, r.name FROM segments s "
+                "JOIN devices d ON d.guard_id = s.guard_id LEFT JOIN rooms r ON r.id = d.room_id "
+                "WHERE s.id = ? AND s.guard_id = ?",
                 (segment_id, guard_id),
             ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="segment not found")
+        if download and not row[2]:
+            with stamp_lock:
+                with connect() as db:
+                    marked = db.execute("SELECT watermarked FROM segments WHERE id = ?", (segment_id,)).fetchone()
+                if marked and not marked[0]:
+                    top_line = " · ".join(part for part in (row[3] or guard_id, row[4]) if part)
+                    if not stamp_video(Path(row[0]), top_line, row[1]):
+                        raise HTTPException(status_code=503, detail="could not watermark footage for download")
+                    with connect() as db:
+                        db.execute("UPDATE segments SET size_bytes = ?, watermarked = 1 WHERE id = ?", (Path(row[0]).stat().st_size, segment_id))
         headers = {}
         if download:
             filename = f"{guard_id}_{time.strftime('%Y%m%d_%H%M%S', time.localtime(row[1]))}_{segment_id}.mp4"

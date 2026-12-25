@@ -99,6 +99,7 @@
   input, select { font: inherit; font-size: .92rem; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 8px 12px; }
 
   input[type="text"], input[type="password"], input[type="url"], input[type="number"], input[type="date"], select { width: 100%; }
+  input[type="range"] { width: min(160px, 30vw); padding: 0; accent-color: var(--accent); }
   input[type="checkbox"] { width: auto; }
   label { display: block; font-size: .85rem; color: var(--muted); }
   .field { display: grid; gap: 4px; margin-bottom: 8px; }
@@ -228,9 +229,10 @@
   .dash-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: stretch; }
   .dash-lower > * { grid-column: 1 / -1; margin: 0; min-width: 0; }
   .dash-lower > .dash-alerts { align-self: start; }
-  .dash-notifs { display: flex; flex-direction: column; }
+  .dash-notifs { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .dash-notifs .notif-column { flex: 1 1 auto; min-height: 0; align-content: start; }
-  .notif-column { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
+  .notif-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: 60vh; overflow-y: auto; overflow-x: hidden; }
+  .notif-column > * { min-width: 0; max-width: 100%; }
   .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .panel-head h2 { margin: 0; }
   .mode-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -1405,26 +1407,28 @@ function renderCamera(guard, query = new URLSearchParams()) {
   const playBtn = button("Play", "small", () => engine.togglePlay());
   const muteBtn = button("Mute", "secondary small", () => engine.toggleMute());
   const fsBtn = button("Full screen", "secondary small", () => engine.toggleFullscreen());
-  const fpsSelect = el("select", "secondary small");
-  for (const [label, ms] of [["0.5 FPS", 2000], ["1 FPS", 1000], ["2 FPS", 500], ["5 FPS", 200], ["10 FPS", 100]]) {
-    const opt = el("option", "", label);
-    opt.value = ms;
-    if (snapshotPollMs === ms) opt.selected = true;
-    fpsSelect.append(opt);
-  }
-  fpsSelect.addEventListener("change", () => {
-    setSnapshotPollMs(Number(fpsSelect.value));
+  const fpsValues = [0.5, 1, 2, 5, 10];
+  const fpsSlider = el("input", "");
+  fpsSlider.type = "range"; fpsSlider.min = "0"; fpsSlider.max = String(fpsValues.length - 1); fpsSlider.step = "1";
+  fpsSlider.value = String(Math.max(0, [2000, 1000, 500, 200, 100].indexOf(snapshotPollMs)));
+  fpsSlider.setAttribute("aria-label", "Live preview frame rate");
+  const fpsLabel = el("span", "muted", `${fpsValues[Number(fpsSlider.value)]} FPS`);
+  fpsSlider.addEventListener("input", () => {
+    const index = Number(fpsSlider.value);
+    setSnapshotPollMs([2000, 1000, 500, 200, 100][index]);
+    fpsLabel.textContent = `${fpsValues[index]} FPS`;
   });
-  const speedSelect = el("select", "secondary small");
-  speedSelect.setAttribute("aria-label", "Playback speed");
-  for (const speed of [1, 1.5, 2, 4, 8]) {
-    const option = el("option", "", `${speed}×`);
-    option.value = speed;
-    speedSelect.append(option);
-  }
-  speedSelect.addEventListener("change", () => engine.setPlaybackRate(Number(speedSelect.value)));
+  const speedSlider = el("input", "");
+  speedSlider.type = "range"; speedSlider.min = "1"; speedSlider.max = "8"; speedSlider.step = "0.5"; speedSlider.value = "1";
+  speedSlider.setAttribute("aria-label", "Playback speed");
+  const speedLabel = el("span", "muted", "1×");
+  speedSlider.addEventListener("input", () => {
+    const speed = Number(speedSlider.value);
+    engine.setPlaybackRate(speed);
+    speedLabel.textContent = `${speed}×`;
+  });
   const timeReadout = el("span", "muted", "Live");
-  playerBar.append(liveBtn, playBtn, muteBtn, fsBtn, fpsSelect, speedSelect, el("span", "spacer"), timeReadout);
+  playerBar.append(liveBtn, playBtn, muteBtn, fsBtn, el("span", "muted", "FPS"), fpsSlider, fpsLabel, el("span", "muted", "Speed"), speedSlider, speedLabel, el("span", "spacer"), timeReadout);
 
   const tlPanel = el("section", "panel timeline-panel");
   const initialT = query.get("t");
@@ -1437,15 +1441,13 @@ function renderCamera(guard, query = new URLSearchParams()) {
   const nextDayBtn = button("→", "secondary small", () => loadDay(shiftDateText(activeDay, 1)));
   const todayBtn = button("Today", "secondary small", () => loadDay(todayDateText()));
   const dayStatus = el("span", "muted", "");
-  const zoomSelect = el("select", "secondary small");
-  zoomSelect.setAttribute("aria-label", "Timeline zoom");
-  for (const zoom of [1, 2, 4, 8]) {
-    const option = el("option", "", `${zoom}×`);
-    option.value = zoom;
-    zoomSelect.append(option);
-  }
-  zoomSelect.addEventListener("change", () => {
-    const zoom = Number(zoomSelect.value);
+  const zoomSlider = el("input", "");
+  zoomSlider.type = "range"; zoomSlider.min = "1"; zoomSlider.max = "8"; zoomSlider.step = "1"; zoomSlider.value = "1";
+  zoomSlider.setAttribute("aria-label", "Timeline zoom");
+  const zoomLabel = el("span", "muted", "1×");
+  zoomSlider.addEventListener("input", () => {
+    const zoom = Number(zoomSlider.value);
+    zoomLabel.textContent = `${zoom}×`;
     tlTrack.style.width = `${zoom * 100}%`;
     ticks.style.width = `${zoom * 100}%`;
     tlWrap.classList.toggle("zoomed", zoom > 1);
@@ -1456,7 +1458,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
       ticks.append(el("span", "", label));
     }
   });
-  dayNav.append(prevDayBtn, dayInput, nextDayBtn, todayBtn, zoomSelect, dayStatus);
+  dayNav.append(prevDayBtn, dayInput, nextDayBtn, todayBtn, el("span", "muted", "Zoom"), zoomSlider, zoomLabel, dayStatus);
 
   const tlWrap = el("div", "timeline-wrap");
   const tlTrack = el("div", "timeline-track");
