@@ -35,10 +35,12 @@ data class GuardStatus(
     val recording: Boolean,
     val pausedByOwner: Boolean,
     val batteryPercent: Int,
+    val charging: Boolean,
     val moving: Boolean,
     val motionScore: Double,
     val queued: Int,
     val serverReachable: Boolean?,
+    val lastServerContactAtMs: Long?,
     val liveAudio: Boolean,
     val resolution: VideoResolution,
 )
@@ -51,6 +53,7 @@ class GuardService : Service() {
     @Volatile private var pausedByOwner = false
     @Volatile private var moving = false
     @Volatile private var serverReachable: Boolean? = null
+    @Volatile private var lastServerContactAtMs: Long? = null
 
     // The uploader is replaced when the pairing changes
     @Volatile private var queue: UploadQueue? = null
@@ -118,6 +121,7 @@ class GuardService : Service() {
                         batteryPercent(), currentQueue.pendingCount(), recording, moving,
                     )
                     serverReachable = true
+                    lastServerContactAtMs = System.currentTimeMillis()
                     applyServerSensitivity(wanted.sensitivity)
                     snapshotSender?.setPreviewFps(wanted.previewFps)
                 } catch (e: DeviceRemovedException) {
@@ -242,6 +246,8 @@ class GuardService : Service() {
     }
 
     private fun useConnection(config: GuardConfig) {
+        lastServerContactAtMs = null
+        serverReachable = null
         val serverClient = ServerClient(config)
         client = serverClient
         activeConfig = config
@@ -364,10 +370,12 @@ class GuardService : Service() {
                 recording = recording,
                 pausedByOwner = pausedByOwner,
                 batteryPercent = batteryPercent(),
+                charging = isCharging(),
                 moving = moving,
                 motionScore = currentRecorder?.lastScore ?: 0.0,
                 queued = queue?.pendingCount() ?: 0,
                 serverReachable = serverReachable,
+                lastServerContactAtMs = lastServerContactAtMs,
                 liveAudio = liveAudio.isRunning,
                 resolution = currentRecorder?.effectiveResolution ?: GuardConfig.loadResolution(this@GuardService),
             )
