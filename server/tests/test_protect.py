@@ -3,6 +3,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+import app.main as main
 from app.main import create_app
 
 ADMIN = "correct-horse-battery"
@@ -83,7 +84,7 @@ def test_quota_deletes_unprotected_segments_only_but_counts_protected_size(admin
     assert storage["forecast_kind"] == "keeps"
 
 
-def test_video_download_header_and_access(app, admin):
+def test_video_download_header_and_access(app, admin, monkeypatch):
     segment_id = upload(admin, 1000.0)
     kitchen = admin.post("/admin/rooms", json={"name": "Kitchen"}).json()["id"]
     user_id = admin.post("/admin/users", json={"username": "viewer", "password": VIEWER_PW, "is_admin": False}).json()["id"]
@@ -92,6 +93,7 @@ def test_video_download_header_and_access(app, admin):
     admin.put("/admin/guards/guard-1/setup", json={"label": "Gate", "room_id": kitchen, "general_view": False})
     viewer = TestClient(app)
     assert viewer.post("/login", json={"username": "viewer", "password": VIEWER_PW}).status_code == 200
+    monkeypatch.setattr(main, "stamp_video", lambda source, label, started_at: True)
 
     inline = viewer.get(f"/guards/guard-1/segments/{segment_id}/video")
     assert inline.status_code == 200

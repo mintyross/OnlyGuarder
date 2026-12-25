@@ -20,6 +20,13 @@ def jpeg(width=320, height=240, color=(20, 120, 200)) -> bytes:
     return buf.getvalue()
 
 
+def assert_watermarked_picture(payload: bytes) -> None:
+    image = Image.open(io.BytesIO(payload)).convert("L")
+    width, height = image.size
+    assert image.crop((0, 0, width, height // 6)).getextrema()[1] > 200
+    assert image.crop((0, height - height // 6, width, height)).getextrema()[1] > 200
+
+
 @pytest.fixture
 def app(tmp_path):
     return create_app(
@@ -211,7 +218,8 @@ def test_phone_event_picture_upload_is_idempotent_and_preferred_over_fallback(ad
 
     served = admin.get(f"/guards/guard-1/events/{event_id}/picture")
     assert served.status_code == 200
-    assert served.content == phone_bytes
+    assert served.content != phone_bytes
+    assert_watermarked_picture(served.content)
     assert fallback_calls == []
 
 
@@ -245,7 +253,8 @@ def test_event_picture_falls_back_to_ffmpeg_midpoint_and_caches(admin, monkeypat
 
     first = admin.get(f"/guards/guard-1/events/{event_id}/picture")
     assert first.status_code == 200
-    assert first.content == fallback_bytes
+    assert first.content != fallback_bytes
+    assert_watermarked_picture(first.content)
     assert calls == [pytest.approx(13.0)]
 
     second = admin.get(f"/guards/guard-1/events/{event_id}/picture")

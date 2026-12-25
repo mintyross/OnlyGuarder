@@ -262,6 +262,7 @@ def test_event_clip_endpoint_extracts_exact_duration_and_caches(client, monkeypa
     ).json()["id"]
 
     calls = []
+    stamps = []
 
     def fake_clip(parts, output):
         calls.append(parts)
@@ -270,6 +271,11 @@ def test_event_clip_endpoint_extracts_exact_duration_and_caches(client, monkeypa
         return True
 
     monkeypatch.setattr(main, "clip_video", fake_clip)
+    def fake_stamp(source, label, start):
+        stamps.append((source, label, start))
+        return True
+
+    monkeypatch.setattr(main, "stamp_video", fake_stamp)
     first = client.get(f"/guards/guard-1/events/{event_id}/video")
     assert first.status_code == 200
     assert first.content == b"clipped-mp4"
@@ -277,6 +283,9 @@ def test_event_clip_endpoint_extracts_exact_duration_and_caches(client, monkeypa
     assert len(calls[0]) == 1
     assert calls[0][0][1] == pytest.approx(20.0)
     assert calls[0][0][2] == pytest.approx(3.0)
+    assert len(stamps) == 1
+    assert stamps[0][1] == "guard-1"
+    assert stamps[0][2] == pytest.approx(1020.0)
 
     # Second request uses the cached clip without calling ffmpeg again
     second = client.get(f"/guards/guard-1/events/{event_id}/video")
@@ -293,7 +302,7 @@ def test_event_clip_returns_404_when_no_footage_covers_the_event(client):
     assert client.get(f"/guards/guard-1/events/{event_id}/video").status_code == 404
 
 
-def test_event_clip_with_real_ffmpeg_has_exact_event_length(client, tmp_path):
+def test_event_clip_with_real_ffmpeg_has_exact_event_length(client, tmp_path, monkeypatch):
     clip = tmp_path / "source.mp4"
     make_real_video(clip, seconds=6)
     upload(client, started_at=1000.0, payload=clip.read_bytes())
@@ -302,6 +311,7 @@ def test_event_clip_with_real_ffmpeg_has_exact_event_length(client, tmp_path):
         json={"started_at": 1002.0, "ended_at": 1003.0, "score": 0.8},
         headers={"X-Guard-Token": TOKEN},
     ).json()["id"]
+    monkeypatch.setattr(main, "stamp_video", main.REAL_STAMP_VIDEO)
     response = client.get(f"/guards/guard-1/events/{event_id}/video")
     assert response.status_code == 200
     out = tmp_path / "out.mp4"
