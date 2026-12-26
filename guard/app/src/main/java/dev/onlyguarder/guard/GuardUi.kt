@@ -2,8 +2,8 @@ package dev.onlyguarder.guard
 
 import android.view.TextureView
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +37,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +46,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -106,7 +110,8 @@ data class GuardUiState(
     val cameraPermission: String = "Not available",
     val microphonePermission: String = "Not available",
     val serviceRunning: Boolean = false,
-    val previewAspectRatio: Float = 16f / 9f,
+    val previewFrameWidth: Int = 16,
+    val previewFrameHeight: Int = 9,
     val updateStatus: GuardUiUpdateStatus = GuardUiUpdateStatus.IDLE,
     val updateDetail: String = "",
     val lockMode: GuardUiLockMode = GuardUiLockMode.NONE,
@@ -191,28 +196,31 @@ fun GuardUi(
                     }
                 },
             ) { insets ->
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(insets)
-                        .windowInsetsPadding(WindowInsets.ime)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Text(
+                // The height between the status bar and the bottom navigation, which limits the preview
+                BoxWithConstraints(Modifier.fillMaxSize().padding(insets)) {
+                    val viewportHeight = maxHeight
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.ime)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Text(
+                            when (state.screen) {
+                                GuardUiScreen.GUARD -> "Guard"
+                                GuardUiScreen.SETUP -> "Camera setup"
+                                GuardUiScreen.DEVICE -> "Device"
+                            },
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         when (state.screen) {
-                            GuardUiScreen.GUARD -> "Guard"
-                            GuardUiScreen.SETUP -> "Camera setup"
-                            GuardUiScreen.DEVICE -> "Device"
-                        },
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    when (state.screen) {
-                        GuardUiScreen.GUARD -> GuardHome(state, callbacks, previewView)
-                        GuardUiScreen.SETUP -> SetupScreen(state, callbacks)
-                        GuardUiScreen.DEVICE -> DeviceScreen(state, callbacks)
+                            GuardUiScreen.GUARD -> GuardHome(state, callbacks, previewView, viewportHeight)
+                            GuardUiScreen.SETUP -> SetupScreen(state, callbacks)
+                            GuardUiScreen.DEVICE -> DeviceScreen(state, callbacks)
+                        }
                     }
                 }
             }
@@ -224,29 +232,49 @@ fun GuardUi(
 }
 
 @Composable
-private fun GuardHome(state: GuardUiState, callbacks: GuardUiCallbacks, previewView: TextureView?) {
-    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 720
+private fun GuardHome(state: GuardUiState, callbacks: GuardUiCallbacks, previewView: TextureView?, viewportHeight: Dp) {
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 720
     val status = statusCopy(state.status)
-    if (landscape) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                StateCard(state, status.first, status.second)
+    // Room for the card around the picture and, side by side, for the camera name below the card
+    val previewMaxHeight = (viewportHeight - if (wide) 104.dp else 68.dp).coerceAtLeast(96.dp)
+    // Both arrangements use this one layout with the same three children, so the preview view
+    // is never taken out of the window when the phone turns and its stream stays alive
+    Layout(
+        content = {
+            Column { StateCard(state, status.first, status.second) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PreviewCard(previewView, state.previewLabel, state.previewFrameWidth, state.previewFrameHeight, previewMaxHeight)
+                if (wide) Text("${state.cameraName} · ${state.roomName}", style = MaterialTheme.typography.titleMedium)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 MotionCard(state)
                 PrimaryGuardAction(state.status, callbacks)
                 GuardControls(state, callbacks)
             }
-            Column(Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                PreviewCard(previewView, state.previewLabel, state.previewAspectRatio)
-                Text("${state.cameraName} · ${state.roomName}", style = MaterialTheme.typography.titleMedium)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { measurables, constraints ->
+        val gap = 14.dp.roundToPx()
+        val columnGap = 16.dp.roundToPx()
+        val width = constraints.maxWidth
+        // Side by side, the preview column is a little wider than the column of cards and controls
+        val cardsWidth = if (wide) ((width - columnGap) / 2.2f).toInt() else width
+        val previewWidth = if (wide) width - columnGap - cardsWidth else width
+        val top = measurables[0].measure(Constraints.fixedWidth(cardsWidth))
+        val preview = measurables[1].measure(Constraints.fixedWidth(previewWidth))
+        val rest = measurables[2].measure(Constraints.fixedWidth(cardsWidth))
+        if (wide) {
+            layout(width, maxOf(top.height + gap + rest.height, preview.height)) {
+                top.place(0, 0)
+                preview.place(cardsWidth + columnGap, 0)
+                rest.place(0, top.height + gap)
             }
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            StateCard(state, status.first, status.second)
-            PreviewCard(previewView, state.previewLabel, state.previewAspectRatio)
-            MotionCard(state)
-            PrimaryGuardAction(state.status, callbacks)
-            GuardControls(state, callbacks)
+        } else {
+            layout(width, top.height + preview.height + rest.height + 2 * gap) {
+                top.place(0, 0)
+                preview.place(0, top.height + gap)
+                rest.place(0, top.height + gap + preview.height + gap)
+            }
         }
     }
 }
@@ -284,10 +312,10 @@ private fun StateCard(state: GuardUiState, title: String, detail: String) {
 }
 
 @Composable
-private fun PreviewCard(previewView: TextureView?, label: String, aspectRatio: Float) {
+private fun PreviewCard(previewView: TextureView?, label: String, frameWidth: Int, frameHeight: Int, maxHeight: Dp) {
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF060908)), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(aspectRatio.coerceIn(0.5f, 2f)), contentAlignment = Alignment.Center) {
+            Box(Modifier.frameShape(frameWidth, frameHeight, maxHeight), contentAlignment = Alignment.Center) {
                 if (previewView != null) {
                     AndroidView(
                         factory = { previewView },
@@ -301,6 +329,14 @@ private fun PreviewCard(previewView: TextureView?, label: String, aspectRatio: F
         }
     }
 }
+
+/** Gives the content the frame's shape, as large as the width and the height limit allow, and centres it. */
+private fun Modifier.frameShape(frameWidth: Int, frameHeight: Int, maxHeight: Dp): Modifier =
+    layout { measurable, constraints ->
+        val fit = PreviewFit.fit(constraints.maxWidth, maxHeight.roundToPx(), frameWidth, frameHeight)
+        val placeable = measurable.measure(Constraints.fixed(fit.width, fit.height))
+        layout(constraints.maxWidth, fit.height) { placeable.place(fit.left, 0) }
+    }
 
 @Composable
 private fun MotionCard(state: GuardUiState) {

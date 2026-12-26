@@ -16,6 +16,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -32,7 +33,6 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -95,12 +95,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var pauseButton: Button
     private lateinit var serviceButton: Button
     private val sensitivityButtons = LinkedHashMap<MotionSensitivity, Button>()
-    private lateinit var previewFrame: FrameLayout
-    private lateinit var previewArea: FrameLayout
-    private lateinit var leftColumn: LinearLayout
-    private lateinit var controlsScroll: ScrollView
-    private lateinit var livePanel: LinearLayout
-    private lateinit var liveScroll: ScrollView
     private lateinit var resolutionNote: TextView
     private val resolutionButtons = LinkedHashMap<VideoResolution, Button>()
 
@@ -151,9 +145,10 @@ class MainActivity : ComponentActivity() {
             attachPreview(texture)
         }
 
-        // The buffer size is fixed when a surface is attached. A layout change only moves the picture,
-        // because resizing a buffer that the camera is writing to stops the preview stream.
+        // TextureView sets the buffer to the view size on every resize. The recording size is put back,
+        // so the next camera session does not pick another shape. The running stream is not rebuilt.
         override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+            setPreviewBuffer(texture)
             applyPreviewTransform()
         }
 
@@ -165,6 +160,14 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+    }
+
+    // Turning the phone from one landscape side to the other changes no size and no configuration,
+    // so only the display reports it
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) = refreshPreviewShape()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -317,15 +320,23 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (activeScreen == SCREEN_LIVE) {
-            applyLiveLayout()
-            previewView.post { applyPreviewTransform() }
-            renderCompose()
+            refreshPreviewShape()
         }
+    }
+
+    /** Matches the preview box and picture to the current turn of the display. */
+    private fun refreshPreviewShape() {
+        if (!composeReady) return
+        previewView.post { applyPreviewTransform() }
+        renderCompose()
     }
 
     override fun onStart() {
         super.onStart()
         visible = true
+        (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(displayListener, handler)
+        // The display can turn while the app is in the background
+        refreshPreviewShape()
         if (GuardConfig.load(this).isComplete) bindGuard(create = false)
         // Waking from screen off keeps the existing SurfaceTexture without firing onSurfaceTextureAvailable again
         if (activeScreen == SCREEN_LIVE && uiLockMode == GuardUiLockMode.NONE && previewSurface == null && previewView.isAvailable) {
@@ -356,6 +367,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         visible = false
         handler.removeCallbacks(refresh)
+        (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener)
         // The camera preview is only shown while the app is open
         binder?.setPreview(null)
         previewSurface?.release()
@@ -388,8 +400,7 @@ class MainActivity : ComponentActivity() {
     private fun showLive() {
         activeScreen = SCREEN_LIVE
         val chosen = GuardConfig.loadResolution(this)
-        applyLiveLayout()
-        updatePreviewSize(chosen)
+        updatePreviewResolution(chosen)
         updateResolutionButtons(chosen)
         updateSensitivityButtons()
         updateControls()
@@ -492,39 +503,10 @@ class MainActivity : ComponentActivity() {
 
     private fun buildLiveScreen(): View {
         statusLine = textView("", 14f, MUTED)
-        // TextureView cannot take a background color, so a black frame sits behind it
+        // The Compose screen hosts this view and sizes it
         previewView = TextureView(this).apply {
             surfaceTextureListener = previewListener
         }
-        previewFrame = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-            addView(previewView, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ))
-        }
-        // The space around the frame shows the screen background. updatePreviewSize places the frame inside it
-        previewArea = FrameLayout(this).apply {
-            setBackgroundColor(BACKGROUND)
-            addView(previewFrame, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ))
-            // The area's size is known only after layout, so the frame is sized again whenever the area changes
-            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
-                    post { updatePreviewSize(previewResolution) }
-                }
-            }
-        }
-        // The status line and the preview share one column, which keeps the preview's parent when the phone turns
-        leftColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(statusLine, matchWidth(top = 4))
-            addView(previewArea, matchWidth(top = 12))
-        }
-
-        // The controls form one scrollable panel: beside the preview in landscape, below it in portrait
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -574,51 +556,11 @@ class MainActivity : ComponentActivity() {
         messageLine = textView("", 14f, MUTED)
         controls.addView(messageLine, matchWidth(top = 12))
 
-        controlsScroll = ScrollView(this).apply {
+        return ScrollView(this).apply {
             setBackgroundColor(BACKGROUND)
             addView(controls)
         }
-        livePanel = LinearLayout(this).apply {
-            setPadding(dp(16), dp(16), dp(16), dp(24))
-            setBackgroundColor(BACKGROUND)
-            addView(leftColumn)
-            addView(controlsScroll)
-        }
-        liveScroll = ScrollView(this).apply {
-            setBackgroundColor(BACKGROUND)
-            addView(livePanel)
-        }
-        applyLiveLayout()
-        return liveScroll
     }
-
-    /**
-     * Arranges the live screen for the current orientation. The same views are used in both layouts,
-     * so the camera preview is not rebuilt when the phone turns.
-     */
-    private fun applyLiveLayout() {
-        if (!::livePanel.isInitialized) return
-        val landscape = isLandscape()
-        val match = ViewGroup.LayoutParams.MATCH_PARENT
-        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-        livePanel.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-        livePanel.layoutParams = FrameLayout.LayoutParams(match, if (landscape) match else wrap)
-        // In landscape the panel fills the screen height, so the controls scroll inside the space beside the preview
-        liveScroll.isFillViewport = landscape
-        if (landscape) {
-            leftColumn.layoutParams = LinearLayout.LayoutParams(0, match, 3f)
-            previewArea.layoutParams = LinearLayout.LayoutParams(match, 0, 1f).apply { topMargin = dp(12) }
-            controlsScroll.layoutParams = LinearLayout.LayoutParams(0, match, 2f).apply { marginStart = dp(16) }
-        } else {
-            leftColumn.layoutParams = LinearLayout.LayoutParams(match, wrap)
-            previewArea.layoutParams = LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(12) }
-            controlsScroll.layoutParams = LinearLayout.LayoutParams(match, wrap)
-        }
-        updatePreviewSize(previewResolution)
-    }
-
-    private fun isLandscape(): Boolean =
-        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     private fun onPairPressed() {
         val url = serverUrl.text.toString().trim().trimEnd('/')
@@ -879,7 +821,6 @@ class MainActivity : ComponentActivity() {
         if (!::previewView.isInitialized) return
         uiState = buildUiState()
         if (composeReady) return
-        (previewView.parent as? ViewGroup)?.removeView(previewView)
         composeReady = true
         setContent {
             GuardUi(
@@ -933,6 +874,9 @@ class MainActivity : ComponentActivity() {
         }
         val roomText = loadedSetup?.rooms?.firstOrNull { it.first == chosenRoomId }?.second.orEmpty()
         val roomChoices = loadedSetup?.let { listOf("No room") + it.rooms.map { room -> room.second } }.orEmpty()
+        val previewFrame = PreviewFit.uprightFrame(
+            previewResolution.width, previewResolution.height, sensorOrientation, displayRotation() * 90,
+        )
         return GuardUiState(
             screen = screen,
             status = status,
@@ -965,7 +909,8 @@ class MainActivity : ComponentActivity() {
             cameraPermission = if (cameraPermission) "Allowed" else "Not allowed",
             microphonePermission = if (microphonePermission) "Allowed" else "Not allowed",
             serviceRunning = binder != null && GuardConfig.isServiceEnabled(this),
-            previewAspectRatio = previewAspectRatio(),
+            previewFrameWidth = previewFrame.width,
+            previewFrameHeight = previewFrame.height,
             updateStatus = updateStatus,
             updateDetail = updateDetail,
             lockMode = uiLockMode,
@@ -1119,45 +1064,27 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.rotation ?: Surface.ROTATION_0
         else windowManager.defaultDisplay.rotation
 
-    /** Rotates and scales the camera buffer so the live preview stays upright in portrait and landscape. */
+    /** Keeps the live preview upright and undistorted for the view's size and the turn of the display. */
     private fun applyPreviewTransform() {
         if (!::previewView.isInitialized) return
-        val viewWidth = previewView.width.toFloat()
-        val viewHeight = previewView.height.toFloat()
-        if (viewWidth <= 0f || viewHeight <= 0f) return
-
-        val sourceWidth = previewResolution.width.toFloat()
-        val sourceHeight = previewResolution.height.toFloat()
-        val displayDegrees = displayRotation() * 90
-        val rotation = ((cameraSensorOrientation() - displayDegrees) % 360 + 360) % 360
-        val rotatedWidth = if (rotation == 90 || rotation == 270) sourceHeight else sourceWidth
-        val rotatedHeight = if (rotation == 90 || rotation == 270) sourceWidth else sourceHeight
-        val scale = maxOf(viewWidth / rotatedWidth, viewHeight / rotatedHeight)
-        val left = (viewWidth - rotatedWidth * scale) / 2f
-        val top = (viewHeight - rotatedHeight * scale) / 2f
-        val values = when (rotation) {
-            90 -> floatArrayOf(0f, -scale, left + sourceHeight * scale, scale, 0f, top, 0f, 0f, 1f)
-            180 -> floatArrayOf(-scale, 0f, left + sourceWidth * scale, 0f, -scale, top + sourceHeight * scale, 0f, 0f, 1f)
-            270 -> floatArrayOf(0f, scale, left, -scale, 0f, top + sourceWidth * scale, 0f, 0f, 1f)
-            else -> floatArrayOf(scale, 0f, left, 0f, scale, top, 0f, 0f, 1f)
-        }
-        val matrix = Matrix().apply { setValues(values) }
-        previewView.setTransform(matrix)
+        val values = PreviewFit.transform(
+            previewView.width, previewView.height,
+            previewResolution.width, previewResolution.height,
+            sensorOrientation, displayRotation() * 90,
+        )
+        previewView.setTransform(Matrix().apply { setValues(values) })
     }
 
-    private fun cameraSensorOrientation(): Int = runCatching {
-        val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val ids = manager.cameraIdList
-        val backCamera = ids.firstOrNull { id ->
-            manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-        } ?: ids.first()
-        manager.getCameraCharacteristics(backCamera).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
-    }.getOrDefault(90)
-
-    private fun previewAspectRatio(): Float {
-        val displayDegrees = displayRotation() * 90
-        val rotation = ((cameraSensorOrientation() - displayDegrees) % 360 + 360) % 360
-        return if (rotation == 90 || rotation == 270) previewResolution.height.toFloat() / previewResolution.width else previewResolution.width.toFloat() / previewResolution.height
+    // How the back camera is mounted on the phone, which never changes
+    private val sensorOrientation: Int by lazy {
+        runCatching {
+            val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val ids = manager.cameraIdList
+            val backCamera = ids.firstOrNull { id ->
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: ids.first()
+            manager.getCameraCharacteristics(backCamera).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        }.getOrDefault(90)
     }
 
     private fun pushPreview() {
@@ -1245,60 +1172,18 @@ class MainActivity : ComponentActivity() {
         } else {
             GuardConfig.saveResolution(this, choice)
         }
-        updatePreviewSize(choice)
+        updatePreviewResolution(choice)
         updateResolutionButtons(choice)
         showMessage("Recording size set to ${choice.label}.")
     }
 
-    /** Sizes the preview frame for the phone's orientation and the chosen recording shape. */
-    private fun updatePreviewSize(resolution: VideoResolution) {
-        val resolutionChanged = resolution != previewResolution
+    /** Switches the preview to the recording size. */
+    private fun updatePreviewResolution(resolution: VideoResolution) {
+        if (resolution == previewResolution) return
         previewResolution = resolution
-        if (!::previewFrame.isInitialized) return
-        val landscape = isLandscape()
-        // The camera buffer is landscape. The frame keeps that shape in landscape and turns it in portrait
-        val frameWidth = if (landscape) resolution.width else resolution.height
-        val frameHeight = if (landscape) resolution.height else resolution.width
-
-        if (landscape) {
-            // The largest frame that fits beside the controls, with the whole frame visible and centred
-            val area = previewArea
-            // Not laid out yet: the layout listener calls this again once the area has a size
-            if (area.width <= 0 || area.height <= 0) return
-            val fit = PreviewFit.fit(area.width, area.height, frameWidth, frameHeight)
-            placePreviewFrame(
-                fit.width, fit.height, fit.left, fit.top,
-                android.view.Gravity.TOP or android.view.Gravity.START,
-            )
-        } else {
-            // Full width, and at most 55% of the screen height
-            val resRatio = frameWidth.toFloat() / frameHeight.toFloat()
-            var width = resources.displayMetrics.widthPixels - dp(32)
-            var height = (width / resRatio).toInt()
-            val maxHeight = resources.displayMetrics.heightPixels * 55 / 100
-            if (height > maxHeight) {
-                height = maxHeight
-                width = (height * resRatio).toInt()
-            }
-            placePreviewFrame(width, height, 0, 0, android.view.Gravity.CENTER)
-        }
-
-        if (previewView.isAvailable) {
-            // A new buffer size needs a new surface, so the camera session is rebuilt with that size
-            if (resolutionChanged && visible) previewView.surfaceTexture?.let { attachPreview(it) }
-            previewView.post { applyPreviewTransform() }
-        }
-    }
-
-    /** Sets the frame's size and offset only when they change, so a layout pass does not trigger another one. */
-    private fun placePreviewFrame(width: Int, height: Int, left: Int, top: Int, gravity: Int) {
-        val current = previewFrame.layoutParams as? FrameLayout.LayoutParams
-        if (current != null && current.width == width && current.height == height &&
-            current.leftMargin == left && current.topMargin == top && current.gravity == gravity
-        ) return
-        previewFrame.layoutParams = FrameLayout.LayoutParams(width, height, gravity).apply {
-            leftMargin = left
-            topMargin = top
+        // A new buffer size needs a new surface, so the camera session is rebuilt with that size
+        if (visible && ::previewView.isInitialized && previewView.isAvailable) {
+            previewView.surfaceTexture?.let { attachPreview(it) }
         }
     }
 
@@ -1311,7 +1196,7 @@ class MainActivity : ComponentActivity() {
         // The phone can refuse a larger size and record at 480p instead, so the screen says so
         val recorded = lastStatus?.resolution ?: chosen
         if (recorded != previewResolution) {
-            updatePreviewSize(recorded)
+            updatePreviewResolution(recorded)
         }
         resolutionNote.text = if (recorded == chosen) "" else "Recording at ${recorded.label}, the phone refused ${chosen.label}."
     }
