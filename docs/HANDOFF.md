@@ -1,3 +1,16 @@
+## 2026-12-26, Guard live preview orientation and size (commit fb9b368)
+
+Done: the preview transform now undoes only the display turn and works in view pixels; the old one also turned the picture by the sensor mounting angle and scaled as if view pixels were buffer pixels, which matches the Poco screenshots from v0.1.5 (1080p). The math is in `PreviewFit` with corner tests in `PreviewTransformTest`.
+Done: the Compose preview box takes the recording shape, is centred and is limited by the height between the status bar and the bottom navigation. One layout serves portrait and landscape, so the TextureView is not removed when the phone turns. A display listener covers the flip between the two landscape sides.
+Done: the recording size is set on the surface again after a resize, because TextureView replaces it with the view size and the next camera session would read that. Unused View-based preview sizing was removed. Recording, upload and the orientation hint are unchanged.
+Verified: 54 pure JVM Guard tests passing, including 480p, 720p and 1080p for every display turn. `ReleaseUpdateTest` was not run here, because no `org.json` library was available.
+Not verified: no device test. The Android app was not compiled here (no Android SDK), and `ci.yml` runs only the server tests, so the release workflow is the only compile check.
+Pending: Poco test of v0.1.6 in portrait and both landscape sides, at each recording size, including a turn while the preview runs and a wait past one minute (the next segment opens a new camera session). `ci.yml` has no Guard build or test job.
+Next step: install v0.1.6 on the Poco and send screenshots if the picture or the box is wrong.
+Open question: add a Guard compile and test job to `ci.yml`?
+
+---
+
 ## 2026-12-23, landscape preview fit (commit 4c65a91)
 
 Done: the Guard live preview now fits the frame in landscape. The 55% height cap added in ac16a10 is no longer used in landscape. In landscape the frame is the largest centred rectangle with the recording shape, computed by `PreviewFit` (guard/app/src/main/java/dev/onlyguarder/guard/PreviewFit.kt). The controls sit in a scrollable panel beside the preview. Portrait keeps its stacked layout and sizing formula. Rotation only changes layout params (the manifest already handles orientation), so the preview stream is not restarted.
