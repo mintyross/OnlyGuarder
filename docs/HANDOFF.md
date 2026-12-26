@@ -4,9 +4,10 @@ Done: the preview transform now undoes only the display turn and works in view p
 Done: the Compose preview box takes the recording shape, is centred and is limited by the height between the status bar and the bottom navigation. One layout serves portrait and landscape, so the TextureView is not removed when the phone turns. A display listener covers the flip between the two landscape sides.
 Done: the recording size is set on the surface again after a resize, because TextureView replaces it with the view size and the next camera session would read that. Unused View-based preview sizing was removed. Recording, upload and the orientation hint are unchanged.
 Verified: 54 pure JVM Guard tests passing, including 480p, 720p and 1080p for every display turn. `ReleaseUpdateTest` was not run here, because no `org.json` library was available.
-Not verified: no device test. The Android app was not compiled here (no Android SDK), and `ci.yml` runs only the server tests, so the release workflow is the only compile check.
-Pending: Poco test of v0.1.6 in portrait and both landscape sides, at each recording size, including a turn while the preview runs and a wait past one minute (the next segment opens a new camera session). `ci.yml` has no Guard build or test job.
-Next step: install v0.1.6 on the Poco and send screenshots if the picture or the box is wrong.
+Not verified: no device test. The Android app has not been compiled anywhere: there is no Android SDK here, `ci.yml` runs only the server tests (which passed on bddfea7), and the release workflow has not run.
+Release: v0.1.6 is not released. Pushing the tag from the agent session was refused with HTTP 403, so the tag is not on GitHub.
+Pending: push the tag v0.1.6 from a machine with permission (`git tag -a v0.1.6 origin/main -m "OnlyGuarder 0.1.6"`, then `git push origin v0.1.6`), check that the release has `OnlyGuarder.apk`, then a Poco test of it in portrait and both landscape sides, at each recording size, including a turn while the preview runs and a wait past one minute (the next segment opens a new camera session). `ci.yml` has no Guard build or test job.
+Next step: push the tag and watch the Guard release run; if the build fails, fix the compile error before installing anything.
 Open question: add a Guard compile and test job to `ci.yml`?
 
 ---
