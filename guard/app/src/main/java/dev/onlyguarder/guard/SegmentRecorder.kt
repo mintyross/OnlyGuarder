@@ -248,7 +248,7 @@ class SegmentRecorder(
             // Pictures for the live preview keep coming even while motion scoring is paused
             val sender = snapshots
             if (sender != null && sender.wants(now)) {
-                sender.offer(packFrame(image), image.width, image.height, now)
+                sender.offer(packFrame(image), image.width, image.height, pictureRotation(), now)
             }
             if (scoringPaused) return
             val plane = image.planes[0]
@@ -260,7 +260,7 @@ class SegmentRecorder(
                 tracker.onFrame(now, score, sensitivity.changedFraction)
                 val startedAtMs = tracker.activeEventStartMs
                 if (startedAtMs != null && score > 0.0 && eventPictures.shouldKeep(startedAtMs, score)) {
-                    snapshots?.offerEventFrame(packFrame(image), image.width, image.height, startedAtMs)
+                    snapshots?.offerEventFrame(packFrame(image), image.width, image.height, pictureRotation(), startedAtMs)
                 }
             }
         } catch (e: RuntimeException) {
@@ -270,6 +270,10 @@ class SegmentRecorder(
             image.close()
         }
     }
+
+    /** The clockwise turn that makes the picture upright, the same for footage and still pictures. */
+    private fun pictureRotation(): Int =
+        PictureRotation.orientationHint(sensorOrientation, deviceRotationDegrees())
 
     /** Copies the three planes of a frame into NV21. The planes are read without moving their buffers. */
     private fun packFrame(image: Image): ByteArray {
@@ -305,7 +309,7 @@ class SegmentRecorder(
             rec.setVideoEncodingBitRate(effectiveResolution.bitrate)
             rec.setAudioEncodingBitRate(AUDIO_BITRATE)
             rec.setAudioSamplingRate(AUDIO_SAMPLE_RATE)
-            rec.setOrientationHint(PictureRotation.orientationHint(sensorOrientation, deviceRotationDegrees()))
+            rec.setOrientationHint(pictureRotation())
             rec.prepare()
             recorder = rec
             recorderStarted = false

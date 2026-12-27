@@ -43,6 +43,30 @@ class Nv21Test {
         assertArrayEquals(expected, chromaPart)
     }
 
+    // A frame 4 wide and 2 high: luma 0..7, then two chroma pairs
+    private val frame = byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 50, 60, 51, 61)
+
+    @Test
+    fun rotatesClockwiseAndKeepsChromaPairsTogether() {
+        assertArrayEquals(byteArrayOf(4, 0, 5, 1, 6, 2, 7, 3, 50, 60, 51, 61), Nv21.rotate(frame, 4, 2, 90))
+        assertArrayEquals(byteArrayOf(7, 6, 5, 4, 3, 2, 1, 0, 51, 61, 50, 60), Nv21.rotate(frame, 4, 2, 180))
+        assertArrayEquals(byteArrayOf(3, 7, 2, 6, 1, 5, 0, 4, 51, 61, 50, 60), Nv21.rotate(frame, 4, 2, 270))
+        assertArrayEquals(frame, Nv21.rotate(frame, 4, 2, 0))
+    }
+
+    @Test
+    fun fourQuarterTurnsGiveTheFrameBack() {
+        val source = ByteArray(8 * 6 * 3 / 2) { it.toByte() }
+        var turned = source
+        var width = 8
+        var height = 6
+        repeat(4) {
+            turned = Nv21.rotate(turned, width, height, 90)
+            width = height.also { height = width }
+        }
+        assertArrayEquals(source, turned)
+    }
+
     @Test
     fun rejectsOddSizes() {
         try {

@@ -29,14 +29,17 @@ class SnapshotSender(private val client: ServerClient, private val eventPictures
         intervalMs = intervalFor(fps.coerceIn(MIN_FPS, MAX_FPS))
     }
 
-    /** Called on the camera thread with NV21 bytes of one frame. Returns true when the picture was queued. */
-    fun offer(nv21: ByteArray, width: Int, height: Int, nowMs: Long): Boolean {
+    /**
+     * Called on the camera thread with NV21 bytes of one frame and the clockwise turn that makes it upright.
+     * Returns true when the picture was queued.
+     */
+    fun offer(nv21: ByteArray, width: Int, height: Int, rotationDegrees: Int, nowMs: Long): Boolean {
         if (!wants(nowMs)) return false
         lastOfferedMs = nowMs
         busy = true
         worker.execute {
             try {
-                client.sendSnapshot(encode(nv21, width, height))
+                client.sendSnapshot(encode(nv21, width, height, rotationDegrees))
             } catch (e: IOException) {
                 // The preview simply waits for the next picture, which is sent once the server is back
                 Log.w(TAG, "Snapshot not sent, server unreachable")
@@ -53,12 +56,12 @@ class SnapshotSender(private val client: ServerClient, private val eventPictures
      * Called on the camera thread when a frame beats the peak of an open event. JPEG encoding and the
      * disk write run on the worker thread, after any earlier peak frame for the same event.
      */
-    fun offerEventFrame(nv21: ByteArray, width: Int, height: Int, startedAtMs: Long): Boolean {
+    fun offerEventFrame(nv21: ByteArray, width: Int, height: Int, rotationDegrees: Int, startedAtMs: Long): Boolean {
         if (pictureBusy) return false
         pictureBusy = true
         pictureWorker.execute {
             try {
-                eventPictures.keep(startedAtMs, encode(nv21, width, height))
+                eventPictures.keep(startedAtMs, encode(nv21, width, height, rotationDegrees))
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Event picture skipped", e)
             } finally {
@@ -73,10 +76,13 @@ class SnapshotSender(private val client: ServerClient, private val eventPictures
         pictureWorker.shutdownNow()
     }
 
-    private fun encode(nv21: ByteArray, width: Int, height: Int): ByteArray {
+    private fun encode(nv21: ByteArray, width: Int, height: Int, rotationDegrees: Int): ByteArray {
+        val sideways = rotationDegrees == 90 || rotationDegrees == 270
+        val outWidth = if (sideways) height else width
+        val outHeight = if (sideways) width else height
         val out = ByteArrayOutputStream()
-        YuvImage(nv21, ImageFormat.NV21, width, height, null)
-            .compressToJpeg(Rect(0, 0, width, height), QUALITY, out)
+        YuvImage(Nv21.rotate(nv21, width, height, rotationDegrees), ImageFormat.NV21, outWidth, outHeight, null)
+            .compressToJpeg(Rect(0, 0, outWidth, outHeight), QUALITY, out)
         return out.toByteArray()
     }
 

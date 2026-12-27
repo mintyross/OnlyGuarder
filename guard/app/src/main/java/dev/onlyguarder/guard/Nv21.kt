@@ -33,4 +33,36 @@ object Nv21 {
         }
         return out
     }
+
+    /**
+     * Turns an NV21 frame clockwise by 0, 90, 180 or 270 degrees.
+     * After 90 or 270 degrees the picture is [height] wide and [width] high.
+     */
+    fun rotate(nv21: ByteArray, width: Int, height: Int, degrees: Int): ByteArray {
+        require(degrees in listOf(0, 90, 180, 270)) { "the turn must be a quarter turn" }
+        if (degrees == 0) return nv21
+        val out = ByteArray(width * height * 3 / 2)
+        turn(nv21, out, 0, width, height, degrees, bytesPerCell = 1)
+        // Chroma has one V and U pair for each 2x2 block, and a pair moves as one cell
+        turn(nv21, out, width * height, width / 2, height / 2, degrees, bytesPerCell = 2)
+        return out
+    }
+
+    private fun turn(source: ByteArray, out: ByteArray, start: Int, columns: Int, rows: Int, degrees: Int, bytesPerCell: Int) {
+        val outColumns = if (degrees == 180) columns else rows
+        var from = start
+        for (row in 0 until rows) {
+            for (column in 0 until columns) {
+                val outRow: Int
+                val outColumn: Int
+                when (degrees) {
+                    90 -> { outRow = column; outColumn = rows - 1 - row }
+                    180 -> { outRow = rows - 1 - row; outColumn = columns - 1 - column }
+                    else -> { outRow = columns - 1 - column; outColumn = row }
+                }
+                val to = start + (outRow * outColumns + outColumn) * bytesPerCell
+                for (byte in 0 until bytesPerCell) out[to + byte] = source[from++]
+            }
+        }
+    }
 }

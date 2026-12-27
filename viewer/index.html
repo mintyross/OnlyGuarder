@@ -143,6 +143,7 @@
   .modal video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
 
   .event-list { display: grid; gap: 6px; }
+  .day-incidents { height: 320px; overflow-y: auto; overscroll-behavior: contain; align-content: start; }
   .event { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; cursor: pointer; text-align: left; color: var(--text); font: inherit; width: 100%; }
   .event:hover { border-color: var(--accent); }
   .event .when { font-weight: 600; }
@@ -1314,10 +1315,20 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
       }
       onState();
     },
+    // Takes a newer list of the same day without interrupting the segment that is playing
+    updateSegments(nextSegments) {
+      const current = segments[segIndex] || null;
+      const index = current ? nextSegments.findIndex((s) => s.id === current.id) : -1;
+      if (current && index < 0) return;
+      segments = nextSegments;
+      segIndex = index;
+      if (!live && index >= 0) preloadNext(index);
+    },
     seek,
     setPlaybackRate(rate) {
       playbackRate = rate;
-      videos.forEach((video) => { video.playbackRate = rate; });
+      // Loading a new source resets playbackRate to defaultPlaybackRate, so both are set
+      videos.forEach((video) => { video.defaultPlaybackRate = rate; video.playbackRate = rate; });
     },
     play() {
       if (live) {
@@ -1373,16 +1384,32 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
 }
 
 let cameraCleanup = null;
+let cameraSnapshot = null;  // returns the player state of the open camera page, so a rebuild can restore it
+let cameraRefresh = null;   // updates the open camera page in place after new motion
+let cameraPageKey = "";     // the camera state the open page was built from
+
+// Motion and phone movement are left out: they update the open camera page in place and never rebuild it
+function cameraKeyOf(guard) {
+  const cam = camera(guard);
+  if (!cam) return "";
+  return JSON.stringify([
+    cam.label, roomNameOf(cam), Boolean(cam.online), Boolean(cam.removed), cam.motion_sensitivity, cam.recording,
+    cam.desired_recording, cam.desired_resolution, cam.snapshot_at !== null,
+  ]);
+}
 
 function stopCameraPage() {
+  cameraSnapshot = null;
+  cameraRefresh = null;
   if (cameraCleanup) {
     cameraCleanup();
     cameraCleanup = null;
   }
 }
 
-function renderCamera(guard, query = new URLSearchParams()) {
+function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   const cam = camera(guard);
+  cameraPageKey = cameraKeyOf(guard);
   const back = el("a", "crumb", "← Cameras");
   back.href = "#/cameras";
   view.append(back);
@@ -1447,6 +1474,12 @@ function renderCamera(guard, query = new URLSearchParams()) {
   const initialT = query.get("t");
   let activeDay = initialT && /^\d+(\.\d+)?$/.test(initialT) ? dateTextFromEpoch(Number(initialT)) : todayDateText();
   let pendingSeek = initialT && /^\d+(\.\d+)?$/.test(initialT) ? Number(initialT) : null;
+  let pendingPlay = true;
+  if (kept) {
+    activeDay = kept.epoch === null ? kept.day : dateTextFromEpoch(kept.epoch);
+    pendingSeek = kept.epoch;
+    pendingPlay = kept.playing;
+  }
 
   const dayNav = el("div", "day-nav");
   const prevDayBtn = button("←", "secondary small", () => loadDay(shiftDateText(activeDay, -1)));
@@ -1518,19 +1551,23 @@ function renderCamera(guard, query = new URLSearchParams()) {
     box.append(el("span", "", label), el("strong", "", value));
     return box;
   };
+  let movingStat = null;
+  let lastMovementStat = null;
   if (cam.removed) {
     stats.append(
       stat("Status", "Removed"),
       stat("Last event", cam.last_event_at ? timeText(cam.last_event_at) : "None"),
     );
   } else {
+    movingStat = stat("Phone", cam.moving ? "Moving" : "Still");
+    // The layout reports when the phone itself last moved, not when motion was last seen
+    lastMovementStat = stat("Last phone movement", cam.last_motion_at ? timeText(cam.last_motion_at) : "None yet");
     stats.append(
       stat("Connection", isOnline(cam) ? "Online" : "Offline"),
       stat("Recording", cam.recording === null ? "Unknown" : (cam.recording ? "On" : "Paused")),
-      stat("Phone", cam.moving ? "Moving" : "Still"),
+      movingStat,
       stat("Sensitivity", sensitivityOf(cam)),
-      // The layout reports when the phone itself last moved, not when motion was last seen
-      stat("Last phone movement", cam.last_motion_at ? timeText(cam.last_motion_at) : "None yet"),
+      lastMovementStat,
     );
   }
   info.append(el("h2", "", "Camera"), stats);
@@ -1544,7 +1581,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
   }
 
   const dayIncPanel = el("section", "panel");
-  const dayIncList = el("div", "event-list");
+  const dayIncList = el("div", "event-list day-incidents");
   dayIncPanel.append(el("h2", "", "Incidents of the day"), dayIncList);
   side.append(dayIncPanel);
 
@@ -1595,6 +1632,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
       tlTrack.append(mark);
     }
 
+    const listTop = dayIncList.scrollTop;
     dayIncList.textContent = "";
     if (data.incidents.length === 0) {
       dayIncList.append(el("p", "muted", "No incidents on this day."));
@@ -1609,6 +1647,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
         row.addEventListener("click", () => engine.seek(inc.started_at, true));
         dayIncList.append(row);
       }
+      dayIncList.scrollTop = listTop;
     }
     dayStatus.textContent = data.segments.length === 0 ? "No footage on this day" : "";
   };
@@ -1632,7 +1671,7 @@ function renderCamera(guard, query = new URLSearchParams()) {
       if (pendingSeek !== null) {
         const target = pendingSeek;
         pendingSeek = null;
-        engine.seek(target, true);
+        engine.seek(target, pendingPlay);
       }
       dayStatus.textContent = data.segments.length === 0 ? "No footage on this day" : "";
     } catch (error) {
@@ -1642,6 +1681,19 @@ function renderCamera(guard, query = new URLSearchParams()) {
     }
   };
   dayInput.addEventListener("change", () => { if (dayInput.value) loadDay(dayInput.value); });
+
+  // Redraws the open day without touching the player, the speed or the zoom
+  const refreshDay = async () => {
+    const request = dayRequest;
+    const from = dayStartEpoch;
+    try {
+      const data = await api("GET", `/guards/${encodeURIComponent(guard)}/timeline?from=${from}&to=${localDayEnd(activeDay)}`);
+      // A day requested meanwhile, or a closed page, makes this answer stale
+      if (request !== dayRequest || !page.isConnected) return;
+      engine.updateSegments(data.segments);
+      drawTimeline(data);
+    } catch (error) { /* the next motion tries again */ }
+  };
 
   const seekAtClientX = (clientX) => {
     const rect = tlTrack.getBoundingClientRect();
@@ -1708,6 +1760,26 @@ function renderCamera(guard, query = new URLSearchParams()) {
     }
   };
   document.addEventListener("keydown", onKeyDown);
+  cameraSnapshot = () => ({
+    guard,
+    speed: speedSlider.value,
+    zoom: zoomSlider.value,
+    scrollLeft: tlWrap.scrollLeft,
+    day: activeDay,
+    // A page rebuilt before its first seek passes the waiting position on
+    epoch: pendingSeek !== null ? pendingSeek : engine.currentTime(),
+    playing: pendingSeek !== null ? pendingPlay : engine.isPlaying(),
+    muted: engine.isMuted(),
+  });
+  cameraRefresh = () => {
+    const now = camera(guard);
+    if (!now) return;
+    if (movingStat) movingStat.lastChild.textContent = now.moving ? "Moving" : "Still";
+    if (lastMovementStat) lastMovementStat.lastChild.textContent = now.last_motion_at ? timeText(now.last_motion_at) : "None yet";
+    refreshDay();
+    if (cameraTab === "events") { if (eventsRefresh) eventsRefresh(); }
+    else showTab("footage");
+  };
   cameraCleanup = () => {
     document.removeEventListener("keydown", onKeyDown);
     engine.destroy();
@@ -1738,6 +1810,14 @@ function renderCamera(guard, query = new URLSearchParams()) {
   };
   page.append(live, side, lists);
   view.append(page);
+  if (kept) {
+    speedSlider.value = kept.speed;
+    speedSlider.dispatchEvent(new Event("input"));
+    zoomSlider.value = kept.zoom;
+    zoomSlider.dispatchEvent(new Event("input"));
+    tlWrap.scrollLeft = kept.scrollLeft;
+    if (kept.muted) engine.toggleMute();
+  }
   showTab(cameraTab);
   loadDay(activeDay);
 }
@@ -3600,8 +3680,10 @@ function stopDashboard() {
   dashboardRefresh = null;
 }
 
-function renderPage() {
+// A rebuild of the page already open keeps the player state. Navigation starts fresh.
+function renderPage(rebuild = false) {
   if (!layout) return;
+  const kept = rebuild && cameraSnapshot ? cameraSnapshot() : null;
   closeSettingsMenus();
   stopUpdateWatch();
   stopCameraPage();
@@ -3625,7 +3707,7 @@ function renderPage() {
   highlightNav(current.name === "camera" ? "cameras" : current.name);
   if (current.name === "dashboard") renderDashboard();
   else if (current.name === "cameras") renderCameras(current.query);
-  else if (current.name === "camera") renderCamera(current.guard, current.query);
+  else if (current.name === "camera") renderCamera(current.guard, current.query, kept && kept.guard === current.guard ? kept : null);
   else if (current.name === "events") renderEvents(current.query);
   else if (current.name === "settings") renderSettings(current.section);
   else renderCameras(current.query);
@@ -3767,16 +3849,27 @@ async function loadLayout(force = false) {
     const changed = key !== layoutKey;
     const motionChanged = motionKey !== lastMotionKey;
     layout = next;
-    const name = route().name;
+    const current = route();
+    const name = current.name;
     const active = document.activeElement;
     const typing = view.contains(active) && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName);
     const settingsBlocked = name === "settings" && (settingsDirty || typing || settingsHasDialog() || settingsMenuOpen());
+    if (name === "camera" && !force && !first) {
+      if (changed || motionChanged) {
+        if (cameraKeyOf(current.guard) === cameraPageKey) cameraRefresh?.();
+        else if (typing) return;
+        else renderPage(true);
+      }
+      layoutKey = key;
+      lastMotionKey = motionKey;
+      return;
+    }
     // A page is never rebuilt under a field in use, and Settings pauses while unsaved, a dialog or a row menu is open.
     if (!force && !first && (typing || settingsBlocked)) return;
     layoutKey = key;
     lastMotionKey = motionKey;
     // A new detection reloads the open event list; other changes rebuild the page
-    if (force || first || changed || (motionChanged && name !== "cameras" && name !== "dashboard")) renderPage();
+    if (force || first || changed || (motionChanged && name !== "cameras" && name !== "dashboard")) renderPage(!first);
     else if (motionChanged && eventsRefresh) eventsRefresh();
   } catch (error) {
     if (error.status === 401) {

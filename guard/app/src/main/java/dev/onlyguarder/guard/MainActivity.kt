@@ -62,7 +62,8 @@ class MainActivity : ComponentActivity() {
     private val downloadComplete = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-            if (id == updatePrefs.getLong("download_id", -2L)) openDownloadedApk(id)
+            // Android blocks an installer opened from the background, so onResume opens it then
+            if (id == updatePrefs.getLong("download_id", -2L) && !lifecyclePaused) installFinishedDownload()
         }
     }
 
@@ -173,7 +174,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val filter = android.content.IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadComplete, filter, RECEIVER_NOT_EXPORTED)
+        // The broadcast comes from the download provider, another app, so a receiver that is not exported misses it.
+        // The receiver acts only on the saved download id, after the download manager confirms the download.
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadComplete, filter, RECEIVER_EXPORTED)
         else registerReceiver(downloadComplete, filter)
         window.statusBarColor = BACKGROUND
         window.navigationBarColor = BACKGROUND
@@ -202,14 +205,18 @@ class MainActivity : ComponentActivity() {
                 downloadGuardApk(url)
             }
         }
+        installFinishedDownload()
+    }
+
+    /** Opens the installer once for a finished update download. Does nothing while it is still running. */
+    private fun installFinishedDownload() {
         val savedId = updatePrefs.getLong("download_id", -1L)
-        if (savedId >= 0L) {
-            val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-            manager.query(DownloadManager.Query().setFilterById(savedId)).use { cursor ->
-                if (cursor.moveToFirst() && cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL) {
-                    updatePrefs.edit().remove("download_id").apply()
-                    openDownloadedApk(savedId)
-                }
+        if (savedId < 0L) return
+        val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+        manager.query(DownloadManager.Query().setFilterById(savedId)).use { cursor ->
+            if (cursor.moveToFirst() && cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL) {
+                updatePrefs.edit().remove("download_id").apply()
+                openDownloadedApk(savedId)
             }
         }
     }

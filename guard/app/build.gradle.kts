@@ -63,4 +63,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     testImplementation("junit:junit:4.13.2")
+    // The unit test android.jar has only stubs of org.json
+    testImplementation("org.json:json:20240303")
 }
