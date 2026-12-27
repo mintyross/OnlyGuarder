@@ -4,20 +4,40 @@
 
 ### Home security from old Android phones and a small server in your home
 
-Each phone watches one place. The server keeps the footage, spots motion, and sends you alerts. You watch every camera in a web viewer, from any device on your home network.
+Each phone watches one place. The server keeps the footage and sends you alerts when something moves. You watch every camera in a web viewer, from any device on your home network.
 
-Everything runs on hardware you own. Footage stays in your home.
+It runs on hardware you own, and the footage stays in your home.
 
 [![CI](https://github.com/mintyross/OnlyGuarder/actions/workflows/ci.yml/badge.svg)](https://github.com/mintyross/OnlyGuarder/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Status](https://img.shields.io/badge/status-early%20development-orange.svg)
 
-[**What it does**](#-what-it-does) · [**How it fits together**](#-how-it-fits-together) · [**Start here**](#-start-here) · [**Quick start**](#-quick-start) · [**Security**](#-security-and-privacy)
+[**Screenshots**](#-screenshots) · [**What it does**](#-what-it-does) · [**How it fits together**](#-how-it-fits-together) · [**Start here**](#-start-here) · [**Security**](#-security-and-privacy)
 
 </div>
 
 > [!WARNING]
 > **Early development.** OnlyGuarder is not yet approved for real use. The rules on video surveillance and audio recording in Ukraine are checked when development is finished. Until then, use it for testing, and check the rules where you live before you record anyone.
+
+---
+
+## 📸 Screenshots
+
+The viewer pictures use drawn demo scenes and made-up data. The Guard pictures come from a test phone.
+
+![Dashboard with camera status, incidents, storage, a 24-hour motion strip and notifications](docs/images/dashboard.png)
+
+| Cameras by room | One camera and its day timeline |
+| :-: | :-: |
+| ![Cameras page grouped by room](docs/images/cameras.png) | ![Camera page with live preview, controls and timeline](docs/images/camera-timeline.png) |
+| **Motion events** | **Settings** |
+| ![Events list with filters](docs/images/events.png) | ![Storage and alert settings](docs/images/settings.png) |
+
+### Guard app
+
+| Live view | Controls | Pairing | Device |
+| :-: | :-: | :-: | :-: |
+| <img src="docs/images/guard-live.jpg" width="200" alt="Live view with the camera preview"> | <img src="docs/images/guard-controls.jpg" width="200" alt="Motion score, sensitivity and recording size"> | <img src="docs/images/guard-pairing.jpg" width="200" alt="Pairing screen"> | <img src="docs/images/guard-device.jpg" width="200" alt="Device status and updates"> |
 
 ---
 
@@ -27,32 +47,43 @@ Everything runs on hardware you own. Footage stays in your home.
 <tr>
 <td width="50%" valign="top">
 
-### 🎥 Motion clips
-Each motion event becomes a clip, with one second of footage before and after it. Clips are listed per camera.
+### 🎥 Recording and timeline
+Phones record continuously, with sound, in one-minute files. The viewer joins them into one day timeline with motion highlighted. Pick a time range to download it as one video.
+
+### 🚨 Incidents
+Nearby motion events on one camera are grouped into one incident. Play it, download it, or **keep** it so the storage limit does not remove it.
+
+### 📊 Dashboard
+Cameras online, incidents today and yesterday, storage used, last motion per camera, a 24-hour motion strip and notifications.
 
 ### 📡 Live preview
-Every camera refreshes about every two seconds. Each picture is stamped with the camera's label, room, date and time.
-
-### 🏠 Rooms
-Group cameras into rooms. Each room card shows one **general view**, the camera that represents the room.
+A still picture that refreshes about every two seconds by default, stamped with the camera's name, room, date and time.
 
 </td>
 <td width="50%" valign="top">
 
 ### 🔔 Alerts
-Motion sends a push through [ntfy](https://ntfy.sh) (self-hosted), with Telegram as a fallback.
+A push through [ntfy](https://ntfy.sh), with Telegram as a fallback. Switch to **Home** to silence pushes while notifications keep arriving in the viewer.
 
-### 🎚️ Sensitivity
-Four levels per camera, set from the admin panel or from the phone. Each phone keeps its own level.
+### 👥 Accounts and groups
+Viewer accounts see only the rooms of their groups. Admin accounts see everything.
 
-### 🧰 One-script install
-One command sets up the server on Debian and starts it at every boot. Settings and secrets are set in the admin panel, never in files.
+### 🏠 Rooms and sensitivity
+Group cameras into rooms. Set one of four motion sensitivity levels for each camera.
+
+### 🔒 Guard screen lock
+A password locks the app on the phone and hides the preview while recording continues.
+
+### 🧰 Install and update
+One script sets up the server on Debian. An **Update server** button installs new versions, and the Guard app checks GitHub Releases for its own.
 
 </td>
 </tr>
 </table>
 
-**Coming next:** continuous recording, live video, AI analysis of events, urgent actions on the phone (sound, flashlight, vibration), viewer accounts with groups, a dashboard, and automatic updates.
+**Not built yet:** live video, AI analysis of events, urgent actions on the phone (sound, flashlight, vibration) and remote access for production.
+
+**Known limits:** *Pause recording* and *Recording size* in the viewer are not yet applied by the phone. Set the size on the phone itself. The newest Guard app features still need testing on a real phone.
 
 ---
 
@@ -63,83 +94,56 @@ flowchart LR
     P1["📱 Guard phone<br/>kitchen"] -->|home Wi-Fi| S
     P2["📱 Guard phone<br/>garage"] -->|home Wi-Fi| S
     P3["📱 Guard phone<br/>hallway"] -->|home Wi-Fi| S
-    S["🖥️ Server (Debian)<br/>footage · motion · alerts"] --> V["🌐 Viewer<br/>any browser at home"]
-    S --> A["🔧 Admin panel<br/>settings and setup"]
+    S["🖥️ Server (Debian)<br/>footage · events · alerts"] --> V["🌐 Viewer<br/>any browser at home"]
 ```
 
-- **Guard**: the Android app on a phone. It records and watches one place.
-- **Server**: a Python program that stores the footage, serves the viewer and the admin panel, and sends alerts.
-- **Viewer**: the web page where you watch.
-- **Admin panel**: the page where you set things up.
+- **Guard**: the Android app on a phone. It records one place and detects motion.
+- **Server**: a Python program that stores the footage, serves the viewer and sends alerts.
+- **Viewer**: the web page where you watch and, as an admin, set things up.
 
 ---
 
 ## 🚀 Start here
 
-New to servers or to Android apps? This section is for you. Read it fully before you begin.
+The full walkthrough, with exact commands and what each screen should show, is in **[docs/SETUP.md](docs/SETUP.md)**. It is written for someone who has never set up a server.
 
 ### 🧾 What you need
 
 | | Item | Notes |
 | :-: | --- | --- |
-| 🖥️ | **A computer that stays on** | Tested on a Dell Inspiron 3537 with Debian stable. It needs Ethernet or Wi-Fi and enough disk space for the footage you want to keep. |
-| 📱 | **One Android phone per camera** | Android 7.0 or newer. Tested on a Samsung Galaxy J5 (2017) with LineageOS 7.1.2. Tests on a Poco M4 Pro 4G are in progress. Keep each phone plugged in, because it records all the time. |
+| 🖥️ | **A computer that stays on** | Tested on a Dell Inspiron 3537 with Debian stable. It needs enough disk space for the footage you want to keep. |
+| 📱 | **One Android phone per camera** | Android 7.0 or newer. Tested on a Samsung Galaxy J5 (2017) with LineageOS 7.1.2. Tests on a Poco M4 Pro 4G are in progress. Keep each phone plugged in. |
 | 📶 | **A Wi-Fi router** | Phones and server must be on the same home network. |
-| 💻 | **A device with a browser** | A computer, tablet or phone on the same network, for the viewer and the admin panel. |
-
-**🧰 Tools:** you install nothing on your own computer beyond a web browser. On the server you need a terminal (it comes with Debian) and an internet connection during installation. You do not need Android Studio: the Guard app is downloaded as an APK from GitHub Releases.
-
-**🧠 Skills:** you should be able to open a terminal, paste a command, press Enter, and read what it prints.
+| 💻 | **A device with a browser** | For the viewer. |
 
 ### 🗺️ The steps
 
-The full walkthrough, with exact commands and what each screen should show, is in **[docs/SETUP.md](docs/SETUP.md)**. In short:
+1. **Install the server.** On a Debian computer:
 
-1. **Prepare the server.** Install Debian and connect the computer to your router.
-2. **Install.** Download the repository to the server and run the install script. It prints a **setup code** at the end.
-3. **Set the admin password.** Open the admin panel on your network, enter the setup code, and choose a password.
-4. **Create a pairing code.** In the admin panel, enter a guard name such as `guard-1` and create a **pairing code**. It is valid for 10 minutes.
-5. **Install the Guard app** on each phone from GitHub Releases. Allow the camera, microphone and notifications when asked.
-6. **Pair the phone.** Enter the server address (for example `http://192.168.1.50:8000`), the guard name and the six-digit code, then tap **Pair and start**.
-7. **Set up the cameras.** In the admin panel, create rooms, give each camera a label and a room, and choose a general view for each room.
-8. **Test it.** Walk in front of a camera and check that a motion event appears in the viewer.
-9. **Optional.** Set up alerts with ntfy or Telegram in the admin panel.
+   ```bash
+   git clone https://github.com/mintyross/OnlyGuarder.git
+   cd OnlyGuarder
+   sudo ./server/install.sh --port 8000
+   ```
 
----
-
-## ⚡ Quick start
-
-For people who already run Linux servers:
-
-```bash
-git clone https://github.com/mintyross/OnlyGuarder.git
-cd OnlyGuarder
-sudo ./server/install.sh --port 8000
-```
+   The script prints a **setup code** at the end.
+2. **Create the admin account.** Open `http://<server>:8000/admin` and enter the setup code.
+3. **Create a pairing code.** In the viewer, open **Settings**, then **Cameras and rooms**. The code is valid for 10 minutes.
+4. **Install the Guard app** on each phone from GitHub Releases.
+5. **Pair the phone** with the server address (for example `http://192.168.1.50:8000`), the guard name and the code.
+6. **Add rooms and name the cameras** in the same Settings section.
+7. **Test it.** Walk in front of a camera and check that an event appears.
 
 <details>
-<summary><b>What the script does</b></summary>
+<summary><b>What the install script does</b></summary>
 
 - Installs the server into `/opt/onlyguarder`.
 - Keeps the footage and the database in `/var/lib/onlyguarder`.
 - Runs the server as the `onlyguarder` service, which starts at boot.
+- Sets up the **Update server** button.
 - Checks that the server answers before it finishes.
 
-Run it again after each update to get the new version.
-
 </details>
-
----
-
-## 🖥️ Viewer and admin panel
-
-| Page | Address | What you do there |
-| --- | --- | --- |
-| 👁️ **Viewer** | `http://<server>:8000/` | Watch rooms and cameras. **One click** on a camera opens its motion list. **Double click** opens its action menu. |
-| 🔧 **Admin panel** | `http://<server>:8000/admin` | Log in with the admin password. Set storage limits and alerts, create pairing codes, manage rooms, cameras and phones. |
-
-> [!NOTE]
-> Viewer accounts with groups are planned. Until they exist, anyone who can log in to the admin panel can see everything.
 
 ---
 
@@ -147,9 +151,9 @@ Run it again after each update to get the new version.
 
 - 🏠 **Keep it on your home network.** Plain HTTP is acceptable only on a trusted home network. Do not open the server to the internet with port forwarding.
 - 🧪 **Tailscale is for development only.** A different solution for remote access is planned for production.
-- 🗝️ **No secrets in the repository.** Tokens and passwords are set in the admin panel and kept on the server. Device tokens are stored as hashes.
-- 💾 **Footage stays on your server** in `/var/lib/onlyguarder`. Nothing is sent to a cloud service.
-- 🎙️ **Audio.** Recording sound can be illegal in some places without consent. Check the law where you live before you use live audio.
+- 🗝️ **Passwords and tokens** are set in the app and kept on the server. Viewer passwords and device tokens are stored as hashes.
+- 💾 **Footage stays on your server.** Alerts sent through ntfy or Telegram are text only. Updates are fetched from GitHub.
+- 🎙️ **Audio.** Recordings include sound. That can be illegal in some places without consent, so check the law where you live.
 
 > [!TIP]
 > Found a security problem? Report it privately through GitHub, not in a public issue.
@@ -161,9 +165,10 @@ Run it again after each update to get the new version.
 | Folder | Contents |
 | --- | --- |
 | `guard/` | The Android app that runs on each phone (Kotlin) |
-| `server/` | The server (Python, FastAPI, SQLite), the install script and the admin panel |
+| `server/` | The server (Python, FastAPI, SQLite), the install and update scripts |
 | `viewer/` | The web viewer |
-| `.github/` | Continuous integration |
+| `docs/` | Setup guide, plans and screenshots |
+| `.github/` | Continuous integration and the Guard release workflow |
 
 ## 🧪 Tests
 
@@ -176,7 +181,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest
 ```
 
-The Android app has unit tests for motion detection and recording logic. They run in Android Studio.
+The Android app has unit tests for its recording and motion logic.
 
 ---
 
