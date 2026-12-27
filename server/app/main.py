@@ -1,6 +1,7 @@
 """Ingestion, timeline, viewer and admin API for the OnlyGuarder server."""
 
 import bisect
+import collections
 import hashlib
 import html
 import hmac
@@ -80,6 +81,12 @@ GROUP_NAME_MAX = 40
 # Prepared clips are copies, so they are dropped after a day or when they take too much space
 CLIP_CACHE_MAX_AGE_S = 24 * 60 * 60
 CLIP_CACHE_MAX_BYTES = 2 * 1024**3
+# Unfinished clips live in folders with this prefix, and pruning leaves them alone
+CLIP_WORK_PREFIX = "work_"
+FOOTAGE_FONT_CANDIDATES = (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),)
+# The server keeps an hour of its own load in memory for the graphs
+HEALTH_SAMPLE_S = 15
+HEALTH_HISTORY_S = 3600
 UPDATE_UNIT = "onlyguarder-update.service"
 UPDATE_STALE_S = 30 * 60
 DEFAULT_DATA_DIR = Path("./data")
@@ -478,28 +485,100 @@ def low_priority() -> list[str]:
     return ["nice", "-n", "10"] if os.name == "posix" and shutil.which("nice") else []
 
 
-def encode_pieces(ffmpeg: str, parts: list[ClipPiece], size: str, work_dir: Path) -> Optional[list[Path]]:
-    """Encodes the parts to one picture size and to their exact length, for footage that cannot be copied."""
-    width, height = size.split("x")
-    fit = (
-        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+def shown_size(shape: tuple) -> Optional[str]:
+    """The picture size after the rotation of the video is applied."""
+    size, rotation = shape
+    if size is not None and rotation is not None and round(abs(float(rotation))) % 180 == 90:
+        return "x".join(reversed(size.split("x")))
+    return size
+
+
+def overlay_filter(label_file: str, starts_at: float, font: Optional[Path]) -> str:
+    """
+    Draws the camera label at the top and the running time at the bottom. The label comes from a file,
+    so no user text reaches the filter. The time counts from the first frame, which is at starts_at.
+    """
+
+    def text_filter(text_option: str, y: str) -> str:
+        options = [
+            text_option, "x=12", f"y={y}", "fontsize=24", "fontcolor=white", "box=1", "boxcolor=black@0.6", "boxborderw=6",
+        ]
+        if font is not None:
+            options.insert(0, f"fontfile={font.as_posix()}")
+        return "drawtext=" + ":".join(options)
+
+    clock = f"%{{pts\\:localtime\\:{starts_at:.3f}\\:%Y-%m-%d %H\\\\\\:%M\\\\\\:%S}}"
+    return ",".join(
+        ("setpts=PTS-STARTPTS", text_filter(f"textfile={label_file}:expansion=none", "12"), text_filter(f"text='{clock}'", "h-th-12"))
     )
+
+
+def encode_pieces(
+    ffmpeg: str,
+    parts: list[ClipPiece],
+    size: Optional[str],
+    work_dir: Path,
+    label: Optional[str] = None,
+    progress: Optional[Callable[[float], None]] = None,
+) -> Optional[list[Path]]:
+    """
+    Encodes the parts to their exact length. With a size, all pictures are fitted to it. With a label,
+    the label and the running time are drawn into the picture, unless the footage already shows them.
+    """
+    fit = []
+    if size is not None:
+        width, height = size.split("x")
+        fit = [
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        ]
+    if label is not None:
+        (work_dir / "label.txt").write_text(label, encoding="utf-8")
+    font = next((path for path in FOOTAGE_FONT_CANDIDATES if path.exists()), None)
+    total_s = sum(part.duration_s for part in parts)
+    done_s = 0.0
     pieces = []
     for index, part in enumerate(parts):
         piece = work_dir / f"encoded_{index}.mp4"
+        overlay = [overlay_filter("label.txt", part.starts_at, font)] if label is not None and not part.stamped else []
         command = [
             *low_priority(), ffmpeg, "-y", "-loglevel", "error", "-ss", f"{max(0.0, part.offset_s):.3f}",
-            "-i", str(part.path), "-t", f"{max(0.1, part.duration_s):.3f}", "-vf", fit,
+            "-i", str(part.path.resolve()), "-t", f"{max(0.1, part.duration_s):.3f}", "-vf", ",".join(fit + overlay) or "null",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", str(piece),
+            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", piece.name,
         ]
-        result = subprocess.run(command, capture_output=True, timeout=600)
+        result = subprocess.run(command, capture_output=True, timeout=600, cwd=work_dir)
         if result.returncode != 0 or not piece.exists():
             log.warning("ffmpeg could not encode a clip: %s", result.stderr[-300:].decode("utf-8", "replace"))
             return None
         pieces.append(piece)
+        done_s += part.duration_s
+        if progress is not None:
+            progress(done_s / total_s)
     return pieces
+
+
+def export_clip(
+    parts: list[ClipPiece], output: Path, label: str, progress: Optional[Callable[[float], None]] = None
+) -> bool:
+    """
+    Makes the file for a download, with the label and the running time drawn into the picture, because
+    many players hide a subtitle track. Each part is encoded once and takes its time from its own start.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None or not parts:
+        return False
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=CLIP_WORK_PREFIX) as work:
+        work_dir = Path(work)
+        sizes = [shown_size(describe_video(ffmpeg, part.path)[1]) for part in parts]
+        pieces = encode_pieces(ffmpeg, parts, sizes[0] if len(set(sizes)) > 1 else None, work_dir, label, progress)
+        if pieces is None:
+            return False
+        if len(pieces) == 1:
+            pieces[0].replace(output)
+            return True
+        return join_pieces(ffmpeg, pieces, output, work_dir)
 
 
 def copy_clip(parts: list[ClipPiece], output: Path) -> Optional[list[float]]:
@@ -512,7 +591,7 @@ def copy_clip(parts: list[ClipPiece], output: Path) -> Optional[list[float]]:
     if ffmpeg is None or not parts:
         return None
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as work:
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=CLIP_WORK_PREFIX) as work:
         work_dir = Path(work)
         pieces = []
         early = []
@@ -533,11 +612,9 @@ def copy_clip(parts: list[ClipPiece], output: Path) -> Optional[list[float]]:
             early.append(min(max(0.0, seconds - part.duration_s), max(0.0, part.offset_s)))
             pieces.append(piece)
         if len(set(shapes)) > 1 or max(early) > MAX_EARLY_START_S:
-            size, rotation = shapes[0]
+            size = shown_size(shapes[0])
             if size is None:
                 return None
-            if rotation is not None and round(abs(float(rotation))) % 180 == 90:
-                size = "x".join(reversed(size.split("x")))
             pieces = encode_pieces(ffmpeg, parts, size, work_dir)
             if pieces is None:
                 return None
@@ -549,41 +626,20 @@ def copy_clip(parts: list[ClipPiece], output: Path) -> Optional[list[float]]:
         return early
 
 
-def add_subtitles(source: Path, cues: str, output: Path) -> bool:
-    """Copies a video and adds the label and time as a subtitle track that players show by default."""
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg is None:
-        return False
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as work:
-        subtitles = Path(work) / "subtitles.vtt"
-        subtitles.write_text(cues, encoding="utf-8")
-        partial = Path(work) / "video.mp4"
-        command = [
-            ffmpeg, "-y", "-loglevel", "error", "-i", str(source), "-i", str(subtitles),
-            "-map", "0:v", "-map", "0:a?", "-map", "1:s", "-c", "copy", "-c:s", "mov_text",
-            "-metadata:s:s:0", "language=eng", "-disposition:s:0", "default", "-movflags", "+faststart", str(partial),
-        ]
-        result = subprocess.run(command, capture_output=True, timeout=300)
-        if result.returncode != 0 or not partial.exists():
-            log.warning("ffmpeg could not add subtitles: %s", result.stderr[-300:].decode("utf-8", "replace"))
-            return False
-        partial.replace(output)
-    return True
-
-
 def prune_clips(folder: Path, keep: Path) -> None:
     """Deletes prepared clips that are old or do not fit the cache. The clip in keep always stays."""
     files = []
+    oldest_allowed = time.time() - CLIP_CACHE_MAX_AGE_S
     for path in folder.rglob("*"):
         try:
             if path.is_file() and path != keep and path.suffix in (".mp4", ".json"):
                 stat = path.stat()
+                if path.parent.name.startswith(CLIP_WORK_PREFIX) and stat.st_mtime >= oldest_allowed:
+                    continue
                 files.append((stat.st_mtime, stat.st_size, path))
         except OSError:
             continue
     total = keep.stat().st_size if keep.exists() else 0
-    oldest_allowed = time.time() - CLIP_CACHE_MAX_AGE_S
     for modified, size, path in sorted(files, key=lambda item: item[0], reverse=True):
         total += size
         if modified < oldest_allowed or total > CLIP_CACHE_MAX_BYTES:
@@ -635,6 +691,28 @@ def parse_memory(text: str) -> tuple[int, int]:
     fields = dict(re.findall(r"^(\w+):\s+(\d+) kB", text, re.MULTILINE))
     total = int(fields["MemTotal"]) * 1024
     return total - int(fields["MemAvailable"]) * 1024, total
+
+
+def read_cpu_temperature(sys_dir: Path = Path("/sys")) -> Optional[float]:
+    """Returns the processor temperature in degrees Celsius, or None when the machine has no known sensor."""
+    sensors = [
+        zone / "temp"
+        for zone in sorted(sys_dir.glob("class/thermal/thermal_zone*"))
+        if (zone / "type").exists() and re.search(r"x86_pkg_temp|cpu", (zone / "type").read_text(), re.IGNORECASE)
+    ]
+    sensors += [
+        chip / "temp1_input"
+        for chip in sorted(sys_dir.glob("class/hwmon/hwmon*"))
+        if (chip / "name").exists() and (chip / "name").read_text().strip() in ("coretemp", "k10temp")
+    ]
+    for sensor in sensors:
+        try:
+            degrees = int(sensor.read_text()) / 1000
+        except (OSError, ValueError):
+            continue
+        if 0 < degrees < 150:
+            return round(degrees, 1)
+    return None
 
 
 def validate_jpeg_upload(data: bytes, max_bytes: int, max_side: int, label: str) -> Image.Image:
@@ -1574,9 +1652,31 @@ def create_app(
             last_cpu.update(times=(busy, total), at=time.monotonic(), percent=percent)
             return percent
 
+    health_history: collections.deque = collections.deque(maxlen=int(HEALTH_HISTORY_S / HEALTH_SAMPLE_S))
+    app_started = time.monotonic()
+
+    def sample_health() -> None:
+        """Remembers the processor load and memory use of each interval, for the graphs."""
+        try:
+            before = parse_cpu_times(Path("/proc/stat").read_text())
+            while True:
+                time.sleep(HEALTH_SAMPLE_S)
+                after = parse_cpu_times(Path("/proc/stat").read_text())
+                used, total = parse_memory(Path("/proc/meminfo").read_text())
+                cpu = 100 * (after[0] - before[0]) / max(1, after[1] - before[1])
+                health_history.append((round(time.time()), round(cpu, 1), round(100 * used / total, 1)))
+                before = after
+        except (OSError, ValueError, KeyError, IndexError):
+            # Systems without /proc have no graphs
+            pass
+
+    threading.Thread(target=sample_health, name="health-sampler", daemon=True).start()
+
     @app.get("/admin/system", dependencies=[Depends(require_admin)])
     def get_system():
         disk = shutil.disk_usage(data_dir)
+        with connect() as db:
+            footage_bytes = db.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM segments").fetchone()[0]
         result = {
             "cpu_percent": None,
             "memory_used_bytes": None,
@@ -1584,8 +1684,16 @@ def create_app(
             "uptime_s": None,
             "disk_free_bytes": disk.free,
             "disk_total_bytes": disk.total,
+            "footage_bytes": footage_bytes,
+            "cpu_cores": os.cpu_count(),
+            "load_average": round(os.getloadavg()[0], 2) if hasattr(os, "getloadavg") else None,
+            "temperature_c": None,
+            "app_uptime_s": round(time.monotonic() - app_started),
+            "history_s": HEALTH_HISTORY_S,
+            "history": list(health_history),
         }
         try:
+            result["temperature_c"] = read_cpu_temperature()
             result["cpu_percent"] = cpu_percent()
             used, total = parse_memory(Path("/proc/meminfo").read_text())
             result.update(memory_used_bytes=used, memory_total_bytes=total)
@@ -2459,14 +2567,17 @@ def create_app(
             ).fetchall()
         return clip_windows(events)
 
+    def footage_key(pieces: list[ClipPiece], extra: str = "") -> str:
+        """Names a file by the footage inside, so it is made again when more footage arrives."""
+        content = json.dumps([[str(p.path), round(p.offset_s, 3), round(p.duration_s, 3), p.stamped] for p in pieces])
+        return hashlib.sha256((content + extra).encode("utf-8")).hexdigest()[:24]
+
     def prepared_clip(guard_id: str, windows: list[tuple[float, float]]) -> tuple[Path, list[tuple[float, float, float]]]:
         """Returns the clip and the spans of time its subtitles describe."""
         pieces = footage_pieces(guard_id, windows)
         if not pieces:
             raise HTTPException(status_code=404, detail="no footage covers this time")
-        # The name depends on the footage inside, so a clip is made again when more footage arrives
-        content = json.dumps([[str(p.path), round(p.offset_s, 3), round(p.duration_s, 3), p.stamped] for p in pieces])
-        key = hashlib.sha256(content.encode("utf-8")).hexdigest()[:24]
+        key = footage_key(pieces)
         cached = clip_dir / guard_id / f"{key}.mp4"
         spans_file = cached.with_suffix(".json")
         with clip_lock(cached):
@@ -2487,20 +2598,26 @@ def create_app(
             prune_clips(clip_dir, cached)
         return cached, spans
 
-    def saved_video(guard_id: str, source: Path, spans: list[tuple[float, float, float]], target: Path) -> Path:
-        """Returns the file for a download: the footage with the label and time as a subtitle track."""
-        if not spans:
-            return source
+    # One export at a time, so several downloads cannot take the whole processor
+    export_lock = threading.Lock()
+
+    def saved_video(
+        guard_id: str, pieces: list[ClipPiece], progress: Optional[Callable[[float], None]] = None
+    ) -> Path:
+        """Returns the file for a download: the footage with the label and time drawn into the picture."""
+        if not pieces:
+            raise HTTPException(status_code=404, detail="no footage covers this time")
         label = camera_line(guard_id)
         # A renamed camera gets a new file
-        target = target.with_name(f"{target.stem}_{hashlib.sha256(label.encode('utf-8')).hexdigest()[:8]}.mp4")
+        target = clip_dir / guard_id / f"save_{footage_key(pieces, label)}.mp4"
         with clip_lock(target):
             if target.exists():
                 os.utime(target)
-            elif add_subtitles(source, subtitle_cues(spans, label), target):
-                prune_clips(clip_dir, target)
-            else:
-                raise HTTPException(status_code=503, detail="could not prepare the video")
+                return target
+            with export_lock:
+                if not export_clip(pieces, target, label, progress):
+                    raise HTTPException(status_code=503, detail="could not prepare the video")
+            prune_clips(clip_dir, target)
         return target
 
     def prepare_clips() -> None:
@@ -2538,12 +2655,14 @@ def create_app(
         user: dict = Depends(require_session),
     ):
         require_camera_access(user, guard_id)
-        clip, spans = prepared_clip(guard_id, event_windows(guard_id, event_id, to_ts))
+        windows = event_windows(guard_id, event_id, to_ts)
         # The clip grows while its footage arrives, so a browser must not keep an earlier one
         headers = {"Cache-Control": "private, no-cache"}
         if download:
-            clip = saved_video(guard_id, clip, spans, clip.with_name(f"save_{clip.name}"))
+            clip = saved_video(guard_id, footage_pieces(guard_id, windows))
             headers["Content-Disposition"] = f'attachment; filename="{guard_id}_event_{event_id}.mp4"'
+        else:
+            clip = prepared_clip(guard_id, windows)[0]
         return FileResponse(clip, media_type="video/mp4", headers=headers)
 
     @app.get("/guards/{guard_id}/events/{event_id}/subtitles.vtt")
@@ -2561,6 +2680,12 @@ def create_app(
             headers={"Cache-Control": "private, no-cache"},
         )
 
+    def check_range(from_ts: float, to_ts: float) -> None:
+        if to_ts <= from_ts:
+            raise HTTPException(status_code=422, detail="to must be after from")
+        if to_ts - from_ts > 6 * 60 * 60:
+            raise HTTPException(status_code=422, detail="selected range cannot exceed 6 hours")
+
     @app.get("/guards/{guard_id}/range/video")
     def get_range_video(
         guard_id: str,
@@ -2570,15 +2695,50 @@ def create_app(
         user: dict = Depends(require_session),
     ):
         require_camera_access(user, guard_id)
-        if to_ts <= from_ts:
-            raise HTTPException(status_code=422, detail="to must be after from")
-        if to_ts - from_ts > 6 * 60 * 60:
-            raise HTTPException(status_code=422, detail="selected range cannot exceed 6 hours")
-        cached, spans = prepared_clip(guard_id, [(from_ts, to_ts)])
-        if download:
-            cached = saved_video(guard_id, cached, spans, cached.with_name(f"save_{cached.name}"))
-        headers = {"Content-Disposition": f'attachment; filename="{guard_id}_range.mp4"'} if download else {}
-        return FileResponse(cached, media_type="video/mp4", headers=headers)
+        check_range(from_ts, to_ts)
+        if not download:
+            return FileResponse(prepared_clip(guard_id, [(from_ts, to_ts)])[0], media_type="video/mp4")
+        path = saved_video(guard_id, footage_pieces(guard_id, [(from_ts, to_ts)]))
+        headers = {"Content-Disposition": f'attachment; filename="{guard_id}_range.mp4"'}
+        return FileResponse(path, media_type="video/mp4", headers=headers)
+
+    range_jobs: dict[tuple, dict] = {}
+    range_jobs_lock = threading.Lock()
+
+    @app.post("/guards/{guard_id}/range/prepare")
+    def prepare_range_video(
+        guard_id: str,
+        from_ts: float = Query(..., alias="from"),
+        to_ts: float = Query(..., alias="to"),
+        user: dict = Depends(require_session),
+    ):
+        """
+        Starts making the video of a range, or reports how far it is. The viewer asks until it is ready
+        and downloads it then, because a browser gives up on a request that stays silent for minutes.
+        """
+        require_camera_access(user, guard_id)
+        check_range(from_ts, to_ts)
+        key = (guard_id, from_ts, to_ts)
+
+        def work(job: dict) -> None:
+            try:
+                saved_video(guard_id, footage_pieces(guard_id, [(from_ts, to_ts)]), lambda part: job.update(done=part))
+                job["state"] = "ready"
+            except HTTPException as error:
+                job.update(state="error", detail=error.detail)
+            except Exception:
+                log.exception("Could not prepare a download")
+                job.update(state="error", detail="could not prepare the video")
+
+        with range_jobs_lock:
+            job = range_jobs.get(key)
+            if job is None:
+                job = range_jobs[key] = {"state": "running", "done": 0.0}
+                threading.Thread(target=work, args=(job,), name="range-export", daemon=True).start()
+            elif job["state"] != "running":
+                # The result is reported once, so a later request can start again
+                del range_jobs[key]
+            return {"state": job["state"], "percent": math.floor(100 * job["done"]), "detail": job.get("detail")}
 
     @app.get("/guards/{guard_id}/segments/{segment_id}/video")
     def get_video(
@@ -2598,8 +2758,9 @@ def create_app(
         path = Path(row[0])
         headers = {}
         if download:
-            spans = [] if row[3] else [(0.0, row[1], row[2] - row[1])]
-            path = saved_video(guard_id, path, spans, clip_dir / guard_id / f"save_segment_{segment_id}.mp4")
+            # Footage stamped by an older version already shows the label and time
+            if not row[3]:
+                path = saved_video(guard_id, [ClipPiece(path, 0.0, row[2] - row[1], row[1])])
             filename = f"{guard_id}_{time.strftime('%Y%m%d_%H%M%S', time.localtime(row[1]))}_{segment_id}.mp4"
             headers["Content-Disposition"] = f'attachment; filename="{filename}"'
         return FileResponse(path, media_type="video/mp4", headers=headers)

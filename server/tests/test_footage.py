@@ -73,7 +73,7 @@ def add_event(client, started_at, ended_at, score=0.9):
 
 @pytest.fixture
 def copies(monkeypatch):
-    """Replaces ffmpeg: a clip is the text of its parts, and a download adds a mark for the subtitles."""
+    """Replaces ffmpeg: a clip is the text of its parts, and a download adds a mark for the overlay."""
     made = []
 
     def fake_copy(pieces, output):
@@ -82,24 +82,48 @@ def copies(monkeypatch):
         output.write_bytes(repr(made[-1]).encode())
         return [0.5 if p.offset_s else 0.0 for p in pieces]
 
-    def fake_subtitles(source, cues, output):
+    def fake_export(pieces, output, label, progress=None):
+        exported = [(p.offset_s, p.duration_s, p.starts_at) for p in pieces]
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(source.read_bytes() + b"+subtitles")
+        output.write_bytes(repr(exported).encode() + b"+overlay " + label.encode())
         return True
 
     monkeypatch.setattr(main, "copy_clip", fake_copy)
-    monkeypatch.setattr(main, "add_subtitles", fake_subtitles)
+    monkeypatch.setattr(main, "export_clip", fake_export)
     return made
 
 
-def test_range_download_is_one_copy_with_subtitles(client, copies):
+def test_range_download_is_one_video_with_the_overlay(client, copies):
     upload(client, started_at=1000.0, payload=b"first")
     upload(client, started_at=1060.0, payload=b"second")
     response = client.get("/guards/guard-1/range/video?from=1010&to=1110&download=1")
     assert response.status_code == 200
     assert response.headers["content-disposition"].endswith('filename="guard-1_range.mp4"')
-    assert response.content.endswith(b"+subtitles")
-    assert copies == [[(10.0, 50.0, 1010.0), (0.0, 50.0, 1060.0)]]
+    assert response.content == b"[(10.0, 50.0, 1010.0), (0.0, 50.0, 1060.0)]+overlay guard-1"
+    # A download is encoded from the stored footage, so no copy is made for it
+    assert copies == []
+
+
+def prepare_until_done(client, address):
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        status = client.post(address).json()
+        if status["state"] != "running":
+            return status
+        time.sleep(0.05)
+    raise AssertionError("the export did not finish")
+
+
+def test_range_download_is_prepared_in_the_background(client, copies):
+    address = "/guards/guard-1/range/prepare?from=1010&to=1050"
+    failed = prepare_until_done(client, address)
+    assert (failed["state"], failed["detail"]) == ("error", "no footage covers this time")
+    # A failure is reported once, and the next request tries again
+    upload(client, started_at=1000.0)
+    assert prepare_until_done(client, address)["state"] == "ready"
+    assert client.post("/guards/guard-1/range/prepare?from=0&to=21601").status_code == 422
+    client.post("/logout")
+    assert client.post(address).status_code == 401
 
 
 def test_range_download_rejects_long_ranges(client):
@@ -133,7 +157,7 @@ def test_event_clip_has_a_second_on_both_sides_and_is_made_once(client, copies):
     assert lines[8].endswith(time.strftime("%H:%M:%S", time.localtime(1019)))
 
     saved = client.get(f"{address}/video?download=1")
-    assert saved.content == played.content + b"+subtitles"
+    assert saved.content == played.content + b"+overlay guard-1"
     assert saved.headers["content-disposition"].startswith("attachment;")
     assert len(copies) == 1
 
@@ -188,7 +212,7 @@ def test_segment_download_leaves_the_stored_footage_unchanged(client, tmp_path, 
     upload(client, started_at=1000.0, payload=b"original")
     segment = client.get("/guards/guard-1/segments").json()[0]
     saved = client.get(f"/guards/guard-1/segments/{segment['id']}/video?download=1")
-    assert saved.content == b"original+subtitles"
+    assert saved.content == b"[(0.0, 60.0, 1000.0)]+overlay guard-1"
     assert client.get(f"/guards/guard-1/segments/{segment['id']}/video").content == b"original"
     assert client.get("/guards/guard-1/segments").json()[0]["watermarked"] is False
 
@@ -284,8 +308,40 @@ def test_real_clip_and_download_have_the_length_of_the_movement(client, tmp_path
         out.write_bytes(client.get(f"/guards/guard-1/events/{event_id}/video{query}").content)
         # A copy may begin up to one keyframe early
         assert 21.8 <= clip_seconds(out) <= 23.3
-    described = subprocess.run(["ffmpeg", "-i", str(out)], capture_output=True, text=True).stderr
-    assert "mov_text" in described
+
+
+def frame(path, second, box):
+    """Returns the raw grey pixels of one part of the picture."""
+    left, top, width, height = box
+    command = [
+        "ffmpeg", "-loglevel", "error", "-ss", str(second), "-i", str(path), "-frames:v", "1",
+        "-vf", f"crop={width}:{height}:{left}:{top}", "-pix_fmt", "gray", "-f", "rawvideo", "-",
+    ]
+    return subprocess.run(command, capture_output=True, check=True).stdout
+
+
+def test_real_range_download_shows_the_label_and_a_running_time(client, tmp_path):
+    source = tmp_path / "grey.mp4"
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is not installed")
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=gray:size=640x480:rate=10:duration=60",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source)],
+        check=True,
+    )
+    upload(client, started_at=1000.0, payload=source.read_bytes())
+    upload(client, started_at=1060.0, payload=source.read_bytes())
+    address = "/guards/guard-1/range/{}?from=1050&to=1070"
+    assert prepare_until_done(client, address.format("prepare"))["state"] == "ready"
+    out = tmp_path / "out.mp4"
+    out.write_bytes(client.get(address.format("video")).content)
+    assert 19.7 <= clip_seconds(out) <= 20.5
+    label, clock, middle = (0, 0, 300, 48), (0, 432, 300, 48), (200, 200, 200, 80)
+    for second in (0.5, 15.5):
+        assert max(frame(out, second, label)) > 220
+        assert max(frame(out, second, clock)) > 220
+        assert max(frame(out, second, middle)) < 160
+    assert frame(out, 0.5, clock) != frame(out, 15.5, clock)
 
 
 @pytest.mark.parametrize(

@@ -244,7 +244,53 @@
   .mode-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .mode-switch .segmented button { padding: 6px 14px; }
   .status-title { text-transform: capitalize; }
+  /* Server health: status, gauges, graphs of the last hour and the storage bar */
+  .health { --ok: var(--live); --warn: #f0a830; --bad: #e05a55; transition: opacity .3s; }
+  .health.stale .health-tiles, .health.stale .health-charts, .health.stale .health-storage { opacity: .45; }
+  .health svg.icon { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .health-banner { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--tone); }
+  .health-banner svg.icon { width: 26px; height: 26px; color: var(--tone); }
+  .health-banner strong { display: block; }
+  .health-banner .muted { font-size: .85rem; }
+  .health-live { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font-size: .8rem; color: var(--muted); white-space: nowrap; }
+  .health-live i { width: 8px; height: 8px; border-radius: 50%; background: var(--live); animation: health-pulse 2s ease-out infinite; }
+  .health.stale .health-live i { background: var(--offline); animation: none; }
+  @keyframes health-pulse { 0% { box-shadow: 0 0 0 0 rgba(67, 160, 71, .55); } 70%, 100% { box-shadow: 0 0 0 8px rgba(67, 160, 71, 0); } }
+  .health-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+  @media (min-width: 560px) { .health-tiles.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1440px) { .health-tiles.four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .health-tile { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 10px; min-width: 0; }
+  .health-tile-head { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .85rem; }
+  .health-chip { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--text); }
+  .health-chip svg.icon { width: 14px; height: 14px; stroke-width: 2.4; color: var(--tone); }
+  .health-tile .gauge .value { stroke: var(--tone); transition: stroke-dashoffset .6s ease, stroke .3s; }
+  .health-tile .big { font-size: 1.5rem; font-weight: 700; line-height: 1.1; }
+  .health-tile .foot { font-size: .82rem; color: var(--muted); }
+  .health-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+  .health-chart { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+  .health-chart h4, .health-storage h4 { margin: 0 0 8px; font-size: .85rem; font-weight: 500; color: var(--muted); }
+  .health-chart svg { display: block; width: 100%; height: 130px; border-radius: 4px; }
+  .health-chart .axis { stroke: var(--line); stroke-width: 1; }
+  .health-chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .health-chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .health-chart .wash { fill: var(--accent); opacity: .12; }
+  .health-chart .cross { stroke: var(--muted); stroke-width: 1; }
+  .health-chart .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+  .health-tip { position: absolute; top: 8px; right: 12px; font-size: .82rem; color: var(--text); font-variant-numeric: tabular-nums; }
+  .health-storage { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .health-bar { display: flex; gap: 2px; height: 12px; }
+  .health-bar i { border-radius: 3px; min-width: 0; transition: flex-grow .6s ease; }
+  .health-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: .84rem; color: var(--muted); }
+  .health-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+  .health-legend strong { color: var(--text); font-weight: 600; }
+  .health-foot { display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--muted); font-size: .86rem; }
+  .health-foot strong { color: var(--text); font-weight: 600; }
+  .health details { font-size: .86rem; color: var(--muted); }
+  .health summary { cursor: pointer; }
+  .health td { font-variant-numeric: tabular-nums; }
   @media (prefers-reduced-motion: reduce) {
+    .health-live i { animation: none; }
+    .health-bar i, .health-tile .gauge .value { transition: none; }
     .loading-bar::after { animation: none; width: 100%; }
     .gauge .value, .meter .fill, .compare .bar, .motion-row .strip .fill { transition: none; }
   }
@@ -1586,6 +1632,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   let selectMode = false;
   let rangeStart = null;
   let rangeEnd = null;
+  let rangeBusy = false;
   const rangeInfo = el("span", "muted", "Select a time range to download one video.");
   const rangeButton = button("Select range", "secondary small", () => {
     selectMode = !selectMode;
@@ -1593,11 +1640,29 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
     tlTrack.style.cursor = selectMode ? "crosshair" : "pointer";
     if (!selectMode) { selection.hidden = true; rangeStart = rangeEnd = null; rangeInfo.textContent = "Select a time range to download one video."; }
   });
-  const downloadRange = button("Download merged video", "primary small", () => {
+  const downloadRange = button("Download merged video", "primary small", async () => {
     if (rangeStart === null || rangeEnd === null || rangeStart === rangeEnd) return;
     const from = Math.min(rangeStart, rangeEnd);
     const to = Math.max(rangeStart, rangeEnd);
-    window.location.href = `/guards/${encodeURIComponent(guard)}/range/video?from=${from}&to=${to}&download=1`;
+    const base = `/guards/${encodeURIComponent(guard)}/range`;
+    const range = `from=${from}&to=${to}`;
+    rangeButton.disabled = downloadRange.disabled = rangeBusy = true;
+    try {
+      // The server draws the camera name and time into the video, which can take minutes for a long range
+      for (;;) {
+        const job = await api("POST", `${base}/prepare?${range}`);
+        if (job.state === "error") throw new Error(job.detail || "The video could not be prepared.");
+        if (job.state === "ready") break;
+        rangeInfo.textContent = job.percent > 0 ? `Preparing the video… ${job.percent}%` : "Preparing the video…";
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      rangeInfo.textContent = "The video is ready. The download has started.";
+      window.location.href = `${base}/video?${range}&download=1`;
+    } catch (error) {
+      rangeInfo.textContent = `Download failed: ${error.message}`;
+    } finally {
+      rangeButton.disabled = downloadRange.disabled = rangeBusy = false;
+    }
   });
   downloadRange.disabled = true;
   const rangeControls = el("div", "row");
@@ -1775,6 +1840,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const epoch = dayStartEpoch + ratio * DAY_SECONDS;
     if (selectMode) {
+      if (rangeBusy) return;
       rangeEnd = epoch;
       const a = Math.min(rangeStart, rangeEnd), b = Math.max(rangeStart, rangeEnd);
       selection.style.left = `${((a - dayStartEpoch) / DAY_SECONDS) * 100}%`;
@@ -2869,6 +2935,297 @@ function settingsGroup(title, actionButton = null) {
   return group;
 }
 
+// Server health: a verdict, a gauge per resource, graphs of the last hour and what fills the disk
+
+const HEALTH_ICONS = {
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  memory: '<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 10v4M10 10v4M14 10v4M18 10v4M6 17v3M12 17v3M18 17v3"/>',
+  disk: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  heat: '<path d="M14 14.5V5a2 2 0 10-4 0v9.5a4 4 0 104 0z"/><path d="M12 9v8"/>',
+  ok: '<path d="M5 13l4 4L19 7"/>',
+  warn: '<path d="M12 4L2.5 20h19zM12 10v4M12 17h.01"/>',
+  bad: '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
+};
+const HEALTH_LEVELS = [
+  { icon: "ok", tone: "var(--ok)", text: "Normal" },
+  { icon: "warn", tone: "var(--warn)", text: "High" },
+  { icon: "bad", tone: "var(--bad)", text: "Critical" },
+];
+
+function healthIcon(name) {
+  const icon = svgEl("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
+  icon.innerHTML = HEALTH_ICONS[name];
+  return icon;
+}
+
+function healthLevel(value, high, critical) {
+  return value >= critical ? 2 : value >= high ? 1 : 0;
+}
+
+function uptimeText(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return `${Math.floor(hours / 24)} d ${hours % 24} h`;
+  return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
+}
+
+function healthTile(iconName, title) {
+  const node = el("div", "health-tile");
+  const chip = el("span", "health-chip");
+  const head = el("div", "health-tile-head");
+  head.append(healthIcon(iconName), el("span", "", title), chip);
+  const length = 2 * Math.PI * 30;
+  const value = svgEl("circle", {
+    class: "value", cx: 37, cy: 37, r: 30, "stroke-dasharray": length.toFixed(2), "stroke-dashoffset": length.toFixed(2),
+  });
+  const gauge = svgEl("svg", { class: "gauge", viewBox: "0 0 74 74", "aria-hidden": "true" });
+  gauge.append(svgEl("circle", { class: "track", cx: 37, cy: 37, r: 30 }), value);
+  const big = el("div", "big", "…");
+  const foot = el("div", "foot", "");
+  const copy = el("div");
+  copy.append(big, foot);
+  const row = el("div", "gauge-row");
+  row.append(gauge, copy);
+  node.append(head, row);
+  return {
+    node,
+    set(percent, text, note, level) {
+      node.style.setProperty("--tone", HEALTH_LEVELS[level].tone);
+      value.setAttribute("stroke-dashoffset", (length * (1 - Math.max(0, Math.min(100, percent)) / 100)).toFixed(2));
+      big.textContent = text;
+      foot.textContent = note;
+      chip.replaceChildren(healthIcon(HEALTH_LEVELS[level].icon), HEALTH_LEVELS[level].text);
+    },
+    unknown() {
+      big.textContent = "Unknown";
+      foot.textContent = "This system does not report it.";
+      chip.replaceChildren();
+    },
+  };
+}
+
+function healthChart(title, column) {
+  const node = el("div", "health-chart");
+  const tip = el("div", "health-tip", "");
+  const svg = svgEl("svg", { role: "img", tabindex: 0, "aria-label": title });
+  node.append(el("h4", "", title), tip, svg);
+  const left = 34, top = 6, height = 130, bottom = 110;
+  let points = [];
+  let span = 3600;
+  let end = 0;
+  let picked = null;    // the time under the pointer, kept while new values arrive
+  const clock = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  const draw = () => {
+    const width = svg.clientWidth;
+    if (!width) return;
+    const right = width - 8;
+    const x = (at) => left + (1 - (end - at) / span) * (right - left);
+    const y = (value) => bottom - (value / 100) * (bottom - top);
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.replaceChildren();
+    const label = (text, attrs) => {
+      const item = svgEl("text", attrs);
+      item.textContent = text;
+      svg.append(item);
+    };
+    for (const mark of [0, 50, 100]) {
+      svg.append(svgEl("line", { class: "axis", x1: left, x2: right, y1: y(mark), y2: y(mark) }));
+      label(`${mark}%`, { x: left - 6, y: y(mark) + 4, "text-anchor": "end" });
+    }
+    label(clock(end - span), { x: left, y: height - 4 });
+    label(clock(end - span / 2), { x: (left + right) / 2, y: height - 4, "text-anchor": "middle" });
+    label("Now", { x: right, y: height - 4, "text-anchor": "end" });
+    if (points.length < 2) {
+      label("Collecting data…", { x: (left + right) / 2, y: 88, "text-anchor": "middle" });
+      tip.textContent = "";
+      return;
+    }
+    // A gap in the samples is a gap in the line
+    const runs = [];
+    points.forEach((point, index) => {
+      if (index === 0 || point[0] - points[index - 1][0] > 60) runs.push([]);
+      runs[runs.length - 1].push(point);
+    });
+    for (const run of runs) {
+      const line = run.map((point) => `${x(point[0]).toFixed(1)},${y(point[column]).toFixed(1)}`).join("L");
+      svg.append(
+        svgEl("path", { class: "wash", d: `M${x(run[0][0]).toFixed(1)},${bottom}L${line}L${x(run[run.length - 1][0]).toFixed(1)},${bottom}Z` }),
+        svgEl("path", { class: "line", d: `M${line}` }),
+      );
+    }
+    const shown = picked === null
+      ? points[points.length - 1]
+      : points.reduce((best, point) => Math.abs(point[0] - picked) < Math.abs(best[0] - picked) ? point : best);
+    if (picked !== null) svg.append(svgEl("line", { class: "cross", x1: x(shown[0]), x2: x(shown[0]), y1: top, y2: bottom }));
+    svg.append(svgEl("circle", { class: "dot", cx: x(shown[0]), cy: y(shown[column]), r: 5 }));
+    tip.textContent = picked === null
+      ? `Peak ${Math.round(Math.max(...points.map((point) => point[column])))}%`
+      : `${clock(shown[0])} · ${Math.round(shown[column])}%`;
+  };
+  svg.addEventListener("pointermove", (event) => {
+    const box = svg.getBoundingClientRect();
+    picked = end - span * (1 - (event.clientX - box.left - left) / (box.width - 8 - left));
+    draw();
+  });
+  const release = () => { picked = null; draw(); };
+  svg.addEventListener("pointerleave", release);
+  svg.addEventListener("blur", release);
+  svg.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    event.stopPropagation();
+    picked = Math.max(end - span, Math.min(end, (picked === null ? end : picked) + (event.key === "ArrowLeft" ? -60 : 60)));
+    draw();
+  });
+  new ResizeObserver(draw).observe(svg);
+  return {
+    node,
+    set(history, seconds) {
+      span = seconds;
+      end = history.length ? history[history.length - 1][0] : Date.now() / 1000;
+      points = history.filter((point) => point[0] >= end - span);
+      draw();
+    },
+  };
+}
+
+function serverHealthPanel() {
+  const node = settingsGroup("Server health");
+  node.classList.add("health");
+  const liveText = el("span", "", "Connecting");
+  const live = el("span", "health-live");
+  live.append(el("i"), liveText);
+  node.querySelector(".settings-group-head").append(live);
+
+  const banner = el("div", "health-banner");
+  banner.setAttribute("role", "status");
+  const verdict = (level, title, detail) => {
+    // The text is replaced only when it changes, so screen readers do not repeat it
+    if (banner.dataset.shown === title + detail) return;
+    banner.dataset.shown = title + detail;
+    banner.style.setProperty("--tone", HEALTH_LEVELS[level].tone);
+    const copy = el("div");
+    copy.append(el("strong", "", title), el("span", "muted", detail));
+    banner.replaceChildren(healthIcon(HEALTH_LEVELS[level].icon), copy);
+  };
+
+  const cpu = healthTile("cpu", "Processor");
+  const memory = healthTile("memory", "Memory");
+  const disk = healthTile("disk", "Disk");
+  const heat = healthTile("heat", "Temperature");
+  heat.node.hidden = true;
+  const tiles = el("div", "health-tiles");
+  tiles.append(cpu.node, memory.node, disk.node, heat.node);
+
+  const cpuChart = healthChart("Processor, last hour", 1);
+  const memoryChart = healthChart("Memory, last hour", 2);
+  const charts = el("div", "health-charts");
+  charts.append(cpuChart.node, memoryChart.node);
+
+  const storage = el("div", "health-storage");
+  const bar = el("div", "health-bar");
+  bar.setAttribute("aria-hidden", "true");
+  const legend = el("div", "health-legend");
+  storage.append(el("h4", "", "What fills the disk"), bar, legend);
+  const parts = [["Footage", "var(--accent)"], ["Other files", "var(--offline)"], ["Free", "var(--secondary)"]].map(([name, color]) => {
+    const block = el("i");
+    block.style.background = color;
+    bar.append(block);
+    const swatch = el("i");
+    swatch.style.background = color;
+    const amount = el("strong", "", "");
+    const item = el("span");
+    item.append(swatch, `${name} `, amount);
+    legend.append(item);
+    return { block, amount };
+  });
+
+  const foot = el("div", "health-foot");
+  const table = el("details");
+  const rows = el("tbody");
+  const grid = el("table");
+  const headRow = el("tr");
+  for (const name of ["Time", "Processor", "Memory"]) headRow.append(el("th", "", name));
+  const thead = el("thead");
+  thead.append(headRow);
+  grid.append(thead, rows);
+  table.append(el("summary", "", "Show the last hour as a table"), grid);
+  node.append(banner, tiles, charts, storage, foot, table);
+  verdict(0, "Checking the server…", "");
+
+  const show = (now) => {
+    const history = now.history || [];
+    const problems = [];
+    let worst = 0;
+    const judge = (name, level) => {
+      if (level) problems.push(`${name} is ${level === 2 ? "critical" : "high"}`);
+      worst = Math.max(worst, level);
+      return level;
+    };
+    if (now.cpu_percent === null) cpu.unknown();
+    else {
+      // A short peak is normal, so the level follows the average of the last two minutes
+      const recent = history.slice(-8).map((point) => point[1]);
+      const average = recent.length ? recent.reduce((sum, value) => sum + value, 0) / recent.length : now.cpu_percent;
+      const load = now.load_average === null ? "" : `Load ${now.load_average} on ${now.cpu_cores} cores`;
+      cpu.set(now.cpu_percent, `${Math.round(now.cpu_percent)}%`, load, judge("Processor load", healthLevel(average, 75, 90)));
+    }
+    if (now.memory_total_bytes === null) memory.unknown();
+    else {
+      const used = 100 * now.memory_used_bytes / now.memory_total_bytes;
+      memory.set(used, `${Math.round(used)}%`, `${sizeText(now.memory_used_bytes)} of ${sizeText(now.memory_total_bytes)}`, judge("Memory use", healthLevel(used, 80, 92)));
+    }
+    const full = 100 * (1 - now.disk_free_bytes / now.disk_total_bytes);
+    disk.set(full, `${Math.round(full)}%`, `${sizeText(now.disk_free_bytes)} free`, judge("Disk use", healthLevel(full, 90, 95)));
+    heat.node.hidden = now.temperature_c === null;
+    tiles.classList.toggle("four", !heat.node.hidden);
+    if (now.temperature_c !== null) {
+      heat.set(now.temperature_c, `${Math.round(now.temperature_c)} °C`, "Processor sensor", judge("Temperature", healthLevel(now.temperature_c, 80, 92)));
+    }
+    cpuChart.set(history, now.history_s);
+    memoryChart.set(history, now.history_s);
+    charts.hidden = table.hidden = now.cpu_percent === null;
+
+    const usedBytes = now.disk_total_bytes - now.disk_free_bytes;
+    const footage = Math.min(now.footage_bytes, usedBytes);
+    [footage, usedBytes - footage, now.disk_free_bytes].forEach((bytes, index) => {
+      parts[index].block.style.flexGrow = 100 * bytes / now.disk_total_bytes;
+      parts[index].amount.textContent = sizeText(bytes);
+    });
+
+    foot.replaceChildren();
+    for (const [name, seconds] of [["Computer running for", now.uptime_s], ["OnlyGuarder running for", now.app_uptime_s]]) {
+      if (seconds === null) continue;
+      const item = el("span", "", `${name} `);
+      item.append(el("strong", "", uptimeText(seconds)));
+      foot.append(item);
+    }
+    rows.replaceChildren(...history.filter((point, index) => (history.length - 1 - index) % 20 === 0).reverse().map((point) => {
+      const row = el("tr");
+      row.append(el("td", "", timeText(point[0])), el("td", "", `${Math.round(point[1])}%`), el("td", "", `${Math.round(point[2])}%`));
+      return row;
+    }));
+    if (problems.length) verdict(worst, worst === 2 ? "The server needs attention now" : "The server is under pressure", `${problems.join(". ")}.`);
+    else verdict(0, "The server is healthy", "Every reading is in its normal range.");
+  };
+
+  return {
+    node,
+    async load() {
+      try {
+        show(await api("GET", "/admin/system"));
+        node.classList.remove("stale");
+        liveText.textContent = "Live";
+      } catch (error) {
+        node.classList.add("stale");
+        liveText.textContent = "No connection";
+        verdict(2, "No answer from the server", "The values below are the last ones received.");
+      }
+    },
+  };
+}
+
 function settingsCopyText(text, btn) {
   const done = () => {
     btn.textContent = "Copied.";
@@ -3771,42 +4128,12 @@ function renderSettings(section) {
     statusCard.append(statusTop, statusMeta);
     box.append(statusCard);
 
-    const health = settingsGroup("Server health");
-    const healthStats = el("div", "stats");
-    health.append(healthStats);
-    box.append(health);
-    const healthStat = (label) => {
-      const cell = el("div", "stat");
-      const value = el("strong", "", "…");
-      cell.append(el("span", "", label), value);
-      healthStats.append(cell);
-      return value;
-    };
-    const cpuValue = healthStat("Processor");
-    const memoryValue = healthStat("Memory used");
-    const diskValue = healthStat("Free disk space");
-    const uptimeValue = healthStat("Running for");
-    const loadHealth = async () => {
-      const values = [cpuValue, memoryValue, diskValue, uptimeValue];
-      try {
-        const now = await api("GET", "/admin/system");
-        cpuValue.textContent = now.cpu_percent === null ? "Unknown" : `${Math.round(now.cpu_percent)}%`;
-        memoryValue.textContent = now.memory_total_bytes === null
-          ? "Unknown"
-          : `${sizeText(now.memory_used_bytes)} of ${sizeText(now.memory_total_bytes)}`;
-        diskValue.textContent = `${sizeText(now.disk_free_bytes)} of ${sizeText(now.disk_total_bytes)}`;
-        const hours = Math.floor((now.uptime_s || 0) / 3600);
-        uptimeValue.textContent = now.uptime_s === null
-          ? "Unknown"
-          : (hours >= 24 ? `${Math.floor(hours / 24)} d ${hours % 24} h` : `${hours} h ${Math.floor((now.uptime_s % 3600) / 60)} min`);
-      } catch (error) {
-        for (const value of values) value.textContent = "No answer";
-      }
-    };
-    loadHealth();
+    const health = serverHealthPanel();
+    box.append(health.node);
+    health.load();
     const healthTimer = setInterval(() => {
-      if (token !== renderToken || !box.isConnected || !healthStats.isConnected) clearInterval(healthTimer);
-      else if (!document.hidden) loadHealth();
+      if (token !== renderToken || !health.node.isConnected) clearInterval(healthTimer);
+      else if (!document.hidden) health.load();
     }, 5000);
 
     const loading = el("div", "loading");

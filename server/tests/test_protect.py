@@ -93,7 +93,7 @@ def test_video_download_header_and_access(app, admin, monkeypatch):
     admin.put("/admin/guards/guard-1/setup", json={"label": "Gate", "room_id": kitchen, "general_view": False})
     viewer = TestClient(app)
     assert viewer.post("/login", json={"username": "viewer", "password": VIEWER_PW}).status_code == 200
-    monkeypatch.setattr(main, "add_subtitles", lambda source, cues, output: bool(output.parent.mkdir(parents=True, exist_ok=True) or output.write_bytes(b"saved")))
+    monkeypatch.setattr(main, "export_clip", lambda pieces, output, label, progress: bool(output.parent.mkdir(parents=True, exist_ok=True) or output.write_bytes(b"saved")))
 
     inline = viewer.get(f"/guards/guard-1/segments/{segment_id}/video")
     assert inline.status_code == 200
