@@ -838,6 +838,22 @@ function createPlayer() {
   const video = el("video");
   video.controls = true;
   video.preload = "metadata";
+  // The label and time are drawn by the browser, so the server does not encode a clip to show them
+  const setCaptions = (address) => {
+    for (const old of video.querySelectorAll("track")) old.remove();
+    if (!address) return;
+    const captions = el("track");
+    captions.kind = "subtitles";
+    captions.srclang = "en";
+    captions.label = "Camera and time";
+    captions.src = address;
+    video.append(captions);
+    captions.track.mode = "showing";
+  };
+  // Footage stamped by an earlier download already has the label in its picture
+  const segmentCaptions = (guard, segment) => segment.watermarked
+    ? null
+    : `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/subtitles.vtt`;
   const actions = el("div", "row");
   const hide = () => {
     video.pause();
@@ -908,6 +924,7 @@ function createPlayer() {
       video.onloadedmetadata = () => {
         if (offsetSeconds > 0) video.currentTime = offsetSeconds;
       };
+      setCaptions(segmentCaptions(guard, segment));
       video.src = `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/video`;
       caption.textContent = text;
       actions.textContent = "";
@@ -929,8 +946,10 @@ function createPlayer() {
         video.onloadedmetadata = () => {
           if (fallbackOffset > 0) video.currentTime = fallbackOffset;
         };
+        setCaptions(segmentCaptions(guard, fallbackSegment));
         video.src = `/guards/${encodeURIComponent(guard)}/segments/${fallbackSegment.id}/video`;
       };
+      setCaptions(`/guards/${encodeURIComponent(guard)}/events/${incident.id}/subtitles.vtt${clipQuery}`);
       video.src = `/guards/${encodeURIComponent(guard)}/events/${incident.id}/video${clipQuery}`;
       caption.textContent = text;
       actions.textContent = "";
@@ -1588,7 +1607,14 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   let dayStartEpoch = localDayStart(activeDay);
   const DAY_SECONDS = 86400;
 
+  let dragging = false;
+  let dragEpoch = null;
   const updatePlayhead = (epoch) => {
+    // The playhead follows the finger or the mouse while it is dragged, not the video
+    if (dragging && !selectMode) return;
+    showPlayhead(epoch);
+  };
+  const showPlayhead = (epoch) => {
     if (epoch === null) {
       playhead.hidden = true;
       timeReadout.textContent = "Live";
@@ -1708,9 +1734,11 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
       selection.hidden = false;
       downloadRange.disabled = b - a < 1;
       rangeInfo.textContent = `${timeText(a)} – ${timeText(b)} (${durationText(b - a)})`;
-    } else engine.seek(epoch, true);
+    } else {
+      dragEpoch = epoch;
+      showPlayhead(epoch);
+    }
   };
-  let dragging = false;
   tlTrack.addEventListener("pointerdown", (event) => {
     dragging = true;
     tlTrack.setPointerCapture(event.pointerId);
@@ -1725,7 +1753,19 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   tlTrack.addEventListener("pointermove", (event) => {
     if (dragging) seekAtClientX(event.clientX);
   });
-  tlTrack.addEventListener("pointerup", () => { dragging = false; });
+  // The footage is loaded once, when the drag ends, instead of for every step on the way
+  tlTrack.addEventListener("pointerup", () => {
+    if (!dragging) return;
+    dragging = false;
+    if (dragEpoch !== null && !engine.seek(dragEpoch, true)) showPlayhead(engine.currentTime());
+    dragEpoch = null;
+  });
+  // The browser takes a touch over to scroll a zoomed timeline, so nothing is sought then
+  tlTrack.addEventListener("pointercancel", () => {
+    dragging = false;
+    dragEpoch = null;
+    showPlayhead(engine.currentTime());
+  });
 
   const onKeyDown = (event) => {
     const tag = document.activeElement ? document.activeElement.tagName : "";
@@ -3565,6 +3605,44 @@ function renderSettings(section) {
     statusMeta.append(versionLine, updateLine);
     statusCard.append(statusTop, statusMeta);
     box.append(statusCard);
+
+    const health = settingsGroup("Server health");
+    const healthStats = el("div", "stats");
+    health.append(healthStats);
+    box.append(health);
+    const healthStat = (label) => {
+      const cell = el("div", "stat");
+      const value = el("strong", "", "…");
+      cell.append(el("span", "", label), value);
+      healthStats.append(cell);
+      return value;
+    };
+    const cpuValue = healthStat("Processor");
+    const memoryValue = healthStat("Memory used");
+    const diskValue = healthStat("Free disk space");
+    const uptimeValue = healthStat("Running for");
+    const loadHealth = async () => {
+      const values = [cpuValue, memoryValue, diskValue, uptimeValue];
+      try {
+        const now = await api("GET", "/admin/system");
+        cpuValue.textContent = now.cpu_percent === null ? "Unknown" : `${Math.round(now.cpu_percent)}%`;
+        memoryValue.textContent = now.memory_total_bytes === null
+          ? "Unknown"
+          : `${sizeText(now.memory_used_bytes)} of ${sizeText(now.memory_total_bytes)}`;
+        diskValue.textContent = `${sizeText(now.disk_free_bytes)} of ${sizeText(now.disk_total_bytes)}`;
+        const hours = Math.floor((now.uptime_s || 0) / 3600);
+        uptimeValue.textContent = now.uptime_s === null
+          ? "Unknown"
+          : (hours >= 24 ? `${Math.floor(hours / 24)} d ${hours % 24} h` : `${hours} h ${Math.floor((now.uptime_s % 3600) / 60)} min`);
+      } catch (error) {
+        for (const value of values) value.textContent = "No answer";
+      }
+    };
+    loadHealth();
+    const healthTimer = setInterval(() => {
+      if (token !== renderToken || !box.isConnected || !healthStats.isConnected) clearInterval(healthTimer);
+      else if (!document.hidden) loadHealth();
+    }, 5000);
 
     const loading = el("div", "loading");
     loading.hidden = true;

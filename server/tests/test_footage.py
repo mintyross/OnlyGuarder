@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import time
@@ -119,24 +120,19 @@ def test_range_download_returns_one_burned_video(client, monkeypatch):
     upload(client, started_at=1060.0, payload=b"second")
     calls = []
 
-    def fake_clip(parts, output):
-        calls.append(("clip", len(parts)))
+    def fake_export(pieces, output, top_line):
+        calls.append(([(p.offset_s, p.duration_s, p.starts_at) for p in pieces], top_line))
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(b"merged")
         return True
 
-    def fake_stamp(path, label, started_at):
-        calls.append(("stamp", label, started_at))
-        return True
-
-    monkeypatch.setattr(main, "clip_video", fake_clip)
-    monkeypatch.setattr(main, "stamp_video", fake_stamp)
+    monkeypatch.setattr(main, "export_clip", fake_export)
     response = client.get("/guards/guard-1/range/video?from=1010&to=1110&download=1")
     assert response.status_code == 200
     assert response.headers["content-disposition"].endswith('filename="guard-1_range.mp4"')
     assert response.content == b"merged"
-    assert calls[0] == ("clip", 2)
-    assert calls[1][0] == "stamp"
+    # Each piece carries its own start time, so the burned-in time is right across files
+    assert calls == [([(10.0, 50.0, 1010.0), (0.0, 50.0, 1060.0)], "guard-1")]
 
 
 def test_range_download_rejects_long_ranges(client):
@@ -261,36 +257,99 @@ def test_event_clip_endpoint_extracts_exact_duration_and_caches(client, monkeypa
         headers={"X-Guard-Token": TOKEN},
     ).json()["id"]
 
-    calls = []
-    stamps = []
+    copies = []
+    exports = []
 
-    def fake_clip(parts, output):
-        calls.append(parts)
+    def fake_copy(pieces, output):
+        copies.append(pieces)
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(b"clipped-mp4")
+        output.write_bytes(b"copied-mp4")
+        return 0.5
+
+    def fake_export(pieces, output, top_line):
+        exports.append((pieces, top_line))
+        output.write_bytes(b"stamped-mp4")
         return True
 
-    monkeypatch.setattr(main, "clip_video", fake_clip)
-    def fake_stamp(source, label, start):
-        stamps.append((source, label, start))
-        return True
+    monkeypatch.setattr(main, "copy_clip", fake_copy)
+    monkeypatch.setattr(main, "export_clip", fake_export)
+    address = f"/guards/guard-1/events/{event_id}"
+    # Playing copies the footage once and encodes nothing
+    for _ in range(2):
+        played = client.get(f"{address}/video")
+        assert played.status_code == 200
+        assert played.content == b"copied-mp4"
+        assert "content-disposition" not in played.headers
+    assert len(copies) == 1
+    assert exports == []
+    piece = copies[0][0]
+    assert (piece.offset_s, piece.duration_s, piece.starts_at) == (20.0, 3.0, 1020.0)
 
-    monkeypatch.setattr(main, "stamp_video", fake_stamp)
-    first = client.get(f"/guards/guard-1/events/{event_id}/video")
-    assert first.status_code == 200
-    assert first.content == b"clipped-mp4"
-    assert len(calls) == 1
-    assert len(calls[0]) == 1
-    assert calls[0][0][1] == pytest.approx(20.0)
-    assert calls[0][0][2] == pytest.approx(3.0)
-    assert len(stamps) == 1
-    assert stamps[0][1] == "guard-1"
-    assert stamps[0][2] == pytest.approx(1020.0)
+    # The copy begins half a second early, and the subtitles count from there
+    subtitles = client.get(f"{address}/subtitles.vtt")
+    assert subtitles.status_code == 200
+    assert len(copies) == 1
+    first = time.strftime("%H:%M:%S", time.localtime(1019))
+    second = time.strftime("%H:%M:%S", time.localtime(1020))
+    lines = subtitles.text.splitlines()
+    assert lines[3].startswith("00:00:00.000 --> 00:00:00.500")
+    assert lines[4].endswith(first)
+    assert lines[7].startswith("00:00:00.500 --> 00:00:01.500")
+    assert lines[8].endswith(second)
 
-    # Second request uses the cached clip without calling ffmpeg again
-    second = client.get(f"/guards/guard-1/events/{event_id}/video")
-    assert second.status_code == 200
-    assert len(calls) == 1
+    # Only the download is encoded, and once
+    for _ in range(2):
+        saved = client.get(f"{address}/video?download=1")
+        assert saved.content == b"stamped-mp4"
+        assert saved.headers["content-disposition"].startswith("attachment;")
+    assert len(exports) == 1
+    assert exports[0][1] == "guard-1"
+
+
+def test_deleting_footage_removes_prepared_clips(client, tmp_path, monkeypatch):
+    upload(client, started_at=1000.0)
+    event_id = client.post(
+        "/guards/guard-1/events",
+        json={"started_at": 1020.0, "ended_at": 1023.0, "score": 0.9},
+        headers={"X-Guard-Token": TOKEN},
+    ).json()["id"]
+
+    def fake_copy(pieces, output):
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"copied-mp4")
+        return 0.0
+
+    monkeypatch.setattr(main, "copy_clip", fake_copy)
+    assert client.get(f"/guards/guard-1/events/{event_id}/video").status_code == 200
+    assert list((tmp_path / "event_clips").rglob("*.mp4"))
+    segment_id = client.get("/guards/guard-1/segments").json()[0]["id"]
+    assert client.delete(f"/admin/guards/guard-1/segments/{segment_id}").status_code == 200
+    assert not list((tmp_path / "event_clips").rglob("*.mp4"))
+    assert client.get(f"/guards/guard-1/events/{event_id}/video").status_code == 404
+
+
+def test_old_and_excess_clips_are_pruned(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "CLIP_CACHE_MAX_BYTES", 250)
+    now = time.time()
+    ages = {"new": 10, "recent": 20, "excess": 30, "old": main.CLIP_CACHE_MAX_AGE_S + 60}
+    for name, age in ages.items():
+        path = tmp_path / f"{name}.mp4"
+        path.write_bytes(b"x" * 100)
+        os.utime(path, (now - age, now - age))
+    main.prune_clips(tmp_path, keep=tmp_path / "new.mp4")
+    assert sorted(path.stem for path in tmp_path.iterdir()) == ["new", "recent"]
+
+
+def test_subtitle_time_follows_a_gap_in_the_footage():
+    text = main.subtitle_cues([(0.0, 1000.25, 1.0), (1.0, 5000.0, 1.0)], "Door <1>")
+    lines = text.splitlines()
+    assert [line for line in lines if "-->" in line] == [
+        "00:00:00.000 --> 00:00:00.750",
+        "00:00:00.750 --> 00:00:01.000",
+        "00:00:01.000 --> 00:00:02.000",
+    ]
+    assert lines[-1 if lines[-1] else -2].endswith(time.strftime("%H:%M:%S", time.localtime(5000)))
+    assert "Door &lt;1&gt;" in text
 
 
 def test_event_clip_returns_404_when_no_footage_covers_the_event(client):
@@ -311,8 +370,9 @@ def test_event_clip_with_real_ffmpeg_has_exact_event_length(client, tmp_path, mo
         json={"started_at": 1002.0, "ended_at": 1003.0, "score": 0.8},
         headers={"X-Guard-Token": TOKEN},
     ).json()["id"]
-    monkeypatch.setattr(main, "stamp_video", main.REAL_STAMP_VIDEO)
-    response = client.get(f"/guards/guard-1/events/{event_id}/video")
+    # The played copy may begin up to one keyframe early; only the download has the exact length
+    assert client.get(f"/guards/guard-1/events/{event_id}/video").status_code == 200
+    response = client.get(f"/guards/guard-1/events/{event_id}/video?download=1")
     assert response.status_code == 200
     out = tmp_path / "out.mp4"
     out.write_bytes(response.content)
