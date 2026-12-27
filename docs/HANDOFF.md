@@ -1,3 +1,19 @@
+## 2026-12-27, Stage 1 defects, v0.1.7 and Stage 2 server load (commit 1ba3cec)
+
+Done, Stage 1 (d41065c, released as v0.1.7): playback speed, zoom and position survive new motion and a page rebuild; the incidents of the day list has a fixed height and scrolls; live and event pictures from the Guard are turned like the footage; the update installer should open when the download ends while the app is on screen; `ci.yml` builds the Guard and runs its unit tests.
+Done, Stage 2 (1ba3cec): playing a motion clip copies the footage (`copy_clip`) and shows the label and time as subtitles; downloads are cut and stamped in one encode (`export_clip`), one at a time; prepared clips are pruned after a day or above 2 GB and removed when footage of that camera is deleted; dragging the timeline seeks once, on release; Settings, Server shows processor, memory, disk and uptime to admins (`GET /admin/system`); `app/soak_report.py` lists footage gaps, and `docs/LONG_RUN_TEST.md` holds the long-run test steps.
+Verified: CI passed on both commits, and the v0.1.7 release has `OnlyGuarder.apk`. 208 server tests passed on the home server (Debian 13), including the ffmpeg and updater tests; the 3 tests of the gap report passed on Windows and in CI. Viewer changes were checked in a browser with generated footage. Owner reported that Stage 1 works and the Poco test passed (2026-12-27). Opening a 10-second generated 1080p clip on the home server took 20.8 s of processor time before and 0.25 s after.
+Not verified: Stage 2 with real phone footage or on the installed server; the installer fix, which only the update after v0.1.7 can show, because the old app does the downloading. A played clip starts on a keyframe, so it can begin slightly early (about a second is expected on the phones, not measured there).
+Correction: the entry below says v0.1.6 is not released. It was released on 2026-12-26.
+Tooling: the Guard compiles on the owner's Windows machine with JDK 17. Gradle there needs `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=<short folder>`. On Windows `EventPictureQueueTest.keepsOnlyFramesThatBeatThePeakScore` fails (renaming over an existing file) and `tests/test_update.py` has 5 failures; both pass on Linux.
+Decided by the owner (2026-12-27): no power off control, for security; remote access must not depend on a VPN that someone can forget to turn on; the install script should set up ntfy; PC integration is parked.
+Proposed, not decided: overlays drawn on the Guard only if measurements still call for it (the server was almost idle when checked); lockdown that keeps the Guards recording, locks their screens and sounds an alarm, started by hand.
+Pending: Update server, then the 24-hour and power-cut tests; Notion Roadmap not updated; `CLAUDE.md` has uncommitted edits that were there before this session; `temp_script.js`, `test_drawtext.py`, `find_ffmpeg.py` and `check_ffmpeg_again.py` are still in the repository root.
+Next step: after the server is updated, run the 24-hour test from `docs/LONG_RUN_TEST.md` and read its report. Then Stage 3: HTTPS access without a VPN, a second login factor, a login lockout that strangers cannot trigger for everyone, ntfy in the installer with token support, and a restart control behind the admin password.
+Open question: is a small monthly fee for a relay server acceptable, or must remote access be free?
+
+---
+
 ## 2026-12-26, Guard live preview orientation and size (commit fb9b368)
 
 Done: the preview transform now undoes only the display turn and works in view pixels; the old one also turned the picture by the sensor mounting angle and scaled as if view pixels were buffer pixels, which matches the Poco screenshots from v0.1.5 (1080p). The math is in `PreviewFit` with corner tests in `PreviewTransformTest`.
