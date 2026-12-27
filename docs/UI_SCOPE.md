@@ -148,7 +148,7 @@ Each slice touches the server and the viewer and is tested before the next one s
 
 These defaults are proposals. Build with them, and change them if the owner says so.
 
-- Incident gap: 60 seconds, adjustable in Settings.
+- Incident gap: 2 seconds, adjustable in Settings (60 seconds until 2026-12-27).
 - The statistics count incidents, not raw events.
 - Storage strip turns amber at 80 % of the quota and red at 95 %.
 - Protected clips beyond the quota: keep them, warn the admin on the dashboard, and still accept new uploads.

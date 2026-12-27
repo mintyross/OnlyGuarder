@@ -187,6 +187,8 @@ class GuardService : Service() {
             resolution = GuardConfig.loadResolution(this),
             deviceRotationDegrees = { latestDeviceRotation },
             eventPictures = eventPictures,
+            // Sent at once, because the periodic check would add up to half a minute
+            onSegment = { queue?.drainAsync() },
         ).also { it.start() }
         recording = true
         useConnection(config)
@@ -389,7 +391,10 @@ class GuardService : Service() {
             // Drop the oldest events if the server stays unreachable for a long time
             while (pendingEvents.size > MAX_PENDING_EVENTS) pendingEvents.removeFirst()
             PendingEvents.save(filesDir, pendingEvents)
-            client?.let { flushMotionEvents(it) }
+            client?.let {
+                flushMotionEvents(it)
+                flushEventPictures(it)
+            }
         }
     }
 

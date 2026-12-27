@@ -123,10 +123,14 @@
   .timeline-wrap.zoomed { overflow-x: auto; overflow-y: hidden; touch-action: pan-x; }
   .timeline-track { position: relative; height: 28px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: visible; }
   .tl-selection { position: absolute; top: -1px; bottom: -1px; background: rgba(91, 156, 255, .28); border: 1px solid var(--accent); pointer-events: none; z-index: 2; }
-  .tl-seg { position: absolute; top: 3px; bottom: 3px; background: var(--accent); opacity: .75; border-radius: 3px; pointer-events: none; }
+  .tl-seg { position: absolute; top: 3px; bottom: 3px; min-width: 2px; background: var(--accent); opacity: .75; border-radius: 3px; pointer-events: none; }
   .tl-inc { position: absolute; top: 3px; bottom: 3px; min-width: 3px; background: #ff477e; border-radius: 3px; box-shadow: 0 0 7px rgba(255, 71, 126, .8); pointer-events: none; }
   .tl-playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 2; }
-  .tl-ticks { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-top: 4px; }
+  .tl-ticks { position: relative; height: 1.3em; overflow: hidden; font-size: .75rem; color: var(--muted); margin-top: 4px; }
+  .tl-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .tl-ticks span.first { transform: none; }
+  .tl-ticks span.last { transform: translateX(-100%); }
+  .cleanup-list { max-height: 40vh; overflow: auto; margin-top: 10px; }
   .tl-tip { position: fixed; z-index: 35; width: 176px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.55); pointer-events: none; }
   .tl-tip img { display: block; width: 100%; height: 99px; object-fit: cover; background: #000; }
   .tl-tip .tl-tip-body { padding: 6px 8px; font-size: .78rem; color: var(--text); display: grid; gap: 2px; }
@@ -334,7 +338,7 @@
   .settings-menu button.danger { background: none; border-color: transparent; color: var(--alert); }
   .settings-menu button.danger:hover { background: rgba(142, 43, 43, .28); }
   .settings-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .7); display: flex; align-items: center; justify-content: center; padding: 16px; }
-  .settings-dialog { width: min(100%, 480px); max-height: calc(100vh - 32px); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; gap: 14px; }
+  .settings-dialog { width: min(100%, 480px); max-height: calc(100vh - 32px); overflow: hidden auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; gap: 14px; }
   .settings-dialog h2 { font-size: 1.15rem; margin: 0; }
   .settings-dialog-body { display: grid; gap: 14px; }
   .settings-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
@@ -439,8 +443,8 @@
 
 <script>
 const SETTINGS_SECTIONS = { storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", server: "Server" };
-const LAYOUT_POLL_MS = 10000;
-const DASHBOARD_POLL_MS = 10000;
+const LAYOUT_POLL_MS = 3000;
+const DASHBOARD_POLL_MS = 5000;
 const SNAPSHOT_POLL_MS = 2000;
 const SESSION_TICK_MS = 10000;
 const SESSION_PROMPT_MS = 30 * 60 * 1000;   // the extend prompt appears in the last 30 minutes only
@@ -463,14 +467,6 @@ let updateTimer = null;      // polls a running server update while its page is 
 let dashboardTimer = null;   // polls stats and notifications while the dashboard is open
 let dashboardRefresh = null; // set while the dashboard is the open page
 let eventsRefresh = null;    // set while the events view is open
-let snapshotPollMs = Number(localStorage.getItem("snapshotPollMs") || "2000");
-let snapshotTimer = null;
-function setSnapshotPollMs(ms) {
-  snapshotPollMs = ms;
-  try { localStorage.setItem("snapshotPollMs", String(ms)); } catch (e) {}
-  if (snapshotTimer) clearInterval(snapshotTimer);
-  snapshotTimer = setInterval(() => { if (me) refreshSnapshots(); }, snapshotPollMs);
-}
 let notificationsData = { items: [], unread: 0 };
 let renderToken = 0;
 let eventMode = localStorage.getItem("eventMode") || "details";
@@ -652,12 +648,12 @@ async function openNotification(item) {
     }
     const segment = segmentFor(match);
     if (!segment) {
-      createPlayer().message(`No footage covers this incident from ${nameOf(cam)}. It may have been removed.`);
+      createPlayer().message(missingFootageText(cam, match.incident));
       return;
     }
     const offset = Math.max(0, match.incident.started_at - segment.started_at - PRE_ROLL_S);
     createPlayer().playIncident(cam.guard_id, match.incident, segment, offset,
-      `${item.title} · ${timeText(match.incident.started_at)}`, match.segments);
+      `${item.title} · ${timeText(match.incident.started_at)}`);
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -721,8 +717,30 @@ document.addEventListener("click", (event) => {
   if (!panel.contains(event.target) && !$("bell").contains(event.target)) hideNotifPanel();
 });
 
-function snapshotUrl(guard) {
-  return `/guards/${encodeURIComponent(guard)}/snapshot?t=${Date.now()}`;
+function snapshotUrl(guard, live = false) {
+  return `/guards/${encodeURIComponent(guard)}/snapshot?t=${Date.now()}${live ? "&live=1" : ""}`;
+}
+
+// Shows the live picture of an open camera page at the chosen rate. Each picture is asked for when the
+// previous one has arrived, so a slow connection lowers the rate instead of piling up requests.
+// The server lets the phone send at the full rate only while these requests keep coming.
+function startLivePicture(img, guard, fpsOf) {
+  let timer = null;
+  let stopped = false;
+  let askedAt = 0;
+  const ask = () => {
+    if (stopped) return;
+    if (document.hidden || img.hidden) { timer = setTimeout(ask, 500); return; }
+    askedAt = performance.now();
+    img.src = snapshotUrl(guard, true);
+  };
+  const next = (wait) => { if (!stopped) { clearTimeout(timer); timer = setTimeout(ask, wait); } };
+  // The page-wide refresh must not ask for this picture as well
+  delete img.dataset.guard;
+  img.onload = () => next(Math.max(0, 1000 / fpsOf() - (performance.now() - askedAt)));
+  img.onerror = () => next(1000);
+  ask();
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
 function refreshSnapshots() {
@@ -937,12 +955,13 @@ function createPlayer() {
       attachDelete(guard, segment);
       backdrop.hidden = false;
     },
-    playIncident(guard, incident, fallbackSegment, fallbackOffset, text, coveringSegments = null) {
+    playIncident(guard, incident, fallbackSegment, fallbackOffset, text) {
       const clipQuery = incident.event_count > 1 ? `?to=${encodeURIComponent(incident.ended_at)}` : "";
       video.onloadedmetadata = null;
       video.onerror = () => {
         video.onerror = null;
         if (!fallbackSegment) return;
+        caption.textContent = `${text} · The clip could not be prepared, so the whole recording is shown.`;
         video.onloadedmetadata = () => {
           if (fallbackOffset > 0) video.currentTime = fallbackOffset;
         };
@@ -951,7 +970,7 @@ function createPlayer() {
       };
       setCaptions(`/guards/${encodeURIComponent(guard)}/events/${incident.id}/subtitles.vtt${clipQuery}`);
       video.src = `/guards/${encodeURIComponent(guard)}/events/${incident.id}/video${clipQuery}`;
-      caption.textContent = text;
+      caption.textContent = incident.footage_ready ? text : `${text} · The last part has not arrived from the phone yet.`;
       actions.textContent = "";
       actions.append(button("Open in timeline", "secondary small", () => {
         hide();
@@ -1011,35 +1030,29 @@ async function loadIncidents(cams, filters = {}) {
   if (filters.to) params.set("to", String(localDayEnd(filters.to)));
   if (filters.min_score !== undefined && filters.min_score !== "") params.set("min_score", String(filters.min_score));
 
-  const [incidents, segmentsByGuard] = await Promise.all([
-    api("GET", `/incidents?${params}`),
-    Promise.all(cams.map(async (cam) => [cam.guard_id, await api("GET", `/guards/${encodeURIComponent(cam.guard_id)}/segments`)])),
-  ]);
-  const segmentMap = Object.fromEntries(segmentsByGuard);
+  return incidentItems(await api("GET", `/incidents?${params}`));
+}
+
+function incidentItems(incidents) {
   return incidents.map((incident) => ({
     cam: camera(incident.guard_id) || { guard_id: incident.guard_id, label: "", room_id: null },
     incident,
-    segments: segmentMap[incident.guard_id] || [],
   }));
 }
 
 async function recentIncidentItems(limit) {
-  const incidents = await api("GET", `/incidents?limit=${limit}`);
-  const guardIds = [...new Set(incidents.map((inc) => inc.guard_id))];
-  const segmentsByGuard = await Promise.all(guardIds.map(async (guard) => [
-    guard,
-    await api("GET", `/guards/${encodeURIComponent(guard)}/segments`),
-  ]));
-  const segmentMap = Object.fromEntries(segmentsByGuard);
-  return incidents.map((incident) => ({
-    cam: camera(incident.guard_id) || { guard_id: incident.guard_id, label: "", room_id: null },
-    incident,
-    segments: segmentMap[incident.guard_id] || [],
-  }));
+  return incidentItems(await api("GET", `/incidents?limit=${limit}`));
 }
 
 function segmentFor(item) {
-  return item.segments.find((s) => s.started_at < item.incident.ended_at && s.ended_at > item.incident.started_at) || null;
+  return item.incident.segment;
+}
+
+// The footage follows the event by a few seconds, so its absence does not mean that it was removed
+function missingFootageText(cam, incident) {
+  return !incident.footage_ready && Date.now() / 1000 - incident.ended_at < 3600
+    ? `The footage of this incident is still on its way from ${nameOf(cam)}. Open it again in a moment.`
+    : `No footage covers this incident from ${nameOf(cam)}. It may have been removed.`;
 }
 
 function eventItem(item, player, showCamera, asTile) {
@@ -1051,7 +1064,8 @@ function eventItem(item, player, showCamera, asTile) {
     showCamera ? nameOf(cam) : null,
     incident.event_count > 1 ? `${incident.event_count} events` : null,
     `score ${incident.max_score.toFixed(2)}`,
-    durationText(incident.ended_at - incident.started_at),
+    durationText(incident.clip_seconds),
+    !incident.footage_ready && Date.now() / 1000 - incident.ended_at < 3600 ? "footage arriving" : null,
   ].filter(Boolean).join(" · ");
   const picSrc = `/guards/${encodeURIComponent(cam.guard_id)}/events/${incident.picture_event_id}/picture`;
 
@@ -1078,12 +1092,12 @@ function eventItem(item, player, showCamera, asTile) {
   button_.addEventListener("click", () => {
     const segment = segmentFor(item);
     if (!segment) {
-      player.message(`No footage covers this incident from ${nameOf(cam)}. It may have been removed.`);
+      player.message(missingFootageText(cam, incident));
       return;
     }
     const offset = Math.max(0, incident.started_at - segment.started_at - PRE_ROLL_S);
     player.playIncident(cam.guard_id, incident, segment, offset,
-      `Motion from ${nameOf(cam)} at ${timeText(incident.started_at)}`, item.segments);
+      `Motion from ${nameOf(cam)} at ${timeText(incident.started_at)}`);
   });
   return button_;
 }
@@ -1163,14 +1177,14 @@ function footageView(container, cam) {
   const list = el("div", "event-list", "Loading…");
   container.append(list);
   const token = ++renderToken;
-  api("GET", `/guards/${encodeURIComponent(cam.guard_id)}/segments`).then((segments) => {
+  api("GET", `/guards/${encodeURIComponent(cam.guard_id)}/segments?limit=200`).then((segments) => {
     if (token !== renderToken) return;
     list.textContent = "";
     if (segments.length === 0) {
       list.append(el("p", "muted", "No footage yet."));
       return;
     }
-    for (const segment of segments.slice().reverse().slice(0, 200)) {
+    for (const segment of segments.slice().reverse()) {
       const row = footageItem(cam, segment);
       row.addEventListener("click", () => {
         player.play(cam.guard_id, segment, 0, `${nameOf(cam)} · ${timeText(segment.started_at)}`);
@@ -1402,6 +1416,10 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
   };
 }
 
+const DAY_SECONDS = 86400;
+const MAX_TIMELINE_ZOOM = 480;   // three minutes fill the timeline
+const TICK_STEPS_S = [5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 10800, 21600];
+
 let cameraCleanup = null;
 let cameraSnapshot = null;  // returns the player state of the open camera page, so a rebuild can restore it
 let cameraRefresh = null;   // updates the open camera page in place after new motion
@@ -1455,17 +1473,16 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   const muteBtn = button("Mute", "secondary small", () => engine.toggleMute());
   const fsBtn = button("Full screen", "secondary small", () => engine.toggleFullscreen());
   const fpsSlider = el("input", "");
-  fpsSlider.type = "range"; fpsSlider.min = "0.5"; fpsSlider.max = "5"; fpsSlider.step = "0.1";
+  fpsSlider.type = "range"; fpsSlider.min = "0.5"; fpsSlider.max = "15"; fpsSlider.step = "0.5";
   fpsSlider.value = String(cam.desired_preview_fps ?? 0.5);
-  setSnapshotPollMs(Math.round(1000 / Number(fpsSlider.value)));
+  const stopLivePicture = liveNode.tagName === "IMG" ? startLivePicture(liveNode, cam.guard_id, () => Number(fpsSlider.value)) : null;
   fpsSlider.setAttribute("aria-label", "Live preview frame rate");
   const fpsLabel = el("span", "muted", `${Number(fpsSlider.value).toFixed(1)} FPS target`);
-  const fpsStatus = el("span", "muted", isAdmin() ? "Phone applies changes within about 30 seconds." : "Capture rate is set by an admin.");
+  const fpsStatus = el("span", "muted", isAdmin() ? "The phone sends at this rate while the live view is open." : "Capture rate is set by an admin.");
   fpsSlider.disabled = !isAdmin();
   fpsSlider.title = isAdmin() ? "Target snapshot rate for this camera" : "Only an admin can change the camera capture rate";
   fpsSlider.addEventListener("input", () => {
     const fps = Number(fpsSlider.value);
-    setSnapshotPollMs(Math.round(1000 / fps));
     fpsLabel.textContent = `${fps.toFixed(1)} FPS target`;
   });
   fpsSlider.addEventListener("change", () => {
@@ -1475,7 +1492,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
       recording: cam.desired_recording,
       resolution: cam.desired_resolution,
       preview_fps: fps,
-    }, fpsStatus, `Preview target set to ${fps.toFixed(1)} FPS. The phone applies it within about 30 seconds.`);
+    }, fpsStatus, `Preview target set to ${fps.toFixed(1)} FPS.`);
   });
   const speedSlider = el("input", "");
   speedSlider.type = "range"; speedSlider.min = "1"; speedSlider.max = "8"; speedSlider.step = "0.1"; speedSlider.value = "1";
@@ -1507,28 +1524,45 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   const todayBtn = button("Today", "secondary small", () => loadDay(todayDateText()));
   const dayStatus = el("span", "muted", "");
   const zoomSlider = el("input", "");
-  zoomSlider.type = "range"; zoomSlider.min = "1"; zoomSlider.max = "8"; zoomSlider.step = "0.1"; zoomSlider.value = "1";
+  // The slider holds the power of two, so every step feels equal from the whole day down to a few minutes
+  zoomSlider.type = "range"; zoomSlider.min = "0"; zoomSlider.max = String(Math.log2(MAX_TIMELINE_ZOOM)); zoomSlider.step = "any"; zoomSlider.value = "0";
   zoomSlider.setAttribute("aria-label", "Timeline zoom");
   const zoomLabel = el("span", "muted", "1×");
-  zoomSlider.addEventListener("input", () => {
+  const zoomNow = () => 2 ** Number(zoomSlider.value);
+  let shownZoom = 1;
+  // Only the labels in view are drawn, because a zoomed day has thousands of them
+  const drawTicks = () => {
+    const shown = DAY_SECONDS / shownZoom;
+    const from = tlTrack.offsetWidth > 0 ? (tlWrap.scrollLeft / tlTrack.offsetWidth) * DAY_SECONDS : 0;
+    const wide = tlWrap.clientWidth || 600;
+    const step = TICK_STEPS_S.find((seconds) => (seconds / shown) * wide >= 70) || 21600;
+    ticks.textContent = "";
+    for (let at = Math.max(0, Math.floor(from / step) * step); at <= Math.min(DAY_SECONDS, from + shown + step); at += step) {
+      const parts = [Math.floor(at / 3600), Math.floor(at / 60) % 60, ...(step < 60 ? [at % 60] : [])];
+      const label = el("span", at === 0 ? "first" : at === DAY_SECONDS ? "last" : "", parts.map((part) => String(part).padStart(2, "0")).join(":"));
+      label.style.left = `${(at / DAY_SECONDS) * 100}%`;
+      ticks.append(label);
+    }
+  };
+  // Keeps the moment under anchorX, or the playhead when there is none, in the same place on the screen
+  const applyZoom = (anchorX = null) => {
+    const zoom = zoomNow();
+    const view = tlWrap.clientWidth;
     const current = engine.currentTime();
-    const anchorRatio = current === null ? 0.5 : Math.max(0, Math.min(1, (current - dayStartEpoch) / DAY_SECONDS));
-    const zoom = Number(zoomSlider.value);
-    zoomLabel.textContent = `${zoom}\u00d7`;
+    const onDay = current !== null && current >= dayStartEpoch && current <= dayStartEpoch + DAY_SECONDS;
+    const x = anchorX ?? view / 2;
+    const ratio = anchorX === null && onDay
+      ? (current - dayStartEpoch) / DAY_SECONDS
+      : (tlWrap.scrollLeft + x) / Math.max(1, view * shownZoom);
+    shownZoom = zoom;
+    zoomLabel.textContent = `${zoom < 10 ? Number(zoom.toFixed(1)) : Math.round(zoom)}\u00d7`;
     tlTrack.style.width = `${zoom * 100}%`;
     ticks.style.width = `${zoom * 100}%`;
     tlWrap.classList.toggle("zoomed", zoom > 1);
-    ticks.textContent = "";
-    const everyHours = 6 / zoom;
-    for (let hour = 0; hour <= 24.0001; hour += everyHours) {
-      const label = `${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
-      ticks.append(el("span", "", label));
-    }
-    if (zoom > 1) {
-      const contentX = anchorRatio * tlTrack.scrollWidth;
-      tlWrap.scrollLeft = Math.max(0, contentX - tlWrap.clientWidth / 2);
-    } else tlWrap.scrollLeft = 0;
-  });
+    tlWrap.scrollLeft = zoom > 1 ? Math.max(0, ratio * view * zoom - x) : 0;
+    drawTicks();
+  };
+  zoomSlider.addEventListener("input", () => applyZoom());
   dayNav.append(prevDayBtn, dayInput, nextDayBtn, todayBtn, el("span", "muted", "Zoom"), zoomSlider, zoomLabel, dayStatus);
 
   const tlWrap = el("div", "timeline-wrap");
@@ -1539,8 +1573,16 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   playhead.hidden = true;
   tlTrack.append(selection, playhead);
   const ticks = el("div", "tl-ticks");
-  for (const label of ["00:00", "06:00", "12:00", "18:00", "24:00"]) ticks.append(el("span", "", label));
   tlWrap.append(tlTrack, ticks);
+  tlWrap.addEventListener("scroll", () => drawTicks());
+  tlWrap.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    zoomSlider.value = String(Number(zoomSlider.value) - event.deltaY / 200);
+    applyZoom(event.clientX - tlWrap.getBoundingClientRect().left);
+  }, { passive: false });
+  const tlResize = new ResizeObserver(() => drawTicks());
+  tlResize.observe(tlWrap);
   let selectMode = false;
   let rangeStart = null;
   let rangeEnd = null;
@@ -1605,14 +1647,20 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   side.append(dayIncPanel);
 
   let dayStartEpoch = localDayStart(activeDay);
-  const DAY_SECONDS = 86400;
 
   let dragging = false;
   let dragEpoch = null;
+  let lastPlayheadX = null;
   const updatePlayhead = (epoch) => {
     // The playhead follows the finger or the mouse while it is dragged, not the video
     if (dragging && !selectMode) return;
     showPlayhead(epoch);
+    // A zoomed timeline turns the page when the playhead runs out of view during playback
+    if (epoch === null || zoomNow() <= 1 || !engine.isPlaying()) return;
+    const x = ((epoch - dayStartEpoch) / DAY_SECONDS) * tlTrack.offsetWidth - tlWrap.scrollLeft;
+    const last = lastPlayheadX;
+    lastPlayheadX = x;
+    if (last !== null && last <= tlWrap.clientWidth && x > tlWrap.clientWidth) tlWrap.scrollLeft += x - tlWrap.clientWidth * 0.1;
   };
   const showPlayhead = (epoch) => {
     if (epoch === null) {
@@ -1644,7 +1692,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
       if (e <= s) continue;
       const block = el("div", "tl-seg");
       block.style.left = `${((s - dayStartEpoch) / DAY_SECONDS) * 100}%`;
-      block.style.width = `${Math.max(0.25, ((e - s) / DAY_SECONDS) * 100)}%`;
+      block.style.width = `${((e - s) / DAY_SECONDS) * 100}%`;
       tlTrack.append(block);
     }
     for (const inc of data.incidents) {
@@ -1653,8 +1701,8 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
       if (end <= start) continue;
       const mark = el("div", "tl-inc");
       mark.style.left = `${((start - dayStartEpoch) / DAY_SECONDS) * 100}%`;
-      mark.style.width = `${Math.max(0.25, ((end - start) / DAY_SECONDS) * 100)}%`;
-      mark.title = `Incident at ${timeText(inc.started_at)} (${durationText(inc.ended_at - inc.started_at)})`;
+      mark.style.width = `${((end - start) / DAY_SECONDS) * 100}%`;
+      mark.title = `Incident at ${timeText(inc.started_at)} (${durationText(inc.clip_seconds)})`;
       tlTrack.append(mark);
     }
 
@@ -1668,7 +1716,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
         row.type = "button";
         row.append(
           el("span", "when", timeText(inc.started_at)),
-          el("span", "meta", `score ${inc.max_score.toFixed(2)} · ${durationText(inc.ended_at - inc.started_at)}`),
+          el("span", "meta", `score ${inc.max_score.toFixed(2)} · ${durationText(inc.clip_seconds)}`),
         );
         row.addEventListener("click", () => engine.seek(inc.started_at, true));
         dayIncList.append(row);
@@ -1822,6 +1870,8 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   };
   cameraCleanup = () => {
     document.removeEventListener("keydown", onKeyDown);
+    stopLivePicture?.();
+    tlResize.disconnect();
     engine.destroy();
   };
 
@@ -2094,6 +2144,7 @@ function renderDashboard() {
     spark.title = `Hourly incidents today: ${stats.hourly_today.join(", ")}`;
 
     if (storageUi && stats.storage) {
+      promptCleanup(stats.storage);
       const s = stats.storage;
       const usedRatio = s.quota_bytes ? s.used_bytes / s.quota_bytes : 0;
       storageUi.big.textContent = sizeText(s.used_bytes);
@@ -2399,6 +2450,8 @@ function settingsDialog({ title, body, actions = [] }) {
     },
   };
   const onKey = (event) => {
+    // Only the dialog on top reacts when one opened another
+    if ([...document.querySelectorAll(".settings-backdrop")].pop() !== backdrop) return;
     if (event.key === "Escape") {
       event.preventDefault();
       handle.close();
@@ -2447,6 +2500,113 @@ function settingsConfirm({ title, message, confirmLabel = "Delete", danger = tru
           dialog.close();
         },
       },
+    ],
+  });
+}
+
+// Lists the footage that goes first (lowest motion score, then oldest) and deletes exactly what was confirmed
+function cleanupDialog(usedBytes, quotaBytes, onDone) {
+  const suggested = quotaBytes ? Math.max(usedBytes - quotaBytes * 0.7, usedBytes * 0.05) : usedBytes * 0.1;
+  const amount = el("input");
+  amount.type = "number"; amount.min = "0.1"; amount.step = "0.1"; amount.inputMode = "decimal";
+  amount.id = "cleanup-amount";
+  amount.value = String(Math.max(0.1, Math.round(suggested / 1e8) / 10));
+  const amountWrap = el("div", "settings-input-unit");
+  amountWrap.append(amount, el("span", "settings-unit", "GB"));
+  const summary = el("p", "settings-help", "Loading…");
+  const list = el("div", "cleanup-list");
+  const body = el("div");
+  body.append(
+    el("p", "settings-help", "Recordings with the lowest motion score go first, the oldest before newer ones. Kept footage is never listed."),
+    settingsRow("Free up", "Clear the box of any recording you want to leave in place.", amountWrap, amount.id),
+    summary,
+    list,
+  );
+  let chosen = [];
+  let request = 0;
+  const remove = button("Delete", "danger", () => {
+    const segments = chosen.filter((item) => item.box.checked).map((item) => item.segment);
+    const bytes = segments.reduce((sum, segment) => sum + segment.size_bytes, 0);
+    const withMotion = segments.filter((segment) => segment.score > 0).length;
+    settingsConfirm({
+      title: `Delete ${segments.length} recording${segments.length === 1 ? "" : "s"}?`,
+      message: `This frees ${sizeText(bytes)} and cannot be undone. ${withMotion === 0 ? "None of them contain motion." : `${withMotion} of them contain motion.`}`,
+      onConfirm: async () => {
+        const result = await api("POST", "/admin/cleanup", { segment_ids: segments.map((segment) => segment.id) });
+        dialog.close();
+        onDone(`Deleted ${result.removed} recording${result.removed === 1 ? "" : "s"} and freed ${sizeText(result.freed_bytes)}.`);
+      },
+    });
+  });
+  const describe = () => {
+    const segments = chosen.filter((item) => item.box.checked).map((item) => item.segment);
+    summary.textContent = chosen.length === 0
+      ? "No footage can be cleaned up. The last ten minutes and kept footage are left out."
+      : `${segments.length} selected, ${sizeText(segments.reduce((sum, segment) => sum + segment.size_bytes, 0))}`;
+    remove.disabled = segments.length === 0;
+  };
+  const load = async () => {
+    const mine = ++request;
+    const bytes = Math.round(Number(amount.value) * 1e9);
+    remove.disabled = true;
+    if (!(bytes > 0)) { summary.textContent = "Enter an amount above 0."; list.textContent = ""; chosen = []; return; }
+    try {
+      const plan = await api("GET", `/admin/cleanup?free_bytes=${bytes}`);
+      if (mine !== request) return;
+      list.textContent = "";
+      const table = el("table");
+      const head = el("tr");
+      for (const name of ["", "Recorded", "Camera", "Score", "Size"]) head.append(el("th", "", name));
+      table.append(head);
+      chosen = plan.segments.map((segment) => {
+        const when = timeText(segment.started_at);
+        const box = el("input");
+        box.type = "checkbox"; box.checked = true;
+        box.setAttribute("aria-label", `Delete the recording from ${when}`);
+        box.addEventListener("change", describe);
+        const row = el("tr");
+        const name = el("td");
+        // Camera names are typed by people, so they are set as text
+        name.textContent = segment.label || segment.guard_id;
+        row.append(el("td", "", box), el("td", "", when), name,
+          el("td", "", segment.score > 0 ? segment.score.toFixed(2) : "no motion"), el("td", "", sizeText(segment.size_bytes)));
+        table.append(row);
+        return { segment, box };
+      });
+      if (chosen.length > 0) list.append(table);
+      describe();
+    } catch (error) {
+      if (mine === request) dialog.error(error.message);
+    }
+  };
+  amount.addEventListener("change", load);
+  const dialog = settingsDialog({
+    title: "Clean up footage",
+    body,
+    actions: [{ label: "Cancel", className: "secondary", action: (handle) => handle.close() }, remove],
+  });
+  load();
+}
+
+// Asks at most once a day, so a full disk does not interrupt every visit
+function promptCleanup(storage) {
+  if (!storage.cleanup_suggested || storage.used_bytes === 0 || settingsHasDialog()) return;
+  const today = todayDateText();
+  try {
+    if (localStorage.getItem("cleanupPrompt") === today) return;
+    localStorage.setItem("cleanupPrompt", today);
+  } catch (error) { return; }
+  settingsDialog({
+    title: "Storage is almost full",
+    body: el("p", "settings-help", storage.quota_bytes
+      ? `Footage uses ${sizeText(storage.used_bytes)} of ${sizeText(storage.quota_bytes)}. At the limit the oldest footage is removed, even when it shows motion.`
+      : "The server's disk is almost full."),
+    actions: [
+      { label: "Not now", className: "secondary", action: (dialog) => dialog.close() },
+      { label: "Review footage", className: "primary", action: (dialog) => {
+        dialog.close();
+        cleanupDialog(storage.used_bytes, storage.quota_bytes, (text) => { setStatus(text); dashboardRefresh?.(); });
+      } },
     ],
   });
 }
@@ -2878,6 +3038,11 @@ function renderSettings(section) {
       usage,
       settingsRow("Storage limit", "Empty means no limit. Oldest footage is removed first.", quotaWrap, quota.id),
       quotaError,
+      settingsRow("Clean up footage", "Review and delete recordings, the lowest motion score and the oldest first.",
+        button("Clean up", "secondary", () => cleanupDialog(used, total, async (text) => {
+          await settingsStorage(box, say, token);
+          say(text, true);
+        }))),
     );
     box.append(storageGroup);
 
@@ -3818,7 +3983,7 @@ function layoutKeyOf(data) {
 }
 
 function motionKeyOf(data) {
-  return JSON.stringify(data.cameras.map((c) => [c.guard_id, c.last_event_at, c.last_motion_at]));
+  return JSON.stringify(data.cameras.map((c) => [c.guard_id, c.last_event_at, c.last_event_ready, c.last_motion_at]));
 }
 
 function showLogin(message, needsSetup = false) {

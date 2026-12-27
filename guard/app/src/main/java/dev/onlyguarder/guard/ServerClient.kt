@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONException
 import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
@@ -76,13 +77,20 @@ class ServerClient(private val config: GuardConfig) {
     }
 
     /**
-     * Sends one JPEG picture for the live preview. Returns true when the server accepted it.
-     * Throws IOException when the server is unreachable.
+     * Sends one JPEG picture for the live preview. Returns the rate the server wants now, which rises while
+     * someone watches, or null when it did not say. Throws IOException when the server is unreachable.
      */
-    fun sendSnapshot(jpeg: ByteArray): Boolean {
-        return send("/guards/${config.guardId}/snapshot", "image/jpeg") { out ->
+    fun sendSnapshot(jpeg: ByteArray): Float? {
+        val reply = post("/guards/${config.guardId}/snapshot", "image/jpeg", keepOpen = true) { out ->
             out.write(jpeg)
         }
+        if (reply.code !in 200..299) return null
+        val fps = try {
+            JSONObject(reply.body).optDouble("preview_fps")
+        } catch (e: JSONException) {
+            return null
+        }
+        return if (fps.isNaN()) null else fps.toFloat()
     }
 
     /**
@@ -163,12 +171,14 @@ class ServerClient(private val config: GuardConfig) {
         contentType: String,
         method: String = "POST",
         writeBody: (DataOutputStream) -> Unit,
-    ): Boolean = post(path, contentType, method, writeBody).code in 200..299
+    ): Boolean = post(path, contentType, method, writeBody = writeBody).code in 200..299
 
     private fun post(
         path: String,
         contentType: String,
         method: String = "POST",
+        // Pictures follow each other quickly, so their connection is reused instead of opened each time
+        keepOpen: Boolean = false,
         writeBody: (DataOutputStream) -> Unit,
     ): Reply {
         val connection = URL(config.serverUrl + path).openConnection() as HttpURLConnection
@@ -178,6 +188,7 @@ class ServerClient(private val config: GuardConfig) {
         connection.readTimeout = 60_000
         connection.setRequestProperty("X-Guard-Token", config.deviceToken)
         connection.setRequestProperty("Content-Type", contentType)
+        var finished = false
         try {
             DataOutputStream(connection.outputStream).use(writeBody)
             val code = connection.responseCode
@@ -185,9 +196,10 @@ class ServerClient(private val config: GuardConfig) {
             // Error replies have no input stream, so the error stream is read for them
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            finished = true
             return Reply(code, body)
         } finally {
-            connection.disconnect()
+            if (!keepOpen || !finished) connection.disconnect()
         }
     }
 

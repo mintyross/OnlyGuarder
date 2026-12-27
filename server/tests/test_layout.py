@@ -194,3 +194,15 @@ def test_removing_a_guard_removes_its_snapshot(client):
     post_snapshot(client, jpeg())
     assert client.delete("/admin/guards/guard-1").status_code == 200
     assert client.get("/guards/guard-1/snapshot").status_code == 404
+
+
+def test_phone_sends_at_the_full_rate_only_while_the_live_view_is_open(client):
+    control = {"recording": True, "resolution": None, "preview_fps": 15}
+    assert client.put("/admin/guards/guard-1/control", json=control).status_code == 200
+    assert post_snapshot(client, jpeg()).json()["preview_fps"] == 0.5
+    # A tile on another page shows the picture without raising the rate
+    client.get("/guards/guard-1/snapshot")
+    assert post_snapshot(client, jpeg()).json()["preview_fps"] == 0.5
+    client.get("/guards/guard-1/snapshot?live=1")
+    assert post_snapshot(client, jpeg()).json()["preview_fps"] == 15
+    assert client.put("/admin/guards/guard-1/control", json={**control, "preview_fps": 16}).status_code == 422

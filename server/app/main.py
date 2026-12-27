@@ -1,5 +1,6 @@
 """Ingestion, timeline, viewer and admin API for the OnlyGuarder server."""
 
+import bisect
 import hashlib
 import html
 import hmac
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Literal, NamedTuple, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response as RawResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
@@ -40,7 +42,24 @@ SESSION_TTL_S = 4 * 3600
 MIN_PASSWORD_LENGTH = 8
 PBKDF2_ITERATIONS = 200_000
 DEFAULT_ALERT_SCORE = 0.5
-DEFAULT_INCIDENT_GAP_S = 60
+# Detections are joined only when their clips would touch, because each clip adds a second on both sides
+DEFAULT_INCIDENT_GAP_S = 2
+OLD_DEFAULT_INCIDENT_GAP_S = 60
+CLIP_PAD_S = 1.0
+# The phones record one-minute files. No stored file is longer than this
+MAX_SEGMENT_S = 3600
+# A copied clip starts on a keyframe. Footage with rarer keyframes than this is encoded to keep clips short
+MAX_EARLY_START_S = 2.0
+# Cleaning up is suggested from this share of the storage limit, or below this share of free disk space
+CLEANUP_USED_RATIO = 0.85
+CLEANUP_DISK_FREE_RATIO = 0.1
+# Events of newer footage may still be on their way, so it is not offered for cleanup
+CLEANUP_MIN_AGE_S = 10 * 60
+CLEANUP_MAX_SEGMENTS = 5000
+# The phone sends pictures at the chosen rate only while someone watches the live view
+IDLE_PREVIEW_FPS = 0.5
+MAX_PREVIEW_FPS = 15.0
+LIVE_WATCH_S = 5.0
 DEFAULT_ALERTS_MODE = "away"
 # Offline detection checks heartbeats against ONLINE_WINDOW_S on this interval
 OFFLINE_CHECK_S = 30
@@ -55,8 +74,6 @@ SNAPSHOT_MAX_BYTES = 512 * 1024
 SNAPSHOT_MAX_SIDE = 1920
 SNAPSHOT_QUALITY = 80
 WATERMARK_FONT_SIZE = 22
-# Footage is stamped with ffmpeg in the background. The font is installed by the install script.
-FOOTAGE_FONT_CANDIDATES = (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),)
 ROOM_NAME_MAX = 40
 CAMERA_LABEL_MAX = 40
 GROUP_NAME_MAX = 40
@@ -207,7 +224,7 @@ class ControlRequest(BaseModel):
     recording: bool
     # None keeps the phone's current recording size
     resolution: Optional[Literal["SD", "HD", "FULL_HD"]] = None
-    preview_fps: Optional[float] = Field(default=None, ge=0.5, le=5.0)
+    preview_fps: Optional[float] = Field(default=None, ge=0.5, le=MAX_PREVIEW_FPS)
 
 
 class MovementEvent(BaseModel):
@@ -274,6 +291,10 @@ class CameraSetup(BaseModel):
     # None means the camera is not placed in any room
     room_id: Optional[int] = None
     general_view: bool = False
+
+
+class CleanupRequest(BaseModel):
+    segment_ids: list[int] = Field(min_length=1, max_length=CLEANUP_MAX_SEGMENTS)
 
 
 class MotionEvent(BaseModel):
@@ -370,95 +391,6 @@ def draw_watermark(image: Image.Image, top_line: str, time_line: str) -> Image.I
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
-def footage_video_filter(top_file: Path, started_at: float, font: str | None) -> str:
-    """
-    Builds the ffmpeg filter chain for a clip. The label comes from a text file. The time is an
-    expression that ffmpeg evaluates for every frame, counting from the clip's start epoch, so the
-    displayed time advances with the footage.
-    """
-    def text_filter(text_option: str, y: str) -> str:
-        options = [
-            text_option,
-            "x=12",
-            f"y={y}",
-            "fontsize=24",
-            "fontcolor=white",
-            "box=1",
-            "boxcolor=black@0.6",
-            "boxborderw=6",
-        ]
-        if font is not None:
-            options.insert(0, f"fontfile={font}")
-        return "drawtext=" + ":".join(options)
-
-    # The epoch is formatted from a number here, so no user text reaches the expression
-    time_expression = f"%{{pts\\:localtime\\:{started_at:.3f}\\:%Y-%m-%d %H\\\\\\:%M\\\\\\:%S}}"
-    return ",".join(
-        [
-            # Frame timestamps start at zero, so the expression counts from the clip's first frame
-            "setpts=PTS-STARTPTS",
-            text_filter(f"textfile={top_file}", "12"),
-            text_filter(f"text='{time_expression}'", "h-th-12"),
-        ]
-    )
-
-
-def stamp_video(source: Path, top_line: str, started_at: float) -> bool:
-    """
-    Burns the camera label and room at the top and the footage time at the bottom into a clip.
-    The time counts from started_at (epoch seconds) and advances with each frame. The label goes
-    through a text file, so no label can break the ffmpeg command. When ffmpeg fails the original
-    clip stays in place and False is returned.
-    """
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg is None:
-        log.warning("ffmpeg is not installed, footage is kept without the watermark")
-        return False
-    font = next((str(path) for path in FOOTAGE_FONT_CANDIDATES if path.exists()), None)
-
-    with tempfile.TemporaryDirectory(dir=source.parent) as work:
-        work_dir = Path(work)
-        top_file = work_dir / "top.txt"
-        top_file.write_text(top_line, encoding="utf-8")
-        output = work_dir / "stamped.mp4"
-
-        video_filter = footage_video_filter(top_file, started_at, font)
-        base = [
-            ffmpeg,
-            "-y",
-            "-loglevel",
-            "error",
-            "-i",
-            str(source),
-            "-vf",
-            video_filter,
-            "-c:v",
-            "-c:a",
-            "copy",
-            "-movflags",
-            "+faststart",
-            str(output),
-        ]
-        errors = []
-        for encoder_args in (["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "26"], ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26"]):
-            output.unlink(missing_ok=True)
-            command = [*base]
-            video_codec_index = command.index("-c:v")
-            command[video_codec_index:video_codec_index + 1] = encoder_args
-            result = subprocess.run(command, capture_output=True, timeout=900)
-            if result.returncode == 0 and output.exists():
-                break
-            errors.append(result.stderr[-300:].decode("utf-8", "replace"))
-        else:
-            log.warning("ffmpeg could not stamp a clip with hardware or CPU encoders: %s", errors[-1])
-            return False
-        if not source.exists():
-            # The quota removed the clip while it was being stamped
-            return False
-        shutil.move(str(output), str(source))
-    return True
-
-
 def extract_event_picture(source: Path, offset_s: float, output: Path) -> bool:
     """Extracts one JPEG frame from a segment at [offset_s] seconds and caches it atomically."""
     ffmpeg = shutil.which("ffmpeg")
@@ -497,6 +429,20 @@ class ClipPiece(NamedTuple):
     duration_s: float
     # Epoch time of the first frame of the piece
     starts_at: float
+    # Footage stamped by an older version has the label and time in its picture, so it gets no subtitles
+    stamped: bool = False
+
+
+def clip_windows(events: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Returns the parts of time a clip shows: each movement with a second before and after, joined where they touch."""
+    windows: list[tuple[float, float]] = []
+    for started_at, ended_at in sorted(events):
+        start, end = started_at - CLIP_PAD_S, ended_at + CLIP_PAD_S
+        if windows and start <= windows[-1][1]:
+            windows[-1] = (windows[-1][0], max(windows[-1][1], end))
+        else:
+            windows.append((start, end))
+    return windows
 
 
 def join_pieces(ffmpeg: str, pieces: list[Path], output: Path, work_dir: Path) -> bool:
@@ -527,11 +473,40 @@ def describe_video(ffmpeg: str, path: Path) -> tuple[float, tuple]:
     return seconds, (size[1] if size else None, rotation[1] if rotation else None)
 
 
-def copy_clip(parts: list[ClipPiece], output: Path) -> Optional[float]:
+def low_priority() -> list[str]:
+    """Encoding gives way to uploads and the viewer."""
+    return ["nice", "-n", "10"] if os.name == "posix" and shutil.which("nice") else []
+
+
+def encode_pieces(ffmpeg: str, parts: list[ClipPiece], size: str, work_dir: Path) -> Optional[list[Path]]:
+    """Encodes the parts to one picture size and to their exact length, for footage that cannot be copied."""
+    width, height = size.split("x")
+    fit = (
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    )
+    pieces = []
+    for index, part in enumerate(parts):
+        piece = work_dir / f"encoded_{index}.mp4"
+        command = [
+            *low_priority(), ffmpeg, "-y", "-loglevel", "error", "-ss", f"{max(0.0, part.offset_s):.3f}",
+            "-i", str(part.path), "-t", f"{max(0.1, part.duration_s):.3f}", "-vf", fit,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", str(piece),
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=600)
+        if result.returncode != 0 or not piece.exists():
+            log.warning("ffmpeg could not encode a clip: %s", result.stderr[-300:].decode("utf-8", "replace"))
+            return None
+        pieces.append(piece)
+    return pieces
+
+
+def copy_clip(parts: list[ClipPiece], output: Path) -> Optional[list[float]]:
     """
-    Cuts a clip for playback by copying the footage, so nothing is encoded.
-    A copy can only start on a keyframe, so the clip may begin slightly early.
-    Returns how many seconds early it begins, or None when the clip could not be made.
+    Cuts a clip by copying the footage, so nothing is encoded. A copy can only start on a keyframe,
+    so each part may begin slightly early. Returns how many seconds early each part begins, or None
+    when the clip could not be made. Parts with different picture shapes or rare keyframes are encoded.
     """
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None or not parts:
@@ -540,8 +515,8 @@ def copy_clip(parts: list[ClipPiece], output: Path) -> Optional[float]:
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
         work_dir = Path(work)
         pieces = []
-        early_s = 0.0
-        shapes = set()
+        early = []
+        shapes = []
         for index, part in enumerate(parts):
             piece = work_dir / f"piece_{index}.mp4"
             command = [
@@ -554,66 +529,47 @@ def copy_clip(parts: list[ClipPiece], output: Path) -> Optional[float]:
                 log.warning("ffmpeg could not cut a clip: %s", result.stderr[-300:].decode("utf-8", "replace"))
                 return None
             seconds, shape = describe_video(ffmpeg, piece)
-            shapes.add(shape)
-            if index == 0:
-                early_s = min(max(0.0, seconds - part.duration_s), max(0.0, part.offset_s))
+            shapes.append(shape)
+            early.append(min(max(0.0, seconds - part.duration_s), max(0.0, part.offset_s)))
             pieces.append(piece)
+        if len(set(shapes)) > 1 or max(early) > MAX_EARLY_START_S:
+            size, rotation = shapes[0]
+            if size is None:
+                return None
+            if rotation is not None and round(abs(float(rotation))) % 180 == 90:
+                size = "x".join(reversed(size.split("x")))
+            pieces = encode_pieces(ffmpeg, parts, size, work_dir)
+            if pieces is None:
+                return None
+            early = [0.0] * len(parts)
         if len(pieces) == 1:
             pieces[0].replace(output)
-            return early_s
-        # Pieces of different sizes or rotations cannot share one copied video track
-        if len(shapes) > 1 or not join_pieces(ffmpeg, pieces, output, work_dir):
+        elif not join_pieces(ffmpeg, pieces, output, work_dir):
             return None
-        return early_s
+        return early
 
 
-def export_clip(parts: list[ClipPiece], output: Path, top_line: str) -> bool:
-    """
-    Makes a clip for download: cut to the exact length, with the label and the running time burned in.
-    Each piece is encoded once, and its time comes from its own start, so gaps in the footage show the right time.
-    """
+def add_subtitles(source: Path, cues: str, output: Path) -> bool:
+    """Copies a video and adds the label and time as a subtitle track that players show by default."""
     ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg is None or not parts:
+    if ffmpeg is None:
         return False
-    font = next((str(path) for path in FOOTAGE_FONT_CANDIDATES if path.exists()), None)
-    # Exports give way to uploads and the viewer
-    prefix = ["nice", "-n", "10"] if os.name == "posix" and shutil.which("nice") else []
-    encoders = [
-        ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "26"],
-        ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26"],
-    ]
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
-        work_dir = Path(work)
-        (work_dir / "top.txt").write_text(top_line, encoding="utf-8")
-        pieces = []
-        for index, part in enumerate(parts):
-            piece = work_dir / f"piece_{index}.mp4"
-            while True:
-                command = [
-                    *prefix, ffmpeg, "-y", "-loglevel", "error",
-                    "-ss", f"{max(0.0, part.offset_s):.3f}", "-i", str(part.path.resolve()),
-                    "-t", f"{max(0.1, part.duration_s):.3f}",
-                    "-vf", footage_video_filter(Path("top.txt"), part.starts_at, font),
-                    *encoders[0],
-                    # Desktop players do not all support the pixel format of the camera
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
-                    "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", piece.name,
-                ]
-                result = subprocess.run(command, capture_output=True, timeout=600, cwd=work_dir)
-                if result.returncode == 0 and piece.exists():
-                    break
-                # All pieces must come from one encoder to be joined, so only the first piece may switch
-                if index > 0 or len(encoders) == 1:
-                    log.warning("ffmpeg could not export a clip: %s", result.stderr[-300:].decode("utf-8", "replace"))
-                    return False
-                piece.unlink(missing_ok=True)
-                encoders.pop(0)
-            pieces.append(piece)
-        if len(pieces) == 1:
-            pieces[0].replace(output)
-            return True
-        return join_pieces(ffmpeg, pieces, output, work_dir)
+        subtitles = Path(work) / "subtitles.vtt"
+        subtitles.write_text(cues, encoding="utf-8")
+        partial = Path(work) / "video.mp4"
+        command = [
+            ffmpeg, "-y", "-loglevel", "error", "-i", str(source), "-i", str(subtitles),
+            "-map", "0:v", "-map", "0:a?", "-map", "1:s", "-c", "copy", "-c:s", "mov_text",
+            "-metadata:s:s:0", "language=eng", "-disposition:s:0", "default", "-movflags", "+faststart", str(partial),
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=300)
+        if result.returncode != 0 or not partial.exists():
+            log.warning("ffmpeg could not add subtitles: %s", result.stderr[-300:].decode("utf-8", "replace"))
+            return False
+        partial.replace(output)
+    return True
 
 
 def prune_clips(folder: Path, keep: Path) -> None:
@@ -703,13 +659,12 @@ def create_app(
     admin_password: Optional[str] = None,
     notify: Optional[Callable[[str, str], None]] = None,
     pairing_ttl_s: int = PAIRING_TTL_S,
-    watermark: bool = False,
     update_starter: Optional[Callable[[], None]] = None,
     startup_grace_s: float = ONLINE_WINDOW_S,
 ) -> FastAPI:
     """
     Builds the app. Everything the owner changes is stored in the database and set from the admin panel.
-    The parameters guard_tokens, admin_password, notify, watermark and update_starter exist for tests only.
+    The parameters guard_tokens, admin_password, notify and update_starter exist for tests only.
     """
     data_dir = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
 
@@ -909,6 +864,11 @@ def create_app(
                 "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES ('admin', ?, 1, ?)",
                 (hash_password(admin_password), time.time()),
             )
+        # Saving any setting used to store the old gap, which joined separate movements. A gap chosen later is kept.
+        if get_setting(db, "incident_gap_migrated") is None:
+            if get_setting(db, "incident_gap_seconds") == str(OLD_DEFAULT_INCIDENT_GAP_S):
+                db.execute("DELETE FROM settings WHERE key = 'incident_gap_seconds'")
+            set_setting(db, "incident_gap_migrated", "1")
         # Devices given in tests are paired without a code
         for seeded_id, seeded_token in (guard_tokens or {}).items():
             db.execute(
@@ -930,6 +890,10 @@ def create_app(
     failed_pairings: list = []
     failed_logins: list = []
     last_movement_alert: dict = {}
+    # When the live view of each camera was last asked for, on the monotonic clock
+    live_watched: dict = {}
+    # Time ranges with new events or footage, whose clips are prepared before anyone asks
+    clip_queue: "queue.Queue[tuple[str, float, float]]" = queue.Queue()
 
     def send_alert(title: str, message: str) -> None:
         # The test sender replaces every channel, so tests never reach the network
@@ -1022,43 +986,6 @@ def create_app(
                 log.exception("Could not check camera online state")
 
     threading.Thread(target=online_watcher, name="camera-online-watcher", daemon=True).start()
-
-    # Footage watermark, done one clip at a time in the background so uploads never wait for ffmpeg
-
-    stamp_queue: "queue.Queue[tuple]" = queue.Queue()
-    stamp_lock = threading.Lock()
-
-    def stamp_worker() -> None:
-        while True:
-            segment_id, path, top_line, started_at = stamp_queue.get()
-            try:
-                target = Path(path)
-                with stamp_lock:
-                    stamped = target.exists() and stamp_video(target, top_line, started_at)
-                if stamped:
-                    with connect() as db:
-                        db.execute(
-                            "UPDATE segments SET size_bytes = ?, watermarked = 1 WHERE id = ?",
-                            (target.stat().st_size, segment_id),
-                        )
-                    enforce_quota()
-            except Exception:
-                log.exception("Could not watermark a clip")
-            finally:
-                stamp_queue.task_done()
-
-    if watermark:
-        threading.Thread(target=stamp_worker, name="footage-watermark", daemon=True).start()
-
-    def queue_watermark(segment_id: int, guard_id: str, path: str, started_at: float) -> None:
-        with connect() as db:
-            row = db.execute(
-                "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id WHERE d.guard_id = ?",
-                (guard_id,),
-            ).fetchone()
-        label, room_name = row if row else ("", None)
-        top_line = " · ".join(part for part in (label or guard_id, room_name) if part)
-        stamp_queue.put((segment_id, path, top_line, started_at))
 
     # Software update, run by a root service that the web service starts through one sudo rule
 
@@ -1377,6 +1304,83 @@ def create_app(
         shutil.rmtree(data_dir / "event_clips" / guard_id, ignore_errors=True)
         return {"removed": segment_id}
 
+    # Cleanup. The admin sees which footage goes first and confirms exactly that list.
+
+    def cleanup_candidates(db: sqlite3.Connection) -> list[dict]:
+        """Returns footage that may be deleted, the lowest motion score first and the oldest first within a score."""
+        labels = dict(db.execute("SELECT guard_id, label FROM devices").fetchall())
+        by_guard: dict[str, list[dict]] = {}
+        for segment_id, guard_id, started_at, ended_at, size in db.execute(
+            "SELECT id, guard_id, started_at, ended_at, size_bytes FROM segments "
+            "WHERE protected = 0 AND ended_at < ? ORDER BY guard_id, started_at",
+            (time.time() - CLEANUP_MIN_AGE_S,),
+        ):
+            by_guard.setdefault(guard_id, []).append(
+                {
+                    "id": segment_id,
+                    "guard_id": guard_id,
+                    "label": labels.get(guard_id, ""),
+                    "started_at": started_at,
+                    "ended_at": ended_at,
+                    "size_bytes": size,
+                    "score": 0.0,
+                }
+            )
+        for guard_id, segments in by_guard.items():
+            ends = [segment["ended_at"] for segment in segments]
+            for started_at, ended_at, score in db.execute(
+                "SELECT started_at, ended_at, score FROM events WHERE guard_id = ?", (guard_id,)
+            ):
+                index = bisect.bisect_right(ends, started_at)
+                while index < len(segments) and segments[index]["started_at"] < ended_at:
+                    segments[index]["score"] = max(segments[index]["score"], score)
+                    index += 1
+        found = [segment for segments in by_guard.values() for segment in segments]
+        found.sort(key=lambda segment: (segment["score"], segment["started_at"], segment["id"]))
+        return found
+
+    @app.get("/admin/cleanup", dependencies=[Depends(require_admin)])
+    def plan_cleanup(free_bytes: int = Query(..., gt=0)):
+        with connect() as db:
+            candidates = cleanup_candidates(db)
+        chosen = []
+        total = 0
+        for segment in candidates:
+            if total >= free_bytes or len(chosen) >= CLEANUP_MAX_SEGMENTS:
+                break
+            chosen.append(segment)
+            total += segment["size_bytes"]
+        return {
+            "segments": chosen,
+            "bytes": total,
+            "available_bytes": sum(segment["size_bytes"] for segment in candidates),
+        }
+
+    @app.post("/admin/cleanup", dependencies=[Depends(require_admin)])
+    def run_cleanup(body: CleanupRequest):
+        removed = 0
+        freed = 0
+        guards = set()
+        paths = []
+        with connect() as db:
+            for segment_id in set(body.segment_ids):
+                # Footage kept since the list was shown stays
+                row = db.execute(
+                    "SELECT guard_id, path, size_bytes FROM segments WHERE id = ? AND protected = 0", (segment_id,)
+                ).fetchone()
+                if row is None:
+                    continue
+                db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
+                guards.add(row[0])
+                paths.append(row[1])
+                removed += 1
+                freed += row[2]
+        for path in paths:
+            Path(path).unlink(missing_ok=True)
+        for guard_id in guards:
+            shutil.rmtree(data_dir / "event_clips" / guard_id, ignore_errors=True)
+        return {"removed": removed, "freed_bytes": freed}
+
     # Viewer accounts and groups, managed by admin users
 
     def user_rows(db: sqlite3.Connection, where: str = "", params: tuple = ()) -> list:
@@ -1653,8 +1657,7 @@ def create_app(
             )
         segment_id = cursor.lastrowid
         enforce_quota()
-        if watermark:
-            queue_watermark(segment_id, guard_id, str(target), started_at)
+        clip_queue.put((guard_id, started_at, ended_at))
         return {"id": segment_id, "duplicate": False}
 
     @app.post("/guards/{guard_id}/events")
@@ -1681,6 +1684,7 @@ def create_app(
                 ).fetchone()
                 return {"id": row[0], "duplicate": True}
             min_score = float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE)
+        clip_queue.put((guard_id, body.started_at, body.ended_at))
 
         if body.score >= min_score:
             when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
@@ -1815,14 +1819,18 @@ def create_app(
     ):
         check_guard(guard_id, x_guard_token)
         data = await request.body()
+        # Decoding and stamping take a while, so they stay off the event loop that serves everyone
+        return await run_in_threadpool(store_snapshot, guard_id, data)
+
+    def store_snapshot(guard_id: str, data: bytes) -> dict:
         image = validate_jpeg_upload(data, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_SIDE, "snapshot")
         with connect() as db:
             row = db.execute(
-                "SELECT d.label, r.name FROM devices d LEFT JOIN rooms r ON r.id = d.room_id "
+                "SELECT d.label, r.name, d.desired_preview_fps FROM devices d LEFT JOIN rooms r ON r.id = d.room_id "
                 "WHERE d.guard_id = ?",
                 (guard_id,),
             ).fetchone()
-        label, room_name = row if row else ("", None)
+        label, room_name, wanted_fps = row if row else ("", None, IDLE_PREVIEW_FPS)
         top_line = " · ".join(part for part in (label or guard_id, room_name) if part)
         time_line = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
         stamped = draw_watermark(image, top_line, time_line)
@@ -1832,7 +1840,8 @@ def create_app(
         partial = target.with_name(target.name + ".part")
         stamped.save(partial, "JPEG", quality=SNAPSHOT_QUALITY)
         partial.replace(target)  # rename is atomic, so a half-written image is never served
-        return {"ok": True}
+        watched = time.monotonic() - live_watched.get(guard_id, -math.inf) <= LIVE_WATCH_S
+        return {"ok": True, "preview_fps": wanted_fps if watched else min(wanted_fps, IDLE_PREVIEW_FPS)}
 
     def event_picture_path(guard_id: str, started_at: float) -> Path:
         return data_dir / "event_pictures" / f"{guard_id}_{started_at:.3f}.jpg"
@@ -1891,16 +1900,42 @@ def create_app(
                     "event_count": 1,
                     "max_score": score,
                     "picture_event_id": event_id,
+                    "parts": [(started_at, ended_at)],
                 }
             else:
                 current["ended_at"] = max(current["ended_at"], ended_at)
                 current["event_count"] += 1
+                current["parts"].append((started_at, ended_at))
                 if score > current["max_score"]:
                     current["max_score"] = score
                     current["picture_event_id"] = event_id
         if current is not None:
             incidents.append(current)
+        newest_footage = dict(db.execute("SELECT guard_id, MAX(ended_at) FROM segments GROUP BY guard_id").fetchall())
+        for incident in incidents:
+            windows = clip_windows(incident.pop("parts"))
+            # The length of the clip that plays, which leaves out the time between movements
+            incident["clip_seconds"] = sum(end - start for start, end in windows)
+            incident["footage_ready"] = newest_footage.get(incident["guard_id"], 0.0) >= incident["ended_at"]
         return incidents
+
+    def add_first_segment(db: sqlite3.Connection, incidents: list[dict]) -> None:
+        """Adds the first recording of each incident, or None when no footage covers it."""
+        for incident in incidents:
+            row = db.execute(
+                "SELECT id, started_at, ended_at, watermarked FROM segments "
+                "WHERE guard_id = ? AND started_at > ? AND started_at < ? AND ended_at > ? "
+                "ORDER BY started_at LIMIT 1",
+                (
+                    incident["guard_id"],
+                    incident["started_at"] - MAX_SEGMENT_S,
+                    incident["ended_at"],
+                    incident["started_at"],
+                ),
+            ).fetchone()
+            incident["segment"] = row and {
+                "id": row[0], "started_at": row[1], "ended_at": row[2], "watermarked": bool(row[3])
+            }
 
     @app.get("/layout")
     def get_layout(user: dict = Depends(require_session)):
@@ -1911,7 +1946,9 @@ def create_app(
                 "SELECT d.guard_id, d.label, d.room_id, d.general_view, h.last_seen, h.recording, "
                 "h.moving, d.motion_sensitivity, d.desired_recording, d.desired_resolution, d.desired_preview_fps, "
                 "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_motion, "
-                "(SELECT MAX(e.started_at) FROM events e WHERE e.guard_id = d.guard_id) AS last_event "
+                "(SELECT MAX(e.started_at) FROM events e WHERE e.guard_id = d.guard_id) AS last_event, "
+                "(SELECT MAX(e.ended_at) FROM events e WHERE e.guard_id = d.guard_id) AS last_event_end, "
+                "(SELECT MAX(s.ended_at) FROM segments s WHERE s.guard_id = d.guard_id) AS last_footage_end "
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
             ).fetchall()
             recorded = [] if rooms_filter is not None else [
@@ -1954,6 +1991,8 @@ def create_app(
                 # The viewer reloads a camera's motion list when this changes
                 "last_motion_at": c[11],
                 "last_event_at": c[12],
+                # Changes when the footage of the latest event arrives, so an open page can show it at once
+                "last_event_ready": c[13] is not None and c[14] is not None and c[14] >= c[13],
             }
             for c in visible_cameras
         ]
@@ -1976,6 +2015,7 @@ def create_app(
                     "snapshot_at": None,
                     "last_motion_at": None,
                     "last_event_at": last_event_at,
+                    "last_event_ready": True,
                 }
             )
         return {
@@ -2099,6 +2139,7 @@ def create_app(
                 ).fetchone()[0]
                 rate = recent / 7.0
                 quota = get_quota(db)
+                disk = shutil.disk_usage(data_dir)
                 forecast_kind = None
                 forecast_days = None
                 if quota is not None:
@@ -2115,6 +2156,8 @@ def create_app(
                     "rate_bytes_per_day": rate,
                     "forecast_kind": forecast_kind,
                     "forecast_days": forecast_days,
+                    "cleanup_suggested": (quota is not None and used >= CLEANUP_USED_RATIO * quota)
+                    or disk.free < CLEANUP_DISK_FREE_RATIO * disk.total,
                     "over_quota_protected": quota is not None and used > quota,
                 }
 
@@ -2211,11 +2254,16 @@ def create_app(
                 continue
             filtered.append(inc)
         filtered.sort(key=lambda inc: (inc["started_at"], inc["id"]), reverse=True)
-        return filtered[:limit]
+        filtered = filtered[:limit]
+        with connect() as db:
+            add_first_segment(db, filtered)
+        return filtered
 
     @app.get("/guards/{guard_id}/snapshot")
-    def get_snapshot(guard_id: str, user: dict = Depends(require_session)):
+    def get_snapshot(guard_id: str, live: bool = False, user: dict = Depends(require_session)):
         require_camera_access(user, guard_id)
+        if live:
+            live_watched[guard_id] = time.monotonic()
         target = data_dir / "snapshots" / f"{guard_id}.jpg"
         if not target.exists():
             raise HTTPException(status_code=404, detail="no snapshot yet")
@@ -2264,16 +2312,21 @@ def create_app(
         }
 
     @app.get("/guards/{guard_id}/segments")
-    def list_segments(guard_id: str, user: dict = Depends(require_session)):
+    def list_segments(
+        guard_id: str,
+        limit: Optional[int] = Query(default=None, ge=1),
+        user: dict = Depends(require_session),
+    ):
+        """All recordings oldest first, or only the newest ones when a limit is given."""
         require_camera_access(user, guard_id)
         with connect() as db:
             rows = db.execute(
                 "SELECT s.id, s.started_at, s.ended_at, s.size_bytes, s.watermarked, "
                 "(SELECT COUNT(*) FROM events e WHERE e.guard_id = s.guard_id "
                 " AND e.started_at < s.ended_at AND e.ended_at > s.started_at) AS motion_events "
-                "FROM segments s WHERE s.guard_id = ? ORDER BY s.started_at",
-                (guard_id,),
-            ).fetchall()
+                "FROM segments s WHERE s.guard_id = ? ORDER BY s.started_at DESC LIMIT ?",
+                (guard_id, -1 if limit is None else limit),
+            ).fetchall()[::-1]
         return [
             {
                 "id": r[0],
@@ -2348,26 +2401,37 @@ def create_app(
         stamped.save(cached, "JPEG", quality=SNAPSHOT_QUALITY)
         return FileResponse(cached, media_type="image/jpeg")
 
-    # Clips. Playback copies the footage and shows the label and time as subtitles, so it needs no encoding.
-    # Only a download is encoded, once, with the label and time burned in.
+    # Clips. They are copies of the footage with the label and time as subtitles, so nothing is encoded.
 
     clip_dir = data_dir / "event_clips"
-    copy_lock = threading.Lock()
-    # One export at a time, so several downloads cannot take the whole processor
-    export_lock = threading.Lock()
+    clip_locks: dict[str, threading.Lock] = {}
+    clip_locks_guard = threading.Lock()
 
-    def footage_pieces(guard_id: str, start: float, end: float) -> list[ClipPiece]:
-        with connect() as db:
-            rows = db.execute(
-                "SELECT path, started_at, ended_at FROM segments "
-                "WHERE guard_id = ? AND started_at < ? AND ended_at > ? ORDER BY started_at",
-                (guard_id, end, start),
-            ).fetchall()
+    @contextmanager
+    def clip_lock(path: Path) -> Iterator[None]:
+        """Lets one request prepare a file while others that want the same file wait for it."""
+        with clip_locks_guard:
+            lock = clip_locks.setdefault(str(path), threading.Lock())
+        with lock:
+            yield
+
+    def footage_pieces(guard_id: str, windows: list[tuple[float, float]]) -> list[ClipPiece]:
         pieces = []
-        for path, seg_start, seg_end in rows:
-            piece_start, piece_end = max(start, seg_start), min(end, seg_end)
-            if Path(path).exists() and piece_end > piece_start:
-                pieces.append(ClipPiece(Path(path), piece_start - seg_start, piece_end - piece_start, piece_start))
+        with connect() as db:
+            for start, end in windows:
+                rows = db.execute(
+                    "SELECT path, started_at, ended_at, watermarked FROM segments "
+                    "WHERE guard_id = ? AND started_at < ? AND ended_at > ? ORDER BY started_at",
+                    (guard_id, end, start),
+                ).fetchall()
+                for path, seg_start, seg_end, stamped in rows:
+                    piece_start, piece_end = max(start, seg_start), min(end, seg_end)
+                    if Path(path).exists() and piece_end > piece_start:
+                        pieces.append(
+                            ClipPiece(
+                                Path(path), piece_start - seg_start, piece_end - piece_start, piece_start, bool(stamped)
+                            )
+                        )
         return pieces
 
     def camera_line(guard_id: str) -> str:
@@ -2379,82 +2443,118 @@ def create_app(
         label, room_name = row if row else ("", None)
         return " · ".join(part for part in (label or guard_id, room_name) if part)
 
-    def event_span(guard_id: str, event_id: int, from_ts: Optional[float], to_ts: Optional[float]) -> tuple[float, float]:
+    def event_windows(guard_id: str, event_id: int, to_ts: Optional[float]) -> list[tuple[float, float]]:
+        """The parts of time an event shows. With to_ts it includes the later events of the same incident."""
         with connect() as db:
             event = db.execute(
                 "SELECT started_at, ended_at FROM events WHERE id = ? AND guard_id = ?", (event_id, guard_id)
             ).fetchone()
-        if event is None:
-            raise HTTPException(status_code=404, detail="event not found")
-        start = from_ts if from_ts is not None else event[0]
-        return start, max(event[1], to_ts) if to_ts is not None else event[1]
+            if event is None:
+                raise HTTPException(status_code=404, detail="event not found")
+            if to_ts is None:
+                return clip_windows([event])
+            events = db.execute(
+                "SELECT started_at, ended_at FROM events WHERE guard_id = ? AND started_at BETWEEN ? AND ?",
+                (guard_id, event[0], max(event[0], to_ts)),
+            ).fetchall()
+        return clip_windows(events)
 
-    def exported_clip(guard_id: str, start: float, end: float) -> Path:
-        pieces = footage_pieces(guard_id, start, end)
+    def prepared_clip(guard_id: str, windows: list[tuple[float, float]]) -> tuple[Path, list[tuple[float, float, float]]]:
+        """Returns the clip and the spans of time its subtitles describe."""
+        pieces = footage_pieces(guard_id, windows)
         if not pieces:
             raise HTTPException(status_code=404, detail="no footage covers this time")
-        cached = clip_dir / guard_id / f"export_{start:.3f}_{end:.3f}.mp4"
-        with export_lock:
-            if cached.exists():
-                os.utime(cached)
-            elif export_clip(pieces, cached, camera_line(guard_id)):
-                prune_clips(clip_dir, cached)
-            else:
-                raise HTTPException(status_code=503, detail="could not prepare the video")
-        return cached
-
-    def playback_clip(guard_id: str, start: float, end: float) -> tuple[Path, list[tuple[float, float, float]]]:
-        """Returns the clip and the spans of time it shows, for its subtitles."""
-        cached = clip_dir / guard_id / f"play_{start:.3f}_{end:.3f}.mp4"
+        # The name depends on the footage inside, so a clip is made again when more footage arrives
+        content = json.dumps([[str(p.path), round(p.offset_s, 3), round(p.duration_s, 3), p.stamped] for p in pieces])
+        key = hashlib.sha256(content.encode("utf-8")).hexdigest()[:24]
+        cached = clip_dir / guard_id / f"{key}.mp4"
         spans_file = cached.with_suffix(".json")
-        with copy_lock:
+        with clip_lock(cached):
             if cached.exists() and spans_file.exists():
                 os.utime(cached)
                 os.utime(spans_file)
                 return cached, [tuple(span) for span in json.loads(spans_file.read_text(encoding="utf-8"))]
-            pieces = footage_pieces(guard_id, start, end)
-            if not pieces:
-                raise HTTPException(status_code=404, detail="no footage covers this time")
-            early_s = copy_clip(pieces, cached)
-            if early_s is None:
+            early = copy_clip(pieces, cached)
+            if early is None:
                 raise HTTPException(status_code=503, detail="could not prepare the clip")
             spans = []
             position = 0.0
-            for index, piece in enumerate(pieces):
-                early = early_s if index == 0 else 0.0
-                spans.append((position, piece.starts_at - early, piece.duration_s + early))
-                position += piece.duration_s + early
+            for piece, early_s in zip(pieces, early):
+                if not piece.stamped:
+                    spans.append((position, piece.starts_at - early_s, piece.duration_s + early_s))
+                position += piece.duration_s + early_s
             spans_file.write_text(json.dumps(spans), encoding="utf-8")
             prune_clips(clip_dir, cached)
         return cached, spans
+
+    def saved_video(guard_id: str, source: Path, spans: list[tuple[float, float, float]], target: Path) -> Path:
+        """Returns the file for a download: the footage with the label and time as a subtitle track."""
+        if not spans:
+            return source
+        label = camera_line(guard_id)
+        # A renamed camera gets a new file
+        target = target.with_name(f"{target.stem}_{hashlib.sha256(label.encode('utf-8')).hexdigest()[:8]}.mp4")
+        with clip_lock(target):
+            if target.exists():
+                os.utime(target)
+            elif add_subtitles(source, subtitle_cues(spans, label), target):
+                prune_clips(clip_dir, target)
+            else:
+                raise HTTPException(status_code=503, detail="could not prepare the video")
+        return target
+
+    def prepare_clips() -> None:
+        """Makes the clips of new events as soon as their footage is stored, so they open without a wait."""
+        while True:
+            guard_id, start, end = clip_queue.get()
+            try:
+                with connect() as db:
+                    incidents = [
+                        incident
+                        for incident in group_incidents(db, [guard_id])
+                        if incident["footage_ready"]
+                        and incident["started_at"] - CLIP_PAD_S < end
+                        and incident["ended_at"] + CLIP_PAD_S > start
+                    ]
+                for incident in incidents:
+                    prepared_clip(guard_id, event_windows(guard_id, incident["id"], incident["ended_at"]))
+            except HTTPException:
+                # The clip is tried again when it is opened
+                pass
+            except Exception:
+                log.exception("Could not prepare a clip")
+            finally:
+                clip_queue.task_done()
+
+    app.state.clip_queue = clip_queue
+    threading.Thread(target=prepare_clips, name="clip-preparation", daemon=True).start()
 
     @app.get("/guards/{guard_id}/events/{event_id}/video")
     def get_event_video(
         guard_id: str,
         event_id: int,
-        from_ts: Optional[float] = Query(default=None, alias="from"),
         to_ts: Optional[float] = Query(default=None, alias="to"),
         download: bool = False,
         user: dict = Depends(require_session),
     ):
         require_camera_access(user, guard_id)
-        start, end = event_span(guard_id, event_id, from_ts, to_ts)
-        if not download:
-            return FileResponse(playback_clip(guard_id, start, end)[0], media_type="video/mp4")
-        headers = {"Content-Disposition": f'attachment; filename="{guard_id}_event_{event_id}.mp4"'}
-        return FileResponse(exported_clip(guard_id, start, end), media_type="video/mp4", headers=headers)
+        clip, spans = prepared_clip(guard_id, event_windows(guard_id, event_id, to_ts))
+        # The clip grows while its footage arrives, so a browser must not keep an earlier one
+        headers = {"Cache-Control": "private, no-cache"}
+        if download:
+            clip = saved_video(guard_id, clip, spans, clip.with_name(f"save_{clip.name}"))
+            headers["Content-Disposition"] = f'attachment; filename="{guard_id}_event_{event_id}.mp4"'
+        return FileResponse(clip, media_type="video/mp4", headers=headers)
 
     @app.get("/guards/{guard_id}/events/{event_id}/subtitles.vtt")
     def get_event_subtitles(
         guard_id: str,
         event_id: int,
-        from_ts: Optional[float] = Query(default=None, alias="from"),
         to_ts: Optional[float] = Query(default=None, alias="to"),
         user: dict = Depends(require_session),
     ):
         require_camera_access(user, guard_id)
-        start, end = event_span(guard_id, event_id, from_ts, to_ts)
-        spans = playback_clip(guard_id, start, end)[1]
+        spans = prepared_clip(guard_id, event_windows(guard_id, event_id, to_ts))[1]
         return RawResponse(
             subtitle_cues(spans, camera_line(guard_id)),
             media_type="text/vtt; charset=utf-8",
@@ -2474,7 +2574,9 @@ def create_app(
             raise HTTPException(status_code=422, detail="to must be after from")
         if to_ts - from_ts > 6 * 60 * 60:
             raise HTTPException(status_code=422, detail="selected range cannot exceed 6 hours")
-        cached = exported_clip(guard_id, from_ts, to_ts)
+        cached, spans = prepared_clip(guard_id, [(from_ts, to_ts)])
+        if download:
+            cached = saved_video(guard_id, cached, spans, cached.with_name(f"save_{cached.name}"))
         headers = {"Content-Disposition": f'attachment; filename="{guard_id}_range.mp4"'} if download else {}
         return FileResponse(cached, media_type="video/mp4", headers=headers)
 
@@ -2488,35 +2590,26 @@ def create_app(
         require_camera_access(user, guard_id)
         with connect() as db:
             row = db.execute(
-                "SELECT s.path, s.started_at, s.watermarked, d.label, r.name FROM segments s "
-                "JOIN devices d ON d.guard_id = s.guard_id LEFT JOIN rooms r ON r.id = d.room_id "
-                "WHERE s.id = ? AND s.guard_id = ?",
+                "SELECT path, started_at, ended_at, watermarked FROM segments WHERE id = ? AND guard_id = ?",
                 (segment_id, guard_id),
             ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="segment not found")
-        if download and not row[2]:
-            with stamp_lock:
-                with connect() as db:
-                    marked = db.execute("SELECT watermarked FROM segments WHERE id = ?", (segment_id,)).fetchone()
-                if marked and not marked[0]:
-                    top_line = " · ".join(part for part in (row[3] or guard_id, row[4]) if part)
-                    if not stamp_video(Path(row[0]), top_line, row[1]):
-                        raise HTTPException(status_code=503, detail="could not watermark footage for download")
-                    with connect() as db:
-                        db.execute("UPDATE segments SET size_bytes = ?, watermarked = 1 WHERE id = ?", (Path(row[0]).stat().st_size, segment_id))
+        path = Path(row[0])
         headers = {}
         if download:
+            spans = [] if row[3] else [(0.0, row[1], row[2] - row[1])]
+            path = saved_video(guard_id, path, spans, clip_dir / guard_id / f"save_segment_{segment_id}.mp4")
             filename = f"{guard_id}_{time.strftime('%Y%m%d_%H%M%S', time.localtime(row[1]))}_{segment_id}.mp4"
             headers["Content-Disposition"] = f'attachment; filename="{filename}"'
-        return FileResponse(row[0], media_type="video/mp4", headers=headers)
+        return FileResponse(path, media_type="video/mp4", headers=headers)
 
     @app.get("/guards/{guard_id}/segments/{segment_id}/subtitles.vtt")
     def get_segment_subtitles(guard_id: str, segment_id: int, user: dict = Depends(require_session)):
         require_camera_access(user, guard_id)
         with connect() as db:
             row = db.execute(
-                "SELECT s.started_at, s.ended_at, d.label, r.name "
+                "SELECT s.started_at, s.ended_at, d.label, r.name, s.watermarked "
                 "FROM segments s JOIN devices d ON d.guard_id = s.guard_id "
                 "LEFT JOIN rooms r ON r.id = d.room_id "
                 "WHERE s.id = ? AND s.guard_id = ?",
@@ -2526,7 +2619,8 @@ def create_app(
             raise HTTPException(status_code=404, detail="segment not found")
 
         label = " · ".join(part for part in (row[2] or guard_id, row[3]) if part)
-        text = subtitle_cues([(0.0, row[0], row[1] - row[0])], label)
+        # Footage stamped by an older version already shows the label and time
+        text = subtitle_cues([] if row[4] else [(0.0, row[0], row[1] - row[0])], label)
         return RawResponse(text, media_type="text/vtt; charset=utf-8", headers={"Cache-Control": "private, max-age=3600"})
 
     if VIEWER_DIR.exists():

@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Records camera and microphone as one-minute MP4 segments in the output directory.
  * A finished segment is renamed to "<startMs>_<endMs>.mp4". The in-progress file is "recording.tmp".
+ * A segment also ends soon after a motion event, so the footage of the event can be sent without waiting for the minute.
  * Recording restarts at each boundary, so a fraction of a second is lost there.
  * Frames also go to an analysis reader, which reports motion events through [onMotion].
  * An optional preview surface shows the live view while the app is open. It never stops recording:
@@ -37,6 +38,8 @@ class SegmentRecorder(
     // Asked for each new segment, so the picture is turned to match how the phone stands at that moment
     private val deviceRotationDegrees: () -> Int = { 0 },
     private val eventPictures: EventPictureQueue,
+    // Called on the recorder thread each time a finished segment is saved
+    private val onSegment: () -> Unit = {},
 ) {
     private val thread = HandlerThread("segment-recorder").apply { start() }
     private val handler = Handler(thread.looper)
@@ -56,7 +59,10 @@ class SegmentRecorder(
     private var scoringPaused = false
     private var settleUntilMs = 0L
     private val scorer = MotionScorer()
-    private val tracker = MotionEventTracker(onEvent = onMotion)
+    private val tracker = MotionEventTracker { event ->
+        onMotion(event)
+        endSegmentSoon()
+    }
     private var analysisReader: ImageReader? = null
     // Recorder outputs must be supported by this camera. Keep the choices in sync with the
     // camera's advertised MediaRecorder sizes instead of silently retrying 480p forever.
@@ -76,6 +82,9 @@ class SegmentRecorder(
         private set
 
     private val rotate = Runnable { rotateSegment() }
+
+    // A new event that opened meanwhile stays in one piece. It asks for its own rotation when it ends.
+    private val rotateAfterEvent = Runnable { if (tracker.activeEventStartMs == null) rotateSegment() }
 
     init {
         outputDir.mkdirs()
@@ -427,6 +436,14 @@ class SegmentRecorder(
         captureSession = null
     }
 
+    /** Closes the running segment once it has a useful length, so the event that just ended is sent now. */
+    private fun endSegmentSoon() {
+        if (!running || !recorderStarted) return
+        handler.removeCallbacks(rotateAfterEvent)
+        val recordedMs = System.currentTimeMillis() - segmentStartMs
+        handler.postDelayed(rotateAfterEvent, (MIN_SEGMENT_MS - recordedMs).coerceIn(0L, MIN_SEGMENT_MS))
+    }
+
     private fun rotateSegment() {
         if (!running) return
         stopCurrentSegment()
@@ -435,6 +452,7 @@ class SegmentRecorder(
 
     private fun stopCurrentSegment() {
         handler.removeCallbacks(rotate)
+        handler.removeCallbacks(rotateAfterEvent)
         // Bumping the generation makes any pending session request ignore its result
         sessionGeneration++
         closeSession()
@@ -456,7 +474,7 @@ class SegmentRecorder(
         rec.release()
         if (tmp.length() > 0) {
             val finished = File(outputDir, "${segmentStartMs}_${endMs}.mp4")
-            if (!tmp.renameTo(finished)) Log.w(TAG, "Recording could not be saved")
+            if (tmp.renameTo(finished)) onSegment() else Log.w(TAG, "Recording could not be saved")
         }
     }
 
@@ -487,6 +505,8 @@ class SegmentRecorder(
         private const val TAG = "SegmentRecorder"
         private const val TEMP_NAME = "recording.tmp"
         private const val SEGMENT_MS = 60_000L
+        // Keeps frequent short movements from cutting the footage into very small files
+        private const val MIN_SEGMENT_MS = 5_000L
         private const val RETRY_MS = 5_000L
         private const val STOP_TIMEOUT_MS = 3_000L
         private const val SETTLE_MS = 2_000L

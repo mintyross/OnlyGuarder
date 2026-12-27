@@ -51,7 +51,7 @@ def test_stats_count_incidents_hourly_activity_and_online_cameras(tmp_path):
     admin.post("/guards/guard-1/heartbeat", json={"battery": 80, "queue_size": 0}, headers={"X-Guard-Token": TOKEN_1})
     # Two close events group into one incident in hour 1
     admin.post("/guards/guard-1/events", json={"started_at": day + 3600, "ended_at": day + 3605, "score": 0.8}, headers={"X-Guard-Token": TOKEN_1})
-    admin.post("/guards/guard-1/events", json={"started_at": day + 3640, "ended_at": day + 3645, "score": 0.9}, headers={"X-Guard-Token": TOKEN_1})
+    admin.post("/guards/guard-1/events", json={"started_at": day + 3606, "ended_at": day + 3611, "score": 0.9}, headers={"X-Guard-Token": TOKEN_1})
     # One event yesterday in hour 23
     admin.post("/guards/guard-2/events", json={"started_at": day - 600, "ended_at": day - 595, "score": 0.7}, headers={"X-Guard-Token": TOKEN_2})
     # Phone movement is not motion, so it does not affect last_motion
@@ -68,7 +68,7 @@ def test_stats_count_incidents_hourly_activity_and_online_cameras(tmp_path):
     assert sum(stats["hourly_yesterday"]) == 1
 
     last_motion = {row["guard_id"]: row["last_event_at"] for row in stats["last_motion"]}
-    assert last_motion == {"guard-1": day + 3640.0, "guard-2": day - 600.0}
+    assert last_motion == {"guard-1": day + 3606.0, "guard-2": day - 600.0}
 
     activity = {row["guard_id"]: row["buckets"] for row in stats["activity"]}
     assert activity["guard-1"][1] == 2

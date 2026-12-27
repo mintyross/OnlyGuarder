@@ -1,23 +1,22 @@
 import os
 import shutil
+import sqlite3
 import subprocess
 import time
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageChops
 
 from app import main
 from app.main import ONLINE_WINDOW_S, create_app
 
 TOKEN = "footage-token"
 ADMIN = "correct-horse-battery"
-STARTED_AT = 1765000000.0
 
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, watermark=True)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
     http = TestClient(app)
     assert http.post("/login", json={"password": ADMIN}).status_code == 200
     return http
@@ -32,49 +31,6 @@ def upload(client, started_at=1000.0, payload=b"fake-mp4"):
     )
 
 
-def make_real_video(path, seconds=2):
-    if shutil.which("ffmpeg") is None:
-        pytest.skip("ffmpeg is not installed")
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-f", "lavfi", "-i", f"testsrc=size=640x480:rate=10:duration={seconds}",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path),
-        ],
-        check=True,
-    )
-
-
-def make_gray_video(path, seconds):
-    # A plain background keeps the overlay the only thing that changes between frames
-    if shutil.which("ffmpeg") is None:
-        pytest.skip("ffmpeg is not installed")
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-f", "lavfi", "-i", f"color=c=0x808080:size=640x480:rate=10:duration={seconds}",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path),
-        ],
-        check=True,
-    )
-
-
-def time_strip_at(video, second, out):
-    # Output-side seeking keeps the original timestamps, which the overlay counts from
-    subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-ss", str(second), "-frames:v", "1", str(out)],
-        check=True,
-    )
-    image = Image.open(out).convert("L")
-    strip = image.crop((0, image.height - 60, image.width, image.height))
-    return strip.point(lambda value: 255 if value > 200 else 0)
-
-
-def differing_pixels(first, second):
-    diff = ImageChops.difference(first, second)
-    return first.width * first.height - diff.histogram()[0]
-
-
 def test_online_camera_is_marked_online(client):
     client.post("/guards/guard-1/heartbeat", json={"battery": 80, "queue_size": 0}, headers={"X-Guard-Token": TOKEN})
     camera = next(c for c in client.get("/layout").json()["cameras"] if c["guard_id"] == "guard-1")
@@ -87,8 +43,6 @@ def test_camera_without_heartbeat_is_offline(client):
 
 
 def test_old_heartbeat_is_offline(client, tmp_path):
-    import sqlite3
-
     client.post("/guards/guard-1/heartbeat", json={"battery": 80, "queue_size": 0}, headers={"X-Guard-Token": TOKEN})
     db = sqlite3.connect(tmp_path / "onlyguarder.sqlite3")
     db.execute("UPDATE heartbeats SET last_seen = ?", (time.time() - ONLINE_WINDOW_S - 5,))
@@ -96,12 +50,6 @@ def test_old_heartbeat_is_offline(client, tmp_path):
     db.close()
     camera = next(c for c in client.get("/layout").json()["cameras"] if c["guard_id"] == "guard-1")
     assert camera["online"] is False
-
-
-def test_uploaded_segment_is_listed_as_not_watermarked_until_stamped(client):
-    upload(client)
-    segments = client.get("/guards/guard-1/segments").json()
-    assert segments[0]["watermarked"] is False
 
 
 def test_segment_subtitles_include_camera_and_timestamp(client):
@@ -115,130 +63,48 @@ def test_segment_subtitles_include_camera_and_timestamp(client):
     assert "00:01:00.000" in response.text
 
 
-def test_range_download_returns_one_burned_video(client, monkeypatch):
-    upload(client, started_at=1000.0, payload=b"first")
-    upload(client, started_at=1060.0, payload=b"second")
-    calls = []
+def add_event(client, started_at, ended_at, score=0.9):
+    return client.post(
+        "/guards/guard-1/events",
+        json={"started_at": started_at, "ended_at": ended_at, "score": score},
+        headers={"X-Guard-Token": TOKEN},
+    ).json()["id"]
 
-    def fake_export(pieces, output, top_line):
-        calls.append(([(p.offset_s, p.duration_s, p.starts_at) for p in pieces], top_line))
+
+@pytest.fixture
+def copies(monkeypatch):
+    """Replaces ffmpeg: a clip is the text of its parts, and a download adds a mark for the subtitles."""
+    made = []
+
+    def fake_copy(pieces, output):
+        made.append([(p.offset_s, p.duration_s, p.starts_at) for p in pieces])
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(b"merged")
+        output.write_bytes(repr(made[-1]).encode())
+        return [0.5 if p.offset_s else 0.0 for p in pieces]
+
+    def fake_subtitles(source, cues, output):
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(source.read_bytes() + b"+subtitles")
         return True
 
-    monkeypatch.setattr(main, "export_clip", fake_export)
+    monkeypatch.setattr(main, "copy_clip", fake_copy)
+    monkeypatch.setattr(main, "add_subtitles", fake_subtitles)
+    return made
+
+
+def test_range_download_is_one_copy_with_subtitles(client, copies):
+    upload(client, started_at=1000.0, payload=b"first")
+    upload(client, started_at=1060.0, payload=b"second")
     response = client.get("/guards/guard-1/range/video?from=1010&to=1110&download=1")
     assert response.status_code == 200
     assert response.headers["content-disposition"].endswith('filename="guard-1_range.mp4"')
-    assert response.content == b"merged"
-    # Each piece carries its own start time, so the burned-in time is right across files
-    assert calls == [([(10.0, 50.0, 1010.0), (0.0, 50.0, 1060.0)], "guard-1")]
+    assert response.content.endswith(b"+subtitles")
+    assert copies == [[(10.0, 50.0, 1010.0), (0.0, 50.0, 1060.0)]]
 
 
 def test_range_download_rejects_long_ranges(client):
     response = client.get("/guards/guard-1/range/video?from=0&to=21601")
     assert response.status_code == 422
-
-
-def test_stamping_keeps_the_clip_playable(tmp_path):
-    source = tmp_path / "clip.mp4"
-    make_real_video(source)
-    before = source.stat().st_size
-    assert main.REAL_STAMP_VIDEO(source, "Guard · Kitchen", STARTED_AT) is True
-    assert source.exists()
-    assert source.stat().st_size != before
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(source)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert float(probe.stdout.strip()) > 1.5
-
-
-def test_stamping_keeps_the_original_when_ffmpeg_cannot_read_it(tmp_path):
-    source = tmp_path / "clip.mp4"
-    source.write_bytes(b"not a video")
-    assert main.REAL_STAMP_VIDEO(source, "Guard", STARTED_AT) is False
-    assert source.read_bytes() == b"not a video"
-    assert list(tmp_path.iterdir()) == [source]
-
-
-def test_label_with_special_characters_does_not_break_stamping(tmp_path):
-    source = tmp_path / "clip.mp4"
-    make_real_video(source)
-    assert main.REAL_STAMP_VIDEO(source, "Hall: 'north' & \"west\" % 100", STARTED_AT) is True
-
-
-def test_watermark_worker_marks_the_segment_after_stamping(tmp_path, monkeypatch):
-    done = []
-    monkeypatch.setattr(main, "stamp_video", lambda source, top, started_at: done.append((top, started_at)) or True)
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, watermark=True)
-    http = TestClient(app)
-    http.post("/login", json={"password": ADMIN})
-    http.put("/admin/guards/guard-1/setup", json={"label": "Hall", "room_id": None, "general_view": False})
-    upload(http, started_at=1000.0)
-    for _ in range(100):
-        if done:
-            break
-        time.sleep(0.02)
-    assert done and done[0][0] == "Hall"
-    for _ in range(100):
-        if http.get("/guards/guard-1/segments").json()[0]["watermarked"]:
-            break
-        time.sleep(0.02)
-    assert http.get("/guards/guard-1/segments").json()[0]["watermarked"] is True
-
-
-def test_worker_passes_the_clip_start_to_the_stamp(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(main, "stamp_video", lambda source, top, started_at: calls.append(started_at) or False)
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, watermark=True)
-    http = TestClient(app)
-    http.post("/login", json={"password": ADMIN})
-    upload(http, started_at=1000.0)
-    for _ in range(100):
-        if calls:
-            break
-        time.sleep(0.02)
-    assert calls == [1000.0]
-
-
-def test_stamp_filter_counts_time_from_the_clip_start(tmp_path):
-    video_filter = main.footage_video_filter(tmp_path / "top.txt", STARTED_AT, None)
-    fixed_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(STARTED_AT))
-    # The time is an expression evaluated per frame from the start epoch
-    assert "text='%{pts" in video_filter
-    assert f"{STARTED_AT:.3f}" in video_filter
-    # The fixed time string must not be written into the filter
-    assert fixed_time not in video_filter
-    # Only the camera label is read from a text file
-    assert video_filter.count("textfile=") == 1
-
-
-def test_motion_clip_time_advances_from_the_event_start(tmp_path):
-    clip = tmp_path / "clip.mp4"
-    make_gray_video(clip, seconds=61)
-    assert main.REAL_STAMP_VIDEO(clip, "Guard", STARTED_AT) is True
-    first = time_strip_at(clip, 0.2, tmp_path / "first.png")
-    later = time_strip_at(clip, 60.2, tmp_path / "later.png")
-
-    # A one-second clip that starts at the event start shows the same time on its first frame
-    start_clip = tmp_path / "start.mp4"
-    make_gray_video(start_clip, seconds=1)
-    assert main.REAL_STAMP_VIDEO(start_clip, "Guard", STARTED_AT) is True
-    expected_first = time_strip_at(start_clip, 0.2, tmp_path / "start.png")
-
-    # A one-second clip that starts one minute later shows the time that the long clip reaches at 60 s
-    later_clip = tmp_path / "later.mp4"
-    make_gray_video(later_clip, seconds=1)
-    assert main.REAL_STAMP_VIDEO(later_clip, "Guard", STARTED_AT + 60) is True
-    expected_later = time_strip_at(later_clip, 0.2, tmp_path / "later_start.png")
-
-    # Encoding noise between identical text is about 25 pixels; a changed time differs by well over 100
-    assert differing_pixels(first, expected_first) <= 60
-    assert differing_pixels(later, expected_later) <= 60
-    assert differing_pixels(first, later) >= 80
 
 
 def test_footage_of_a_removed_camera_stays_reachable(client):
@@ -249,61 +115,89 @@ def test_footage_of_a_removed_camera_stays_reachable(client):
     assert len(client.get("/guards/guard-1/segments").json()) == 1
 
 
-def test_event_clip_endpoint_extracts_exact_duration_and_caches(client, monkeypatch):
+def test_event_clip_has_a_second_on_both_sides_and_is_made_once(client, copies):
     upload(client, started_at=1000.0)
-    event_id = client.post(
-        "/guards/guard-1/events",
-        json={"started_at": 1020.0, "ended_at": 1023.0, "score": 0.9},
-        headers={"X-Guard-Token": TOKEN},
-    ).json()["id"]
-
-    copies = []
-    exports = []
-
-    def fake_copy(pieces, output):
-        copies.append(pieces)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(b"copied-mp4")
-        return 0.5
-
-    def fake_export(pieces, output, top_line):
-        exports.append((pieces, top_line))
-        output.write_bytes(b"stamped-mp4")
-        return True
-
-    monkeypatch.setattr(main, "copy_clip", fake_copy)
-    monkeypatch.setattr(main, "export_clip", fake_export)
+    event_id = add_event(client, 1020.0, 1023.0)
     address = f"/guards/guard-1/events/{event_id}"
-    # Playing copies the footage once and encodes nothing
     for _ in range(2):
         played = client.get(f"{address}/video")
         assert played.status_code == 200
-        assert played.content == b"copied-mp4"
         assert "content-disposition" not in played.headers
-    assert len(copies) == 1
-    assert exports == []
-    piece = copies[0][0]
-    assert (piece.offset_s, piece.duration_s, piece.starts_at) == (20.0, 3.0, 1020.0)
+    assert copies == [[(19.0, 5.0, 1019.0)]]
 
     # The copy begins half a second early, and the subtitles count from there
-    subtitles = client.get(f"{address}/subtitles.vtt")
-    assert subtitles.status_code == 200
-    assert len(copies) == 1
-    first = time.strftime("%H:%M:%S", time.localtime(1019))
-    second = time.strftime("%H:%M:%S", time.localtime(1020))
-    lines = subtitles.text.splitlines()
+    lines = client.get(f"{address}/subtitles.vtt").text.splitlines()
     assert lines[3].startswith("00:00:00.000 --> 00:00:00.500")
-    assert lines[4].endswith(first)
+    assert lines[4].endswith(time.strftime("%H:%M:%S", time.localtime(1018)))
     assert lines[7].startswith("00:00:00.500 --> 00:00:01.500")
-    assert lines[8].endswith(second)
+    assert lines[8].endswith(time.strftime("%H:%M:%S", time.localtime(1019)))
 
-    # Only the download is encoded, and once
-    for _ in range(2):
-        saved = client.get(f"{address}/video?download=1")
-        assert saved.content == b"stamped-mp4"
-        assert saved.headers["content-disposition"].startswith("attachment;")
-    assert len(exports) == 1
-    assert exports[0][1] == "guard-1"
+    saved = client.get(f"{address}/video?download=1")
+    assert saved.content == played.content + b"+subtitles"
+    assert saved.headers["content-disposition"].startswith("attachment;")
+    assert len(copies) == 1
+
+
+def test_clip_opened_before_all_footage_arrived_is_made_again(client, copies):
+    upload(client, started_at=1000.0)
+    event_id = add_event(client, 1010.0, 1079.0)
+    address = f"/guards/guard-1/events/{event_id}/video"
+    assert client.get("/incidents").json()[0]["footage_ready"] is False
+    early = client.get(address).content
+    early_saved = client.get(f"{address}?download=1").content
+
+    upload(client, started_at=1060.0)
+    assert client.get("/incidents").json()[0]["footage_ready"] is True
+    assert client.get(address).content != early
+    assert client.get(f"{address}?download=1").content != early_saved
+    assert copies[-1] == [(9.0, 51.0, 1009.0), (0.0, 20.0, 1060.0)]
+
+
+def test_incident_clip_leaves_out_the_time_between_movements(client, copies):
+    settings = client.get("/admin/settings").json()
+    client.put("/admin/settings", json={**settings, "incident_gap_seconds": 60})
+    upload(client, started_at=1000.0)
+    event_id = add_event(client, 1005.0, 1008.0)
+    add_event(client, 1040.0, 1042.0)
+    incident = client.get("/incidents").json()[0]
+    assert (incident["event_count"], incident["clip_seconds"]) == (2, 9.0)
+    client.get(f"/guards/guard-1/events/{event_id}/video?to={incident['ended_at']}")
+    assert copies[-1] == [(4.0, 5.0, 1004.0), (39.0, 4.0, 1039.0)]
+
+
+def test_clip_is_prepared_when_footage_arrives(client, copies):
+    add_event(client, 1020.0, 1023.0)
+    upload(client, started_at=1000.0)
+    client.app.state.clip_queue.join()
+    assert copies == [[(19.0, 5.0, 1019.0)]]
+
+
+def test_footage_stamped_by_an_older_version_gets_no_second_label(client, tmp_path, copies):
+    upload(client, started_at=1000.0)
+    event_id = add_event(client, 1020.0, 1023.0)
+    db = sqlite3.connect(tmp_path / "onlyguarder.sqlite3")
+    db.execute("UPDATE segments SET watermarked = 1")
+    db.commit()
+    db.close()
+    assert "-->" not in client.get(f"/guards/guard-1/events/{event_id}/subtitles.vtt").text
+    segment_id = client.get("/guards/guard-1/segments").json()[0]["id"]
+    assert "-->" not in client.get(f"/guards/guard-1/segments/{segment_id}/subtitles.vtt").text
+
+
+def test_segment_download_leaves_the_stored_footage_unchanged(client, tmp_path, copies):
+    upload(client, started_at=1000.0, payload=b"original")
+    segment = client.get("/guards/guard-1/segments").json()[0]
+    saved = client.get(f"/guards/guard-1/segments/{segment['id']}/video?download=1")
+    assert saved.content == b"original+subtitles"
+    assert client.get(f"/guards/guard-1/segments/{segment['id']}/video").content == b"original"
+    assert client.get("/guards/guard-1/segments").json()[0]["watermarked"] is False
+
+
+def test_segment_list_can_be_limited_to_the_newest(client):
+    for started_at in (1000.0, 1060.0, 1120.0):
+        upload(client, started_at=started_at)
+    newest = client.get("/guards/guard-1/segments?limit=2").json()
+    assert [segment["started_at"] for segment in newest] == [1060.0, 1120.0]
 
 
 def test_deleting_footage_removes_prepared_clips(client, tmp_path, monkeypatch):
@@ -317,7 +211,7 @@ def test_deleting_footage_removes_prepared_clips(client, tmp_path, monkeypatch):
     def fake_copy(pieces, output):
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(b"copied-mp4")
-        return 0.0
+        return [0.0]
 
     monkeypatch.setattr(main, "copy_clip", fake_copy)
     assert client.get(f"/guards/guard-1/events/{event_id}/video").status_code == 200
@@ -361,27 +255,71 @@ def test_event_clip_returns_404_when_no_footage_covers_the_event(client):
     assert client.get(f"/guards/guard-1/events/{event_id}/video").status_code == 404
 
 
-def test_event_clip_with_real_ffmpeg_has_exact_event_length(client, tmp_path, monkeypatch):
-    clip = tmp_path / "source.mp4"
-    make_real_video(clip, seconds=6)
-    upload(client, started_at=1000.0, payload=clip.read_bytes())
-    event_id = client.post(
-        "/guards/guard-1/events",
-        json={"started_at": 1002.0, "ended_at": 1003.0, "score": 0.8},
-        headers={"X-Guard-Token": TOKEN},
-    ).json()["id"]
-    # The played copy may begin up to one keyframe early; only the download has the exact length
-    assert client.get(f"/guards/guard-1/events/{event_id}/video").status_code == 200
-    response = client.get(f"/guards/guard-1/events/{event_id}/video?download=1")
-    assert response.status_code == 200
-    out = tmp_path / "out.mp4"
-    out.write_bytes(response.content)
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)],
-        capture_output=True,
-        text=True,
+def clip_seconds(path):
+    return main.describe_video(shutil.which("ffmpeg"), path)[0]
+
+
+def make_video(path, seconds, size="640x480", keyframe_every=10):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is not installed")
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-f", "lavfi", "-i", f"testsrc=size={size}:rate=10:duration={seconds}",
+            "-f", "lavfi", "-i", f"sine=duration={seconds}",
+            "-c:v", "libx264", "-g", str(keyframe_every), "-pix_fmt", "yuv420p", "-c:a", "aac", str(path),
+        ],
         check=True,
     )
-    duration = float(probe.stdout.strip())
-    assert 0.7 <= duration <= 1.3
 
+
+def test_real_clip_and_download_have_the_length_of_the_movement(client, tmp_path):
+    source = tmp_path / "source.mp4"
+    make_video(source, 60)
+    upload(client, started_at=1000.0, payload=source.read_bytes())
+    upload(client, started_at=1060.0, payload=source.read_bytes())
+    event_id = add_event(client, 1050.0, 1070.0)
+    for query in ("", "?download=1"):
+        out = tmp_path / "out.mp4"
+        out.write_bytes(client.get(f"/guards/guard-1/events/{event_id}/video{query}").content)
+        # A copy may begin up to one keyframe early
+        assert 21.8 <= clip_seconds(out) <= 23.3
+    described = subprocess.run(["ffmpeg", "-i", str(out)], capture_output=True, text=True).stderr
+    assert "mov_text" in described
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ({"keyframe_every": 600}, {"keyframe_every": 600}),
+        ({"size": "640x480"}, {"size": "480x640"}),
+    ],
+)
+def test_footage_that_cannot_be_copied_is_encoded_to_the_exact_length(tmp_path, first, second):
+    make_video(tmp_path / "a.mp4", 20, **first)
+    make_video(tmp_path / "b.mp4", 20, **second)
+    parts = [main.ClipPiece(tmp_path / "a.mp4", 15.0, 5.0, 1015.0), main.ClipPiece(tmp_path / "b.mp4", 0.0, 4.0, 1020.0)]
+    out = tmp_path / "clips" / "out.mp4"
+    assert main.copy_clip(parts, out) == [0.0, 0.0]
+    assert 8.7 <= clip_seconds(out) <= 9.4
+
+
+def test_clip_joins_footage_from_before_and_after_the_phone_was_turned(client, tmp_path):
+    flat = tmp_path / "flat.mp4"
+    turned = tmp_path / "turned.mp4"
+    make_video(flat, 60)
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-display_rotation", "90", "-i", str(flat), "-c", "copy", str(turned)],
+        check=True,
+    )
+    upload(client, started_at=1000.0, payload=turned.read_bytes())
+    upload(client, started_at=1060.0, payload=flat.read_bytes())
+    event_id = add_event(client, 1050.0, 1070.0)
+    out = tmp_path / "out.mp4"
+    for query in ("", "?download=1"):
+        response = client.get(f"/guards/guard-1/events/{event_id}/video{query}")
+        assert response.status_code == 200
+        out.write_bytes(response.content)
+        seconds, (size, _) = main.describe_video(shutil.which("ffmpeg"), out)
+        assert 21.7 <= seconds <= 22.5
+        assert size == "480x640"

@@ -1,4 +1,5 @@
 import io
+import sqlite3
 import subprocess
 
 import pytest
@@ -92,7 +93,7 @@ def setup_viewer(app, admin, allowed_rooms):
 
 def test_events_within_gap_group_into_one_incident_with_strongest_picture(admin):
     e1 = post_event(admin, "guard-1", 1000.0, 1005.0, score=0.4)
-    e2 = post_event(admin, "guard-1", 1040.0, 1045.0, score=0.9)
+    e2 = post_event(admin, "guard-1", 1007.0, 1045.0, score=0.9)
     e3 = post_event(admin, "guard-1", 1200.0, 1204.0, score=0.6)
 
     incidents = admin.get("/incidents").json()
@@ -106,6 +107,9 @@ def test_events_within_gap_group_into_one_incident_with_strongest_picture(admin)
         "event_count": 1,
         "max_score": 0.6,
         "picture_event_id": e3,
+        "clip_seconds": 6.0,
+        "footage_ready": False,
+        "segment": None,
     }
     assert incidents[1] == {
         "id": e1,
@@ -115,6 +119,9 @@ def test_events_within_gap_group_into_one_incident_with_strongest_picture(admin)
         "event_count": 2,
         "max_score": 0.9,
         "picture_event_id": e2,
+        "clip_seconds": 47.0,
+        "footage_ready": False,
+        "segment": None,
     }
 
 
@@ -125,22 +132,22 @@ def test_incident_gap_setting_changes_grouping_and_is_admin_only(app, admin):
     post_event(admin, "guard-1", 1040.0, 1045.0, score=0.6)
 
     settings = admin.get("/admin/settings").json()
-    assert settings["incident_gap_seconds"] == 60
-    assert len(admin.get("/incidents").json()) == 1
+    assert settings["incident_gap_seconds"] == 2
+    assert len(admin.get("/incidents").json()) == 2
 
-    # Lowering the gap splits the two events into separate incidents
+    # Raising the gap joins the two events into one incident
     updated = admin.put(
         "/admin/settings",
         json={
             "quota_bytes": settings["quota_bytes"],
             "ntfy_url": settings["ntfy_url"],
             "alert_min_score": settings["alert_min_score"],
-            "incident_gap_seconds": 10,
+            "incident_gap_seconds": 60,
         },
     )
     assert updated.status_code == 200
-    assert updated.json()["incident_gap_seconds"] == 10
-    assert len(admin.get("/incidents").json()) == 2
+    assert updated.json()["incident_gap_seconds"] == 60
+    assert len(admin.get("/incidents").json()) == 1
 
     viewer = setup_viewer(app, admin, [kitchen])
     assert viewer.put("/admin/settings", json={"incident_gap_seconds": 120}).status_code == 403
@@ -300,3 +307,24 @@ def test_timeline_returns_window_segments_and_incidents_and_filters_by_group(app
     assert viewer.get("/guards/guard-1/timeline?from=1000&to=2500").status_code == 200
     assert viewer.get("/guards/guard-2/timeline?from=1000&to=2500").status_code == 404
     assert TestClient(app).get("/guards/guard-1/timeline?from=1000&to=2500").status_code == 401
+
+
+def test_old_default_gap_is_dropped_once_and_a_chosen_gap_is_kept(tmp_path):
+    def gap_after_start():
+        client = TestClient(create_app(data_dir=tmp_path, admin_password=ADMIN))
+        client.post("/login", json={"password": ADMIN})
+        return client.get("/admin/settings").json()["incident_gap_seconds"]
+
+    def save_gap(marked):
+        db = sqlite3.connect(tmp_path / "onlyguarder.sqlite3")
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('incident_gap_seconds', '60')")
+        if not marked:
+            db.execute("DELETE FROM settings WHERE key = 'incident_gap_migrated'")
+        db.commit()
+        db.close()
+
+    gap_after_start()
+    save_gap(marked=False)
+    assert gap_after_start() == 2
+    save_gap(marked=True)
+    assert gap_after_start() == 60

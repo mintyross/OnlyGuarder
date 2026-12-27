@@ -235,7 +235,7 @@ Each camera gets a **label**, a **room**, and a **general view**. The general vi
 > [!NOTE]
 > Each room can have only one general view. Ticking the box on one camera clears it on the others in the same room.
 
-The label and the room are stamped on every live picture and every recording, so choose names you will recognize later.
+The label and the room are stamped on every live picture and shown as subtitles on every recording, so choose names you will recognize later.
 
 ---
 

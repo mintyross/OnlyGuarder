@@ -19,14 +19,16 @@ class SnapshotSender(private val client: ServerClient, private val eventPictures
     private val pictureWorker: ExecutorService = Executors.newSingleThreadExecutor()
     private var lastOfferedMs = 0L
     @Volatile private var intervalMs = intervalFor(DEFAULT_FPS)
+    @Volatile private var rateFromSnapshots = false
     @Volatile private var busy = false
     @Volatile private var pictureBusy = false
 
     /** Called on the camera thread, so it only checks the timing before a frame is copied. */
     fun wants(nowMs: Long): Boolean = !busy && nowMs - lastOfferedMs >= intervalMs
 
+    /** Sets the rate from a heartbeat. Snapshot replies carry a fresher rate, so they win once a server sends it. */
     fun setPreviewFps(fps: Float) {
-        intervalMs = intervalFor(fps.coerceIn(MIN_FPS, MAX_FPS))
+        if (!rateFromSnapshots) intervalMs = intervalFor(fps)
     }
 
     /**
@@ -39,7 +41,10 @@ class SnapshotSender(private val client: ServerClient, private val eventPictures
         busy = true
         worker.execute {
             try {
-                client.sendSnapshot(encode(nv21, width, height, rotationDegrees))
+                client.sendSnapshot(encode(nv21, width, height, rotationDegrees))?.let { fps ->
+                    rateFromSnapshots = true
+                    intervalMs = intervalFor(fps)
+                }
             } catch (e: IOException) {
                 // The preview simply waits for the next picture, which is sent once the server is back
                 Log.w(TAG, "Snapshot not sent, server unreachable")
@@ -89,9 +94,12 @@ class SnapshotSender(private val client: ServerClient, private val eventPictures
     companion object {
         const val DEFAULT_FPS = 0.5f
         const val MIN_FPS = 0.5f
-        const val MAX_FPS = 5.0f
+        const val MAX_FPS = 15.0f
         const val QUALITY = 60
         private const val TAG = "SnapshotSender"
-        private fun intervalFor(fps: Float): Long = (1000f / fps).toLong().coerceAtLeast(200L)
+        // Camera frames do not arrive exactly on time, so a frame that is slightly early still counts
+        private const val EARLY_FRAME_MS = 10L
+
+        fun intervalFor(fps: Float): Long = (1000f / fps.coerceIn(MIN_FPS, MAX_FPS)).toLong() - EARLY_FRAME_MS
     }
 }
