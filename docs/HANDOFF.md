@@ -1,3 +1,21 @@
+## 2026-12-28, Stage 3 pairing and offline alarm, step 2 part C, the Cloud limits page (commit aa6b1c2)
+
+Done, break test: the owner unplugged the internet cable for about 95 seconds. The server noticed the lost connection after about 20 seconds and was connected again about 2 seconds after the internet returned, without a restart.
+Done, message (44868c7): a false or missing certificate is now explained with both causes, no internet at home or a new setup. Before, the text blamed only the introducer's certificate.
+Done, page (aa6b1c2): Settings, *Cloud limits* (admins), with today's written rows and requests against 100,000, the last report, yesterday's numbers and one warning a day at 70%. New: `server/app/cloud_limits.py`, the table `cloud_usage` and the settings `cloud_reported_at` and `cloud_warned_day`. The introducer did not change.
+Decided by the owner (2026-12-28): after "commit and move on", part C was started. The page is built; the measurement and the trial have not started.
+Verified: on the home server, in a temporary folder with the installed Python, every test passed, and 5 were skipped because they need Node.js. On Windows: 409 passed, 9 skipped, 5 known `flock` failures, and one failure in `test_packages.py` that came from parallel runs and passed alone.
+Verified: nine removed protections each made a test in `test_cloud_limits.py` fail. A database went through af56968, the new version, af56968 and the new version again. The page was checked in a browser with example numbers, also at phone width.
+Not verified: the page with real reports, the Update button with this version, a break longer than three minutes, and a connection that goes silent without being cut (up to about 80 seconds are expected).
+Not known: which permissions Cloudflare listed (the owner does not remember), the time until the first connection, and whether the logout was confirmed.
+Found: during the break something other than the introducer answered with a certificate that is not valid, probably the router. This is not proven. A test shows that the server refuses such an answer and sends it no signed proof.
+Found: parallel pytest runs that share a temporary folder delete each other's files. Give each group its own `--basetemp`. For Linux, pack a full `git archive`; without `.github` or with Windows line endings, 7 tests fail.
+Pending, Stage 3: the measurement and the trial of part C, steps 3 to 7, then the viewer app and computer page. Before step 4, a short test of alerts through Chrome on the locked Poco. The 24-hour and power-cut tests from `docs/LONG_RUN_TEST.md` are open. `CLAUDE.md` does not list `introducer/` yet. Notion was not changed.
+Next step: the owner presses Update. After one full UTC day (it starts at 02:00 at home), tell the owner which numbers to read from Cloudflare's page and compare them with *Yesterday* on the page. Expected: about 4,300 rows and 2,900 requests. Then announce the trial before starting it, and give a recommendation about the button.
+Open question: does the owner still want the trial, which downloads Node.js and Wrangler to the home server and creates a second introducer? May `CLAUDE.md` get a line for `introducer/`? Update Notion to the approved plan?
+
+---
+
 ## 2026-12-28, Stage 3 pairing and offline alarm, first deployment of the introducer (commit af56968)
 
 Done: the owner pressed Update, created the free Cloudflare account and ran the setup. The introducer runs at Cloudflare, and Settings, Outside connection shows *Connected* (reported by the owner). No code was changed in this session.
