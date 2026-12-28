@@ -1,3 +1,25 @@
+## 2026-12-28, Stage 3 pairing and offline alarm, step 2 part B (commit 8bd0c19)
+
+Done, connection: `server/app/outside.py` keeps one outgoing connection to the introducer in its own thread. It is off until an address is saved. Pauses after a failure grow from 5 seconds to 5 minutes.
+Done, alert: *The outside connection has been down for ten minutes.*, once for each break, also across a restart. In Home mode it is only stored.
+Done, page: Settings, Outside connection (admins), with the state, the reason, *Set up*, *Run the setup again* and *Disconnect*. The code works once and for ten minutes and needs a recent check.
+Done, setup tool: `node introducer/setup.js` logs in to Cloudflare, asks for the server's address and the code, deploys under a random name, saves the address and logs out. A repeated setup updates the same introducer. `docs/SETUP.md` has section 1.8.
+Done, CI: the job `introducer` also runs `server/tests/test_outside_engine.py`, the server against the real introducer code. A skip fails there.
+Decided by the owner (2026-12-28): the *Disconnect* button and the repeatable setup.
+Verified: on the home server, in a temporary folder with the installed Python, 394 passed and 5 skipped (they need Node.js). On Windows: 385 passed, 9 skipped, 5 known `flock` failures; 20 introducer tests passed.
+Verified: 14 removed protections each made a test fail. A database from deb3d4f opened in the new, the old and the new version again with all its data and the same keys.
+Verified: 75 seconds with the real one-minute timing against the local introducer, then a break and a return. The page was checked in a browser.
+Not verified: CI on GitHub, the Update button with this version, the real Cloudflare login and upload, the payment card question, the real daily use, and the logout when the terminal window is closed during a setup.
+Found: Wrangler chooses the public `workers.dev` name by itself when an AI agent starts it, so the tool gives it a clean environment. A new Cloudflare account has no such name yet; the owner types a neutral one.
+Found: Wrangler always asks for `offline_access` (stay logged in) besides `account:read` and `workers_scripts:write`. Its login page waits two minutes.
+Found: the server does not send a failed alert again. When the internet at home is down, Telegram cannot be reached and the alert is only in the viewer. The offline alarm in step 5 covers this case.
+Found: the Update button never updates the introducer. After a change in `introducer/src`, the setup must run again.
+Pending, Stage 3: the first deployment, part C (Cloud limits bars, measurement, one-button trial), steps 3 to 7, then the viewer app and computer page. Before step 4, a short test of alerts through Chrome on the locked Poco. The 24-hour and power-cut tests from `docs/LONG_RUN_TEST.md` are open. `CLAUDE.md` does not list `introducer/` yet. Notion was not changed.
+Next step: check CI. The owner presses Update and creates the free Cloudflare account; if it asks for a payment card, stop. Then ask the owner before the first deployment with the setup tool.
+Open question: may `CLAUDE.md` get a line for `introducer/`? Update Notion to the approved plan?
+
+---
+
 ## 2026-12-28, Stage 3 pairing and offline alarm, step 2 part A (commit 2c9a0e8)
 
 Done: the owner pressed Update; step 1 is installed on the home server with both packages, and the service runs.
