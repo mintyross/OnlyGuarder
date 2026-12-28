@@ -1,0 +1,23 @@
+<!DOCTYPE html><title>Home side, speed</title><script type="module">
+import { config, send, take, gathered } from "./common.js";
+const offers = await take("offer", 120), piece = new Uint8Array(16000);
+crypto.getRandomValues(piece);
+const answers = await Promise.all(offers.map(async (offer) => {
+  const pc = new RTCPeerConnection(config);
+  pc.ondatachannel = ({ channel: c }) => {
+    let running = false; c.bufferedAmountLowThreshold = 80000;
+    c.onmessage = async ({ data }) => {
+      if (data === "stop") { running = false; return; }
+      running = true;
+      while (running) {
+        if (c.bufferedAmount > 160000) await new Promise((r) => c.addEventListener("bufferedamountlow", r, { once: true }));
+        if (running) c.send(piece);
+      }
+      c.send("end");
+    };
+  };
+  await pc.setRemoteDescription(offer); await pc.setLocalDescription(await pc.createAnswer()); await gathered(pc);
+  return pc.localDescription;
+}));
+await send("answer", answers);
+</script>

@@ -1,0 +1,22 @@
+<!DOCTYPE html><title>Home side</title><script type="module">
+import { config, send, take, gathered, candidates, watch } from "./common.js";
+const file = new Uint8Array(await (await fetch("video.mp4")).arrayBuffer());
+const offers = await take("offer", 120);
+const answers = await Promise.all(offers.map(async (offer) => {
+  const pc = new RTCPeerConnection(config), seen = watch(pc);
+  pc.ondatachannel = ({ channel: c }) => {
+    c.bufferedAmountLowThreshold = 80000;
+    c.onmessage = async ({ data }) => {
+      const { id, from, to } = JSON.parse(data);
+      for (let p = from; p <= to; p += 16000) {
+        if (c.bufferedAmount > 160000) await new Promise((r) => c.addEventListener("bufferedamountlow", r, { once: true }));
+        const part = file.subarray(p, Math.min(p + 16000, to + 1)), m = new Uint8Array(8 + part.length), head = new DataView(m.buffer);
+        head.setUint32(0, id); head.setUint32(4, p - from); m.set(part, 8); c.send(m);
+      }
+    };
+  };
+  await pc.setRemoteDescription(offer); await pc.setLocalDescription(await pc.createAnswer()); await gathered(pc);
+  return { description: pc.localDescription, candidates: { ...candidates(pc.localDescription.sdp), ...seen } };
+}));
+await send("answer", { size: file.length, answers });
+</script>
