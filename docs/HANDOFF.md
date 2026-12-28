@@ -1,3 +1,21 @@
+## 2026-12-28, Stage 3 pairing and offline alarm, step 1 (commit deb3d4f)
+
+Done: step 1 of `docs/PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. No visible change.
+Done, packages: `cryptography` and `websockets` are in `server/requirements.txt` and load only when used. `serve.py` starts uvicorn with `ws="none"`, because uvicorn otherwise loads `websockets` at every start.
+Done, keys: `server/app/keys.py` with `server_key(db)` and `web_push_key(db)`, both P-256, stored in `settings`. A damaged key is reported and never replaced. The caller commits.
+Decided by the owner (2026-12-28): the keys are created when first needed, not at start. Nothing calls them yet, so the real database has no keys until step 2.
+Done, sessions: `session_user` accepts only sessions whose `channel` is `home`.
+Done, CI: tests marked `needs_package(...)` are skipped while the package is missing, and fail when `ONLYGUARDER_REQUIRE_PACKAGES` is `1`, as set in `ci.yml`.
+Verified: CI passed on deb3d4f, on Linux with both packages. On the home server without them, the updater's own test command gave 363 passed and 6 skipped in 79 s, including a real server start and a Guard upload.
+Verified: a database from 02d16ed opened in the new version, the old one and the new one again with all its data and the same keys. The keys appeared in no readable page and not in the log.
+Not verified: the Update button with this version, which installs the two packages for the first time. Ready-made files for the server's processor and Python 3.13 exist.
+Tooling: on Windows the 5 `flock` tests still fail. After the update, the installed Python on the server has the packages, so all tests can run there.
+Pending, Stage 3: steps 2 to 7, then the viewer app and computer page. Before step 4, a short test of alerts through Chrome on the locked Poco. The 24-hour and power-cut tests from `docs/LONG_RUN_TEST.md` are open; the power-cut test is needed before step 5. Notion was not changed.
+Next step: the owner presses Update. Then plan step 2 (sections 4, 8 and 10) and wait for confirmation. The owner creates the Cloudflare account; if it asks for a payment card, stop.
+Open question: update Notion to the approved plan?
+
+---
+
 ## 2026-12-28, Stage 3 plan for pairing, the introducer and the offline alarm (commit 74564af)
 
 Done: `docs/PAIRING_AND_OFFLINE_ALARM_PLAN.md`, approved by the owner. It has seven steps that can each be released alone (section 10). No code was changed.
