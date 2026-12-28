@@ -122,7 +122,11 @@ def explain(error: Exception) -> str:
             return "Another server with the same key has taken over the connection."
         return "The connection was interrupted."
     if isinstance(error, ssl.SSLError):
-        return "The introducer has no valid certificate yet. After a new setup this can take a few minutes."
+        # Some routers answer in the introducer's place while there is no internet
+        return (
+            "There is no secure connection to the introducer. The internet connection at home may be down. "
+            "After a new setup this can also take a few minutes."
+        )
     if isinstance(error, (OSError, InvalidHandshake)):
         return "The introducer cannot be reached. The internet connection at home may be down."
     return f"Unexpected error ({type(error).__name__})."

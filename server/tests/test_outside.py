@@ -1,9 +1,12 @@
 """The outgoing connection to the introducer. A small stand-in on this computer plays the introducer."""
 import base64
 import importlib.util
+import datetime
 import json
 import logging
+import socket
 import sqlite3
+import ssl
 import threading
 import time
 from contextlib import closing
@@ -414,6 +417,73 @@ def test_a_refusal_is_explained(start, quick, stand_in, refusal, words):
     eventually(lambda: state(client) == "broken")
     assert words in client.get("/admin/outside").json()["reason"]
     assert len(introducer.proofs) == 1
+
+
+@pytest.fixture
+def false_answer(tmp_path):
+    """Answers with a certificate that nobody vouches for, like a router without internet. Keeps what it is told."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, WORKERS_HOST[:64])])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(WORKERS_HOST)]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    pem = tmp_path / "false-answer.pem"
+    pem.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        ) + certificate.public_bytes(serialization.Encoding.PEM)
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    listener = socket.create_server(("127.0.0.1", 0))
+    told = []
+
+    def answer():
+        while True:
+            try:
+                plain, _ = listener.accept()
+            except OSError:
+                return
+            plain.settimeout(5)
+            try:
+                with context.wrap_socket(plain, server_side=True) as secure:
+                    told.append(secure.recv(4096))
+            except OSError:
+                told.append(b"")
+
+    threading.Thread(target=answer, daemon=True).start()
+    yield listener.getsockname(), told
+    listener.close()
+
+
+@connects
+def test_a_false_certificate_is_refused_and_explained(start, quick, false_answer):
+    from websockets.sync import client as websockets_client
+
+    address, told = false_answer
+    real_connect = websockets_client.connect
+    quick.setattr(outside, "PAUSES_S", (60,))
+    # The name stays the one at Cloudflare, but the answer comes from this computer
+    quick.setattr(
+        websockets_client, "connect",
+        lambda uri, **options: real_connect(uri, sock=socket.create_connection(address), **options),
+    )
+    client = log_in(start())
+    set_up(client, WORKERS_HOST)
+    eventually(lambda: state(client) == "broken" and told)
+    reason = client.get("/admin/outside").json()["reason"]
+    assert "internet connection at home may be down" in reason and "new setup" in reason
+    # The signed time was not sent to the wrong place
+    assert told == [b""]
 
 
 @connects
