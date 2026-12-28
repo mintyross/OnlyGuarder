@@ -1,3 +1,19 @@
+## 2026-12-28, Stage 3 feasibility: alerts and video on mobile data (commit a169b85)
+
+Done: `experiments/push-test`, a separate Android app and a sender (`send.mjs`) for encrypted Web Push without a Firebase project; `experiments/webrtc-test`, a test player that carries a recording over WebRTC (`node run.mjs pc|public|phone 480p|720p|speed`). Nothing in `guard/`, `server/` or `viewer/` changed.
+Done: the plan, diagrams, costs, risks and test results are in Notion, "OnlyGuarder: Remote Access and Alerts" (`444863b5-a4da-8146-87b6-f1bee64c8365`).
+Verified, alerts: on the Poco (Android 13), locked on LTE, alerts arrived in about 1 s, 2 s after five more minutes and 1.2 s after an hour, with no battery exemption for the app. The 3 encryption tests pass, including the RFC 8291 example.
+Verified, video: Chrome on the Poco reached the PC over LTE directly through STUN in 0.4 to 0.5 s, with no relay. 720p with load-ahead played 11.5 of 12 s over one connection and 10.6 over four; without load-ahead it played 4 of 12 s. Each case was run once.
+Not verified: a whole night of sleep (the hour reached only light sleep), alerts sent from the home server, other phones and mobile networks, Android WebView, iPhone, real recordings, live video. The cause of the slow WebRTC speed (1.1 to 3.4 Mbit/s against 10 to 19 for a plain download) is not known.
+Decided by the owner: Web Push for phones and computers, delivered through Google, with Telegram as backup (2026-12-27); no Funnel or other public login page; the relay (TURN) stays off by default (2026-12-28).
+Proposed, not decided: WebRTC with paired devices as the official plan; one connection with load-ahead and a smaller copy of 720p and 1080p on mobile data; a mixed Kotlin and WebView viewer app; a cloud limits tab.
+Tooling: the old `com.google.iid.TOKEN_REQUEST` broadcast gets no answer; registration works through the Messenger connection in `GoogleMessaging.kt`. `experiments/push-test/build.sh` builds with a short Java folder outside AppData (`~/.jtmp`), because folders under AppData fail. The test key and test videos are in the ignored `data/` folders and exist only on the owner's Windows machine.
+Pending: login protection, then pairing, introducer and offline alarm, then the viewer app and computer page (order of work in the Notion page). Roadmap, Architecture and Open Decisions in Notion still describe the older plan. The 24-hour and power-cut tests from the entry below were not touched. `CLAUDE.md` still has uncommitted edits from before this session.
+Next step: write a login protection plan for the owner to review before changing code. In `server/app/main.py`, five wrong passwords lock the login for everyone for ten minutes (`MAX_FAILED_ATTEMPTS`, `failed_logins`) and the session cookie has no Secure flag. The plan needs a second factor, recovery after a lost phone, and a lockout that strangers cannot trigger for everyone.
+Open question: does Web Push replace ntfy, including the earlier wish for ntfy in the install script?
+
+---
+
 ## 2026-12-27, Stage 1 defects, v0.1.7 and Stage 2 server load (commit 1ba3cec)
 
 Done, Stage 1 (d41065c, released as v0.1.7): playback speed, zoom and position survive new motion and a page rebuild; the incidents of the day list has a fixed height and scrolls; live and event pictures from the Guard are turned like the footage; the update installer should open when the download ends while the app is on screen; `ci.yml` builds the Guard and runs its unit tests.
