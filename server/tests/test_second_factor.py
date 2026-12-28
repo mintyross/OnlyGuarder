@@ -453,16 +453,13 @@ def test_time_for_a_new_authenticator_without_a_code_is_short(app, secured, monk
     assert client.post("/me/second-factor/setup", json={"password": ADMIN}).status_code == 403
 
 
-def test_new_recovery_codes_need_password_and_code(secured):
-    path = "/me/second-factor/recovery-codes"
-    code = code_now(secured.secret)
-    assert secured.post(path, json={"password": ADMIN}).status_code == 403
-    assert secured.post(path, json={"password": "nope", "code": code}).status_code == 403
-    assert secured.post(path, json={"password": ADMIN, "code": wrong_code(secured.secret)}).status_code == 403
-    codes = secured.post(path, json={"password": ADMIN, "code": code}).json()["recovery_codes"]
+def test_new_recovery_codes_replace_the_old_ones(app, secured):
+    codes = secured.post("/me/second-factor/recovery-codes").json()["recovery_codes"]
     assert len(codes) == 10 and not set(codes) & set(secured.recovery_codes)
-    old = {"password": ADMIN, "code": secured.recovery_codes[0]}
-    assert secured.post(path, json=old).status_code == 403
+    client = TestClient(app)
+    login_token = first_step(client).json()["login_token"]
+    assert second_step(client, login_token, secured.recovery_codes[0]).status_code == 401
+    assert second_step(client, login_token, codes[0]).status_code == 200
 
 
 # Replacing, switching off and resetting

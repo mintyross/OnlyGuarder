@@ -133,6 +133,8 @@ Admins also need a 6-digit code from an authenticator app. Any standard app work
 
 From now on, the code is asked for on each new device, and then every 30 days. Viewers can do the same setup if they wish.
 
+**My security** is also where you change your password and see the devices that use your account. Sensitive changes ask for your password and a code again when the last check is older than ten minutes. A login lasts four hours and can be extended, but after 24 hours you have to log in again.
+
 ---
 
 ### 1.7 Remote access (development only)
@@ -359,7 +361,7 @@ All other devices that used this account have to log in again with the new passw
 <details>
 <summary><b>I lost the phone with my authenticator app</b></summary>
 
-Log in on another device with your password. When the code is asked for, choose **Use a recovery code** and type one of the codes you saved. The viewer then offers to set up a new authenticator. If the lost phone was unlocked, change your password too.
+Log in on another device with your password. When the code is asked for, choose **Use a recovery code** and type one of the codes you saved. The viewer then offers to set up a new authenticator. Next, open **Settings**, then **My security**, and remove the lost phone under **Your devices**. This signs it out at once. If the lost phone was unlocked, change your password there too.
 
 Without recovery codes, ask an admin to open **Settings**, then **Accounts and groups**, and choose **Reset second factor** in the menu of your account. If you are the only admin, follow the steps under *I forgot the admin password*.
 

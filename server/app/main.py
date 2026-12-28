@@ -55,6 +55,12 @@ TRUSTED_COOKIE = "onlyguarder_device"
 TRUSTED_DEVICE_TTL_S = 400 * 24 * 3600
 # Admin and viewer sessions last 4 hours, and a button in the panels extends them
 SESSION_TTL_S = 4 * 3600
+# However often it is extended, a session ends this long after the login
+SESSION_MAX_S = 24 * 3600
+# Sensitive account changes ask for the password, and a code, when the last check is older than this
+RECENT_CHECK_S = 10 * 60
+# The last use of a device is saved at most this often, so that watching does not write all the time
+DEVICE_USE_SAVED_EVERY_S = 5 * 60
 MIN_PASSWORD_LENGTH = 8
 # A code from the recovery command on the server lets an admin choose a new password
 RECOVERY_CODE_TTL_S = 15 * 60
@@ -341,6 +347,10 @@ class IdentityProof(BaseModel):
     code: Optional[str] = Field(default=None, max_length=64)
 
 
+class NewPassword(BaseModel):
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
+
+
 class SecondFactorCode(BaseModel):
     code: str = Field(min_length=1, max_length=64)
 
@@ -365,7 +375,7 @@ class UserCreate(BaseModel):
 
 class UserUpdate(BaseModel):
     username: Optional[str] = Field(default=None, min_length=1, max_length=40, pattern=USERNAME_PATTERN)
-    # A new password signs the user out everywhere
+    # A new password signs the user out everywhere, except in the session that sets it
     password: Optional[str] = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=200)
     is_admin: Optional[bool] = None
 
@@ -880,6 +890,26 @@ def validate_jpeg_upload(data: bytes, max_bytes: int, max_side: int, label: str)
         raise HTTPException(status_code=422, detail=f"{label} must be a JPEG image")
 
 
+def describe_browser(user_agent: str) -> Optional[str]:
+    """
+    A short name for the device list, such as "Chrome on Android". Only this name is stored. Browsers
+    also name the ones they are built on, so the order matters.
+    """
+    browsers = (
+        ("Edg", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser/", "Samsung Internet"), ("Firefox/", "Firefox"),
+        ("FxiOS/", "Firefox"), ("CriOS/", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari"),
+    )
+    systems = (
+        ("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"),
+        ("CrOS", "ChromeOS"), ("Macintosh", "Mac"), ("Linux", "Linux"),
+    )
+    browser = next((name for mark, name in browsers if mark in user_agent), None)
+    system = next((name for mark, name in systems if mark in user_agent), None)
+    if browser and system:
+        return f"{browser} on {system}"
+    return browser or system
+
+
 def create_app(
     data_dir: Optional[Path] = None,
     guard_tokens: Optional[dict] = None,
@@ -923,8 +953,12 @@ def create_app(
         },
         "sessions": {
             "user_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE",
-            # When the person last proved who they are. Sessions from an older version have no time here
+            # When the person last proved who they are. Sessions from an older version have no time here.
+            # It is 0 when the login needed only the password although the account has a second factor
             "verified_at": "REAL",
+            # Sessions from an older version have no login time, so they cannot be extended
+            "created_at": "REAL",
+            "trusted_device_id": "INTEGER",
             # How the browser is connected. Home is the only way so far
             "channel": "TEXT NOT NULL DEFAULT 'home'",
         },
@@ -935,8 +969,11 @@ def create_app(
             "totp_confirmed_at": "REAL",
             "totp_last_step": "INTEGER",
         },
-        # Until then this device needs only the password
-        "trusted_devices": {"code_valid_until": "REAL"},
+        "trusted_devices": {
+            # Until then this device needs only the password
+            "code_valid_until": "REAL",
+            "name": "TEXT",
+        },
     }
     for table, columns in migrations.items():
         existing = {row[1] for row in setup.execute(f"PRAGMA table_info({table})")}
@@ -991,12 +1028,16 @@ def create_app(
             return None
         with connect() as db:
             row = db.execute(
-                "SELECT u.id, u.username, u.is_admin, s.expires_at, u.totp_confirmed_at, s.verified_at FROM sessions s "
-                "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+                "SELECT u.id, u.username, u.is_admin, s.expires_at, u.totp_confirmed_at, s.verified_at, s.created_at, "
+                "s.trusted_device_id, d.last_used_at FROM sessions s JOIN users u ON u.id = s.user_id "
+                "LEFT JOIN trusted_devices d ON d.id = s.trusted_device_id WHERE s.token_hash = ?",
                 (hash_token(token),),
             ).fetchone()
-        if row is None or row[3] <= time.time():
+        now = time.time()
+        if row is None or row[3] <= now:
             return None
+        if row[8] is not None and now - row[8] >= DEVICE_USE_SAVED_EVERY_S:
+            save_device_use(row[7], now)
         return {
             "id": row[0],
             "username": row[1],
@@ -1004,7 +1045,19 @@ def create_app(
             "expires_at": row[3],
             "second_factor": row[4] is not None,
             "can_change": can_change(bool(row[2]), row[4] is not None, row[5] is not None),
+            "verified_at": row[5],
+            "device_id": row[7],
+            # The latest time this session can be extended to
+            "extend_limit": row[3] if row[6] is None else max(row[3], row[6] + SESSION_MAX_S),
         }
+
+    def save_device_use(device_id: int, now: float) -> None:
+        try:
+            with connect() as db:
+                db.execute("UPDATE trusted_devices SET last_used_at = ? WHERE id = ?", (now, device_id))
+        except sqlite3.OperationalError:
+            # A busy database must not stop the page. The next request tries again
+            pass
 
     def can_change(is_admin: bool, second_factor: bool, verified: bool) -> bool:
         """An admin without a second factor, or with a session that never asked for it, can only watch."""
@@ -1034,25 +1087,41 @@ def create_app(
             )
         return user
 
-    def start_session(response: Response, db: sqlite3.Connection, user_id: int) -> tuple[str, float]:
-        """Returns the hash the session is stored under and the time it ends."""
+    def require_recent_check(user: dict = Depends(require_session)) -> dict:
+        """Status 428 tells the viewer to ask for the password, and a code, and then to try again."""
+        # A clock that was set back gives a negative time, which is not a recent check
+        if user["verified_at"] is None or not 0 <= time.time() - user["verified_at"] < RECENT_CHECK_S:
+            raise HTTPException(status_code=428, detail="Confirm that it is you, and then try again.")
+        return user
+
+    def set_session_cookie(response: Response, token: str, max_age: int) -> None:
+        # No Secure flag, because the home LAN is served over plain HTTP.
+        response.set_cookie(
+            SESSION_COOKIE,
+            token,
+            max_age=max_age,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+
+    def start_session(
+        response: Response, db: sqlite3.Connection, user_id: int, device_id: int, fully_checked: bool = True
+    ) -> tuple[str, float]:
+        """
+        Returns the hash the session is stored under and the time it ends. A login is not fully checked
+        when the account has a second factor and the device was remembered, so no code was asked for.
+        """
         token = secrets.token_urlsafe(32)
         now = time.time()
         expires_at = now + SESSION_TTL_S
         db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
         db.execute(
-            "INSERT INTO sessions (token_hash, expires_at, user_id, verified_at, channel) VALUES (?, ?, ?, ?, 'home')",
-            (hash_token(token), expires_at, user_id, now),
+            "INSERT INTO sessions (token_hash, expires_at, user_id, verified_at, created_at, trusted_device_id, channel) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'home')",
+            (hash_token(token), expires_at, user_id, now if fully_checked else 0, now, device_id),
         )
-        # No Secure flag, because the home LAN is served over plain HTTP.
-        response.set_cookie(
-            SESSION_COOKIE,
-            token,
-            max_age=SESSION_TTL_S,
-            httponly=True,
-            samesite="strict",
-            path="/",
-        )
+        set_session_cookie(response, token, SESSION_TTL_S)
         return hash_token(token), expires_at
 
     def find_trusted_device(db: sqlite3.Connection, request: Request, user_id: Optional[int]) -> Optional[int]:
@@ -1067,11 +1136,11 @@ def create_app(
 
     def trust_device(
         request: Request, response: Response, db: sqlite3.Connection, user_id: int, code_entered: bool = False
-    ) -> None:
+    ) -> int:
         """
         Marks the browser as trusted for this account after a complete login. The mark does not log
         anyone in. It gives the browser its own limit for wrong passwords, and after a code it lets
-        the browser log in with only the password for 30 days.
+        the browser log in with only the password for 30 days. Returns the id of the device.
         """
         now = time.time()
         db.execute("DELETE FROM trusted_devices WHERE last_used_at <= ?", (now - TRUSTED_DEVICE_TTL_S,))
@@ -1082,10 +1151,14 @@ def create_app(
         ).fetchone() is None:
             token = secrets.token_urlsafe(32)
         db.execute(
-            "INSERT INTO trusted_devices (user_id, token_hash, created_at, last_used_at, code_valid_until) "
-            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(token_hash, user_id) DO UPDATE SET last_used_at = excluded.last_used_at, "
-            "code_valid_until = COALESCE(excluded.code_valid_until, code_valid_until)",
-            (user_id, hash_token(token), now, now, now + CODE_REMEMBERED_S if code_entered else None),
+            "INSERT INTO trusted_devices (user_id, token_hash, created_at, last_used_at, code_valid_until, name) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(token_hash, user_id) DO UPDATE SET last_used_at = excluded.last_used_at, "
+            "code_valid_until = COALESCE(excluded.code_valid_until, code_valid_until), "
+            "name = COALESCE(excluded.name, name)",
+            (
+                user_id, hash_token(token), now, now, now + CODE_REMEMBERED_S if code_entered else None,
+                describe_browser(request.headers.get("user-agent", "")),
+            ),
         )
         # No Secure flag, for the same reason as the session cookie
         response.set_cookie(
@@ -1096,6 +1169,9 @@ def create_app(
             samesite="strict",
             path="/",
         )
+        return db.execute(
+            "SELECT id FROM trusted_devices WHERE token_hash = ? AND user_id = ?", (hash_token(token), user_id)
+        ).fetchone()[0]
 
     def reserve_login_attempt(name_hash: str, device_id: int, has_account: bool) -> tuple[float, Optional[float]]:
         """
@@ -1251,6 +1327,18 @@ def create_app(
         )
         db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
         db.execute("UPDATE trusted_devices SET code_valid_until = NULL WHERE user_id = ?", (user_id,))
+
+    def set_password(db: sqlite3.Connection, request: Request, user_id: int, password_hash: str) -> None:
+        """
+        Whoever knew the old password loses access: the other sessions of the account end and its other
+        devices lose their trust. The session and the browser the change is made on keep theirs.
+        """
+        db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id))
+        db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", (user_id, session_key_of(request)))
+        db.execute(
+            "DELETE FROM trusted_devices WHERE user_id = ? AND id IS NOT ?",
+            (user_id, find_trusted_device(db, request, user_id)),
+        )
 
     def drop_expired(entries: dict, now: float) -> None:
         for key in [key for key, entry in entries.items() if entry["ends"] <= now]:
@@ -1509,7 +1597,7 @@ def create_app(
         return FileResponse(ADMIN_PAGE, media_type="text/html")
 
     def describe_session(user: dict) -> dict:
-        return {key: user[key] for key in ("username", "is_admin", "expires_at", "second_factor", "can_change")}
+        return {key: user[key] for key in ("username", "is_admin", "expires_at", "extend_limit", "second_factor", "can_change")}
 
     def describe_login(username: str, is_admin: bool, expires_at: float, second_factor: bool) -> dict:
         return {
@@ -1517,6 +1605,7 @@ def create_app(
             "username": username,
             "is_admin": is_admin,
             "expires_at": expires_at,
+            "extend_limit": expires_at - SESSION_TTL_S + SESSION_MAX_S,
             "second_factor": second_factor,
             "can_change": can_change(is_admin, second_factor, verified=True),
         }
@@ -1530,7 +1619,7 @@ def create_app(
             "configured": configured,
             "logged_in": user is not None,
             **(describe_session(user) if user else {"username": None, "is_admin": False, "expires_at": None,
-                                                  "second_factor": False, "can_change": False}),
+                                                  "extend_limit": None, "second_factor": False, "can_change": False}),
         }
 
     @app.post("/admin/setup")
@@ -1549,8 +1638,8 @@ def create_app(
                 )
             except sqlite3.IntegrityError:
                 raise HTTPException(status_code=409, detail="that username already exists")
-            _, expires_at = start_session(response, db, cursor.lastrowid)
-            trust_device(request, response, db, cursor.lastrowid)
+            user_id = cursor.lastrowid
+            _, expires_at = start_session(response, db, user_id, trust_device(request, response, db, user_id))
         setup_state["code"] = None
         app.state.setup_code = None
         return describe_login(body.username, True, expires_at, second_factor=False)
@@ -1589,8 +1678,10 @@ def create_app(
             return {"code_required": True, "login_token": login_token}
         with connect() as db:
             clear_login_attempts(db, attempt_key)
-            _, expires_at = start_session(response, db, user_id)
-            trust_device(request, response, db, user_id)
+            device_id = trust_device(request, response, db, user_id)
+            _, expires_at = start_session(
+                response, db, user_id, device_id, fully_checked=second_factor_since is None
+            )
         return describe_login(username, bool(is_admin), expires_at, second_factor_since is not None)
 
     @app.post("/login/code")
@@ -1618,8 +1709,8 @@ def create_app(
                 kind = use_code(db, user_id, body.code)
             if kind is not None:
                 clear_login_attempts(db, attempt_key)
-                session_key, expires_at = start_session(response, db, user_id)
-                trust_device(request, response, db, user_id, code_entered=True)
+                device_id = trust_device(request, response, db, user_id, code_entered=True)
+                session_key, expires_at = start_session(response, db, user_id, device_id)
                 codes_left = recovery_codes_left(db, user_id)
         if row is None:
             # The password or the second factor was changed in the meantime
@@ -1667,8 +1758,7 @@ def create_app(
             db.execute("DELETE FROM trusted_devices WHERE user_id = ?", (user_id,))
             remove_second_factor(db, user_id)
             db.execute("DELETE FROM login_attempts WHERE name_hash = ?", (hash_token(username.lower()),))
-            _, expires_at = start_session(response, db, user_id)
-            trust_device(request, response, db, user_id)
+            _, expires_at = start_session(response, db, user_id, trust_device(request, response, db, user_id))
         log.warning("The admin account %s got a new password with a code from the recovery command.", username)
         return describe_login(username, True, expires_at, second_factor=False)
 
@@ -1685,23 +1775,19 @@ def create_app(
     @app.post("/session/extend")
     def extend_session(request: Request, response: Response, user: dict = Depends(require_session)):
         token = request.cookies.get(SESSION_COOKIE)
-        expires_at = time.time() + SESSION_TTL_S
+        now = time.time()
+        expires_at = min(now + SESSION_TTL_S, user["extend_limit"])
+        if expires_at <= user["expires_at"]:
+            raise HTTPException(status_code=409, detail="This login cannot be extended any more. Log in again.")
         with connect() as db:
             db.execute(
                 "UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
                 (expires_at, hash_token(token)),
             )
-        response.set_cookie(
-            SESSION_COOKIE,
-            token,
-            max_age=SESSION_TTL_S,
-            httponly=True,
-            samesite="strict",
-            path="/",
-        )
-        return {"expires_at": expires_at, "session_seconds": SESSION_TTL_S}
+        set_session_cookie(response, token, math.ceil(expires_at - now))
+        return {"expires_at": expires_at, "extend_limit": user["extend_limit"], "session_seconds": SESSION_TTL_S}
 
-    # The second factor of the person who is logged in
+    # The account of the person who is logged in: recent check, password, devices and second factor
 
     def session_key_of(request: Request) -> str:
         return hash_token(request.cookies.get(SESSION_COOKIE, ""))
@@ -1733,6 +1819,76 @@ def create_app(
         if not accepted:
             note_wrong_code(attempt_key, user["username"])
             raise HTTPException(status_code=403, detail=wrong_code_text(time.time()))
+
+    @app.post("/me/check")
+    def check_again(body: IdentityProof, request: Request, user: dict = Depends(require_session)):
+        """Allows sensitive changes in this session for the next ten minutes."""
+        prove_identity(request, user, body, needs_code=user["second_factor"])
+        with connect() as db:
+            kept = db.execute(
+                "UPDATE sessions SET verified_at = ? WHERE token_hash = ?", (time.time(), session_key_of(request))
+            )
+            if kept.rowcount == 0:
+                raise HTTPException(status_code=401, detail="log in to continue")
+        return {"ok": True}
+
+    @app.put("/me/password")
+    def change_own_password(body: NewPassword, request: Request, user: dict = Depends(require_recent_check)):
+        password_hash = hash_password(body.password)
+        with connect() as db:
+            set_password(db, request, user["id"], password_hash)
+        return {"ok": True}
+
+    def current_device(db: sqlite3.Connection, request: Request, user: dict) -> Optional[int]:
+        """Sessions from an older version do not know their device, so the browser's own mark is used."""
+        return user["device_id"] or find_trusted_device(db, request, user["id"])
+
+    @app.get("/me/devices")
+    def list_own_devices(request: Request, user: dict = Depends(require_session)):
+        now = time.time()
+        with connect() as db:
+            here = current_device(db, request, user)
+            rows = db.execute(
+                "SELECT d.id, d.name, d.created_at, d.last_used_at, EXISTS (SELECT 1 FROM sessions s "
+                "WHERE s.trusted_device_id = d.id AND s.expires_at > ?) FROM trusted_devices d "
+                "WHERE d.user_id = ? AND d.last_used_at > ? ORDER BY d.id IS ? DESC, d.last_used_at DESC",
+                (now, user["id"], now - TRUSTED_DEVICE_TTL_S, here),
+            ).fetchall()
+        return [
+            {
+                "id": row[0],
+                "name": row[1],
+                "first_used_at": row[2],
+                "last_used_at": row[3],
+                "logged_in": bool(row[4]) or row[0] == here,
+                "current": row[0] == here,
+            }
+            for row in rows
+        ]
+
+    @app.delete("/me/devices/{device_id}")
+    def remove_own_device(
+        device_id: int, request: Request, response: Response, user: dict = Depends(require_recent_check)
+    ):
+        session_key = session_key_of(request)
+        with connect() as db:
+            is_current = device_id == current_device(db, request, user)
+            removed = db.execute(
+                "DELETE FROM trusted_devices WHERE id = ? AND user_id = ?", (device_id, user["id"])
+            )
+            if removed.rowcount == 0:
+                raise HTTPException(status_code=404, detail="unknown device")
+            # A session without a known device could belong to the removed one, so it ends too
+            db.execute(
+                "DELETE FROM sessions WHERE user_id = ? AND token_hash != ? "
+                "AND (trusted_device_id = ? OR trusted_device_id IS NULL)",
+                (user["id"], session_key, device_id),
+            )
+            if is_current:
+                db.execute("DELETE FROM sessions WHERE token_hash = ?", (session_key,))
+        if is_current:
+            response.delete_cookie(SESSION_COOKIE, path="/")
+        return {"removed": device_id, "logged_out": is_current}
 
     @app.get("/me/second-factor")
     def get_second_factor(request: Request, user: dict = Depends(require_session)):
@@ -1794,14 +1950,14 @@ def create_app(
             codes = replace_recovery_codes(db, user["id"])
             # The other sessions never asked for this second factor, so they end
             db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", (user["id"], session_key))
-            trust_device(request, response, db, user["id"], code_entered=True)
+            device_id = trust_device(request, response, db, user["id"], code_entered=True)
+            db.execute("UPDATE sessions SET trusted_device_id = ? WHERE token_hash = ?", (device_id, session_key))
         return {"recovery_codes": codes}
 
     @app.post("/me/second-factor/recovery-codes")
-    def renew_recovery_codes(body: IdentityProof, request: Request, user: dict = Depends(require_session)):
+    def renew_recovery_codes(user: dict = Depends(require_recent_check)):
         if not user["second_factor"]:
             raise HTTPException(status_code=409, detail="Set up the second factor first.")
-        prove_identity(request, user, body, needs_code=True)
         with connect() as db:
             return {"recovery_codes": replace_recovery_codes(db, user["id"])}
 
@@ -2120,7 +2276,7 @@ def create_app(
         with connect() as db:
             return user_rows(db)
 
-    @app.post("/admin/users", dependencies=[Depends(require_admin)])
+    @app.post("/admin/users", dependencies=[Depends(require_admin), Depends(require_recent_check)])
     def create_user(body: UserCreate):
         with connect() as db:
             try:
@@ -2132,7 +2288,7 @@ def create_app(
                 raise HTTPException(status_code=409, detail="that username already exists")
             return {"id": cursor.lastrowid, "username": body.username, "is_admin": body.is_admin}
 
-    @app.put("/admin/users/{user_id}", dependencies=[Depends(require_admin)])
+    @app.put("/admin/users/{user_id}", dependencies=[Depends(require_admin), Depends(require_recent_check)])
     def update_user(user_id: int, body: UserUpdate, request: Request):
         with connect() as db:
             row = db.execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -2148,19 +2304,10 @@ def create_app(
             except sqlite3.IntegrityError:
                 raise HTTPException(status_code=409, detail="that username already exists")
             if body.password is not None:
-                db.execute(
-                    "UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(body.password), user_id)
-                )
-                # A new password signs the user out everywhere, so the old one cannot keep a session
-                db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
-                # Other devices lose their trust too. The browser the change is made on keeps it
-                db.execute(
-                    "DELETE FROM trusted_devices WHERE user_id = ? AND id IS NOT ?",
-                    (user_id, find_trusted_device(db, request, user_id)),
-                )
+                set_password(db, request, user_id, hash_password(body.password))
             return user_rows(db, "WHERE id = ?", (user_id,))[0]
 
-    @app.delete("/admin/users/{user_id}", dependencies=[Depends(require_admin)])
+    @app.delete("/admin/users/{user_id}", dependencies=[Depends(require_admin), Depends(require_recent_check)])
     def delete_user(user_id: int):
         with connect() as db:
             row = db.execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -2171,7 +2318,7 @@ def create_app(
             db.execute("DELETE FROM users WHERE id = ?", (user_id,))
         return {"removed": user_id}
 
-    @app.delete("/admin/users/{user_id}/second-factor")
+    @app.delete("/admin/users/{user_id}/second-factor", dependencies=[Depends(require_admin), Depends(require_recent_check)])
     def reset_second_factor(user_id: int, admin: dict = Depends(require_admin)):
         """For someone who lost their phone and recovery codes. Their password stays the same."""
         if user_id == admin["id"]:

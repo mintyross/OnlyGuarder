@@ -525,6 +525,7 @@ const statusLine = $("status");
 
 let me = null;               // { username, is_admin, second_factor, can_change } once logged in
 let sessionEndsAt = 0;       // milliseconds
+let sessionLimitAt = 0;      // milliseconds, the session cannot be extended beyond this
 let layout = null;
 let layoutKey = "";
 let lastMotionKey = "";
@@ -610,6 +611,17 @@ async function api(method, path, body) {
     throw failure;
   }
   return data;
+}
+
+// For sensitive account changes: the server answers 428 when the last check of the person is too old
+async function apiWithCheck(method, path, body) {
+  try {
+    return await api(method, path, body);
+  } catch (error) {
+    if (error.status !== 428) throw error;
+  }
+  if (!(await confirmIdentity())) throw new Error("Nothing was changed.");
+  return api(method, path, body);
 }
 
 function isAdmin() {
@@ -2630,12 +2642,13 @@ function submitOnEnter(node, panel) {
   });
 }
 
-function proofDialog({ title, text, needsCode, confirmLabel, danger = false, onProof }) {
+function proofDialog({ title, text, needsCode, confirmLabel, danger = false, onProof, onClose }) {
   const fields = proofFields(needsCode);
   fields.box.prepend(el("p", "settings-help", text));
   const dialog = settingsDialog({
     title,
     body: fields.box,
+    onClose,
     actions: [
       { label: "Cancel", className: "secondary", action: (d) => d.close() },
       {
@@ -2652,6 +2665,68 @@ function proofDialog({ title, text, needsCode, confirmLabel, danger = false, onP
   });
   submitOnEnter(fields.box, dialog.panel);
   return dialog;
+}
+
+// Resolves to true after the right password and code, and to false when the dialog is closed
+async function confirmIdentity() {
+  const state = await api("GET", "/me/second-factor");
+  return new Promise((resolve) => {
+    let passed = false;
+    proofDialog({
+      title: "Confirm that it is you",
+      text: "This change needs a recent check. After it, you are not asked again for ten minutes.",
+      needsCode: state.enabled,
+      confirmLabel: "Confirm",
+      onProof: async (proof, dialog) => {
+        await api("POST", "/me/check", proof);
+        passed = true;
+        dialog.close();
+      },
+      onClose: () => resolve(passed),
+    });
+  });
+}
+
+function ownPasswordDialog(onDone) {
+  const field = (id, label) => {
+    const input = el("input");
+    input.id = id;
+    input.type = "password";
+    input.autocomplete = "new-password";
+    input.maxLength = 200;
+    const caption = el("label", "settings-label", label);
+    caption.htmlFor = id;
+    const row = el("div", "proof-field");
+    row.append(caption, input);
+    return { row, input };
+  };
+  const first = field("own-password", "New password, at least 8 characters");
+  const second = field("own-password-again", "New password again");
+  const body = el("div", "settings-dialog-body");
+  body.append(
+    el("p", "settings-help", "Your other devices are signed out and are no longer trusted. You stay logged in here."),
+    first.row,
+    second.row,
+  );
+  const dialog = settingsDialog({
+    title: "Change your password",
+    body,
+    actions: [
+      { label: "Cancel", className: "secondary", action: (d) => d.close() },
+      {
+        label: "Change password",
+        className: "primary",
+        action: async (d) => {
+          if (first.input.value.length < 8) { d.error("The password must be at least 8 characters."); return; }
+          if (first.input.value !== second.input.value) { d.error("The two passwords are not the same."); return; }
+          await apiWithCheck("PUT", "/me/password", { password: first.input.value });
+          d.close();
+          await onDone();
+        },
+      },
+    ],
+  });
+  submitOnEnter(body, dialog.panel);
 }
 
 function showRecoveryCodes(dialog, codes, onDone) {
@@ -2785,8 +2860,8 @@ const SETTINGS_SECTION_INFO = {
   },
   security: {
     label: "My security",
-    summary: "Second factor and recovery codes",
-    description: "Protect your own account with an authenticator app.",
+    summary: "Password, second factor and devices",
+    description: "Protect your own account and see which devices you use.",
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
   },
   server: {
@@ -2871,7 +2946,7 @@ function settingsWithBusy(btn, action) {
   });
 }
 
-function settingsDialog({ title, body, actions = [] }) {
+function settingsDialog({ title, body, actions = [], onClose }) {
   const previous = document.activeElement;
   const backdrop = el("div", "settings-backdrop");
   const panel = el("section", "settings-dialog");
@@ -2904,6 +2979,7 @@ function settingsDialog({ title, body, actions = [] }) {
       document.removeEventListener("keydown", onKey, true);
       backdrop.remove();
       if (previous && previous.isConnected) previous.focus();
+      if (onClose) onClose();
     },
     error(text) {
       errorLine.textContent = text || "";
@@ -4272,7 +4348,9 @@ function renderSettings(section) {
       meta: [`Role: ${user.is_admin ? "Admin" : "Viewer"}`, `Second factor: ${user.second_factor ? "On" : "Off"}`, `Groups: ${user.groups.map((g) => g.name).join(", ") || "None"}`],
       menu: [
         { label: "Edit account", action: () => editAccountDialog(user, reload, say) },
-        { label: "New password", action: () => passwordDialog(user, reload, say) },
+        { label: "New password", action: () => (user.username === me.username
+          ? ownPasswordDialog(() => reload("Your password was changed."))
+          : passwordDialog(user, reload, say)) },
         ...(user.second_factor && user.username !== me.username ? [{
           label: "Reset second factor",
           action: () => settingsConfirm({
@@ -4280,7 +4358,7 @@ function renderSettings(section) {
             message: `Use this when ${user.username} lost the authenticator and the recovery codes. Until a new setup, the password alone is enough to log in.${user.is_admin ? " This admin can only watch until then." : ""}`,
             confirmLabel: "Reset second factor",
             onConfirm: async () => {
-              try { await api("DELETE", `/admin/users/${user.id}/second-factor`); await reload(`The second factor of "${user.username}" was reset.`); } catch (error) { say(error.message); }
+              try { await apiWithCheck("DELETE", `/admin/users/${user.id}/second-factor`); await reload(`The second factor of "${user.username}" was reset.`); } catch (error) { say(error.message); }
             },
           }),
         }] : []),
@@ -4292,7 +4370,7 @@ function renderSettings(section) {
             message: `The account "${user.username}" will be deleted, its sessions ended and its group memberships removed.`,
             confirmLabel: "Delete account",
             onConfirm: async () => {
-              try { await api("DELETE", `/admin/users/${user.id}`); await reload(`Account "${user.username}" deleted.`); } catch (error) { say(error.message); }
+              try { await apiWithCheck("DELETE", `/admin/users/${user.id}`); await reload(`Account "${user.username}" deleted.`); } catch (error) { say(error.message); }
             },
           }),
         },
@@ -4330,7 +4408,7 @@ function renderSettings(section) {
               if (!name) { d.error("Enter a username."); return; }
               if (password.value.length < 8) { d.error("The password must be at least 8 characters."); return; }
               try {
-                await api("POST", "/admin/users", { username: name, password: password.value, is_admin: role.value() === "admin" });
+                await apiWithCheck("POST", "/admin/users", { username: name, password: password.value, is_admin: role.value() === "admin" });
                 d.close();
                 await reload(`Account "${name}" added.`);
               } catch (error) { d.error(error.message); }
@@ -4418,7 +4496,7 @@ function renderSettings(section) {
           className: "primary",
           action: async (d) => {
             try {
-              await api("PUT", `/admin/users/${user.id}`, { is_admin: role.value() === "admin" });
+              await apiWithCheck("PUT", `/admin/users/${user.id}`, { is_admin: role.value() === "admin" });
               d.close();
               await reload("Saved.");
             } catch (error) {
@@ -4460,7 +4538,7 @@ function renderSettings(section) {
               return;
             }
             try {
-              await api("PUT", `/admin/users/${user.id}`, { password: password.value });
+              await apiWithCheck("PUT", `/admin/users/${user.id}`, { password: password.value });
               const reveal = el("div", "settings-password-panel");
               reveal.append(
                 el("p", "settings-help", `New password for ${user.username}:`),
@@ -4545,7 +4623,7 @@ function renderSettings(section) {
   // ------ My security ------
 
   async function settingsSecurity(box, say, token) {
-    const state = await api("GET", "/me/second-factor");
+    const [state, devices] = await Promise.all([api("GET", "/me/second-factor"), api("GET", "/me/devices")]);
     if (token !== renderToken) return;
     box.textContent = "";
     box.append(settingsHeading(SETTINGS_SECTION_INFO.security));
@@ -4554,6 +4632,14 @@ function renderSettings(section) {
       await settingsSecurity(box, say, token);
       if (text) say(text, true);
     };
+
+    const password = settingsGroup("Password");
+    password.append(
+      el("p", "settings-help", "A new password signs out your other devices."),
+      el("div", "row", button("Change password", "secondary",
+        () => ownPasswordDialog(() => reload("Your password was changed. Your other devices were signed out.")))),
+    );
+    box.append(password);
 
     const factor = settingsGroup("Second factor");
     const status = el("div", "settings-status-top");
@@ -4590,22 +4676,59 @@ function renderSettings(section) {
     factor.append(row);
     box.append(factor);
 
-    if (!state.enabled) return;
-    const recovery = settingsGroup("Recovery codes");
-    recovery.append(
-      el("p", "settings-help", `${state.recovery_codes_left} of 10 codes are unused. Each one works once, in place of the code from your app.`),
-      el("div", "row", button("Make new codes", "secondary", () => proofDialog({
-        title: "Make new recovery codes",
-        text: "Your old recovery codes stop working.",
-        needsCode: true,
-        confirmLabel: "Make new codes",
-        onProof: async (proof, dialog) => {
-          const reply = await api("POST", "/me/second-factor/recovery-codes", proof);
-          showRecoveryCodes(dialog, reply.recovery_codes, () => reload());
+    if (state.enabled) {
+      const recovery = settingsGroup("Recovery codes");
+      recovery.append(
+        el("p", "settings-help", `${state.recovery_codes_left} of 10 codes are unused. Each one works once, in place of the code from your app.`),
+        el("div", "row", button("Make new codes", "secondary", () => settingsDialog({
+          title: "Make new recovery codes?",
+          body: el("p", "settings-help", "Your old recovery codes stop working."),
+          actions: [
+            { label: "Cancel", className: "secondary", action: (d) => d.close() },
+            {
+              label: "Make new codes",
+              className: "primary",
+              action: async (d) => {
+                const reply = await apiWithCheck("POST", "/me/second-factor/recovery-codes");
+                showRecoveryCodes(d, reply.recovery_codes, () => reload());
+              },
+            },
+          ],
+        }))),
+      );
+      box.append(recovery);
+    }
+
+    const trusted = settingsGroup("Your devices");
+    trusted.append(el("p", "settings-help", "Browsers that have logged in to your account. If you lost a device or do not know it, remove it."));
+    const cards = el("div", "settings-cards");
+    for (const device of devices) {
+      const name = device.name || "Unknown device";
+      const card = el("article", "settings-card");
+      const main = el("div", "settings-card-main");
+      main.append(
+        el("div", "settings-card-title", device.current ? `${name} (this device)` : name),
+        el("div", "settings-card-meta", device.current ? "In use now" : `Last used ${timeText(device.last_used_at)}`),
+        el("div", "settings-card-meta", `First login ${timeText(device.first_used_at)}${device.logged_in ? "" : " · Logged out"}`),
+      );
+      const remove = button("Remove", "danger small", () => settingsConfirm({
+        title: `Remove "${name}"?`,
+        message: device.current
+          ? "This is the device you are using. You will be logged out here, and the next login counts as a new device."
+          : "It is signed out at once, and its next login counts as a new device. If the device was lost while unlocked, change your password too.",
+        confirmLabel: "Remove",
+        onConfirm: async () => {
+          const reply = await apiWithCheck("DELETE", `/me/devices/${device.id}`);
+          if (reply.logged_out) showLogin("This device was removed. Log in again to use it.");
+          else await reload(`"${name}" was removed.`);
         },
-      }))),
-    );
-    box.append(recovery);
+      }));
+      remove.setAttribute("aria-label", `Remove ${name}`);
+      card.append(main, remove);
+      cards.append(card);
+    }
+    trusted.append(cards);
+    box.append(trusted);
   }
 
   // ------ Server ------
@@ -4834,6 +4957,7 @@ function clearSignedInPage() {
 async function enterViewer(reply) {
   me = { username: reply.username, is_admin: reply.is_admin, second_factor: reply.second_factor, can_change: reply.can_change };
   sessionEndsAt = reply.expires_at * 1000;
+  sessionLimitAt = reply.extend_limit * 1000;
   showSession();
   await loadLayout(true);
   if (!location.hash) location.hash = "#/dashboard";
@@ -5014,7 +5138,9 @@ function updateSessionText() {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   const text = hours ? `${hours} h ${rest} min left` : `${rest} min left`;
-  $("session-text").textContent = `${me.username} · ${text}`;
+  const canExtend = sessionLimitAt > sessionEndsAt;
+  $("extend").hidden = !canExtend;
+  $("session-text").textContent = `${me.username} · ${text}${canExtend ? "" : ". Then log in again."}`;
   // The extend prompt pops up only when the session is close to its end
   $("session").hidden = left > SESSION_PROMPT_MS;
 }
@@ -5077,11 +5203,12 @@ $("extend").addEventListener("click", async () => {
   try {
     const reply = await api("POST", "/session/extend");
     sessionEndsAt = reply.expires_at * 1000;
+    sessionLimitAt = reply.extend_limit * 1000;
     updateSessionText();
     setStatus("Session extended.");
   } catch (error) {
     setStatus(error.message, true);
-    showLogin("Your session ended. Log in again.");
+    if (error.status === 401) showLogin("Your session ended. Log in again.");
   }
 });
 
@@ -5096,6 +5223,7 @@ async function start() {
     if (status.logged_in) {
       me = { username: status.username, is_admin: status.is_admin, second_factor: status.second_factor, can_change: status.can_change };
       sessionEndsAt = status.expires_at * 1000;
+      sessionLimitAt = status.extend_limit * 1000;
       showSession();
       if (!location.hash) location.hash = "#/dashboard";
       await loadLayout(true);
