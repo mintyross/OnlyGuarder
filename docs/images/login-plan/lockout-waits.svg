@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 400" width="900" height="400" role="img" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif"><title>How the wait grows after wrong passwords</title><desc>Tries 1 to 5 have no wait. Then 30 seconds, 1, 2, 4, 8 and at most 15 minutes.</desc>
+<rect x="1" y="1" width="898" height="398" rx="14" fill="#ffffff" stroke="#cbd2d9" stroke-width="1.5"/>
+<text x="32" y="44.0" font-size="22" fill="#1f2933" font-weight="700" text-anchor="start">How the wait grows after wrong passwords</text>
+<text x="32" y="70.0" font-size="15" fill="#52606d" font-weight="400" text-anchor="start">The same steps apply to every limit, for unknown and trusted devices.</text>
+<rect x="40" y="270" width="230" height="60" rx="6" fill="#e6f6ec" stroke="#1b7f4b" stroke-width="1.5"/>
+<text x="155" y="305.0" font-size="17" fill="#1b7f4b" font-weight="700" text-anchor="middle">No wait</text>
+<text x="155" y="354.0" font-size="15" fill="#1f2933" font-weight="400" text-anchor="middle">Tries 1 to 5</text>
+<rect x="300" y="323.25" width="70" height="6.75" rx="3" fill="#f0a36b" stroke="#b44d12" stroke-width="1.5"/>
+<text x="335" y="313.2" font-size="16" fill="#b44d12" font-weight="700" text-anchor="middle">30 s</text>
+<text x="335" y="354.0" font-size="15" fill="#1f2933" font-weight="400" text-anchor="middle">6th</text>
+<rect x="395" y="316.5" width="70" height="13.5" rx="3" fill="#f0a36b" stroke="#b44d12" stroke-width="1.5"/>
+<text x="430" y="306.5" font-size="16" fill="#b44d12" font-weight="700" text-anchor="middle">1 min</text>
+<text x="430" y="354.0" font-size="15" fill="#1f2933" font-weight="400" text-anchor="middle">7th</text>
+<rect x="490" y="303.0" width="70" height="27.0" rx="3" fill="#f0a36b" stroke="#b44d12" stroke-width="1.5"/>
+<text x="525" y="293.0" font-size="16" fill="#b44d12" font-weight="700" text-anchor="middle">2 min</text>
+<text x="525" y="354.0" font-size="15" fill="#1f2933" font-weight="400" text-anchor="middle">8th</text>
+<rect x="585" y="276.0" width="70" height="54.0" rx="3" fill="#f0a36b" stroke="#b44d12" stroke-width="1.5"/>
+<text x="620" y="266.0" font-size="16" fill="#b44d12" font-weight="700" text-anchor="middle">4 min</text>
+<text x="620" y="354.0" font-size="15" fill="#1f2933" font-weight="400" text-anchor="middle">9th</text>
+<rect x="680" y="222.0" width="70" height="108.0" rx="3" fill="#f0a36b" stroke="#b44d12" stroke-width="1.5"/>
+<text x="715" y="212.0" font-size="16" fill="#b44d12" font-weight="700" text-anchor="middle">8 min</text>
+<text x="715" y="354.0" font-size="15" fill="#1f2933" font-weight="400" text-anchor="middle">10th</text>
+<rect x="775" y="127.5" width="70" height="202.5" rx="3" fill="#f0a36b" stroke="#b44d12" stroke-width="1.5"/>
+<text x="810" y="117.5" font-size="16" fill="#b44d12" font-weight="700" text-anchor="middle">15 min</text>
+<text x="810" y="354.0" font-size="15" fill="#1f2933" font-weight="400" text-anchor="middle">11th and later</text>
+<line x1="32" y1="330" x2="868" y2="330" stroke="#1f2933" stroke-width="1.5"/>
+<text x="32" y="382.0" font-size="15" fill="#52606d" font-weight="400" text-anchor="start">Wrong tries in a row. A complete login or a day without mistakes starts again from zero.</text>
+</svg>

@@ -35,12 +35,27 @@ log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
 PAIRING_TTL_S = 600
-MAX_FAILED_ATTEMPTS = 5
-LOCKOUT_WINDOW_S = 600
+# The first wrong passwords cost nothing. Each further one starts the next wait, and the last wait repeats
+FREE_LOGIN_ATTEMPTS = 5
+LOGIN_WAITS_S = (30, 60, 120, 240, 480, 900)
+# A day without mistakes clears the count
+LOGIN_ATTEMPTS_KEPT_S = 24 * 3600
+# Names without an account are counted too, so an answer does not reveal which names exist
+MAX_UNKNOWN_NAMES = 1000
+# Password checks for unknown devices that may run at once. Trusted devices have a slot of their own
+UNKNOWN_DEVICE_CHECKS = 2
+# Wrong tries for one pairing code, from one network address and from all of them
+MAX_PAIRING_ATTEMPTS_PER_ADDRESS = 5
+MAX_PAIRING_ATTEMPTS_PER_CODE = 20
 SESSION_COOKIE = "onlyguarder_session"
+TRUSTED_COOKIE = "onlyguarder_device"
+# Browsers keep a cookie for at most 400 days
+TRUSTED_DEVICE_TTL_S = 400 * 24 * 3600
 # Admin and viewer sessions last 4 hours, and a button in the panels extends them
 SESSION_TTL_S = 4 * 3600
 MIN_PASSWORD_LENGTH = 8
+# A code from the recovery command on the server lets an admin choose a new password
+RECOVERY_CODE_TTL_S = 15 * 60
 PBKDF2_ITERATIONS = 200_000
 DEFAULT_ALERT_SCORE = 0.5
 # Detections are joined only when their clips would touch, because each clip adds a second on both sides
@@ -138,6 +153,12 @@ CREATE TABLE IF NOT EXISTS pairing_codes (
     guard_id TEXT NOT NULL,
     expires_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pairing_attempts (
+    guard_id TEXT NOT NULL,
+    address TEXT NOT NULL,
+    failures INTEGER NOT NULL,
+    PRIMARY KEY (guard_id, address)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -161,6 +182,27 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     is_admin INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trusted_devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    last_used_at REAL NOT NULL,
+    UNIQUE (token_hash, user_id)
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    name_hash TEXT NOT NULL,
+    device_id INTEGER NOT NULL,
+    has_account INTEGER NOT NULL,
+    failures INTEGER NOT NULL,
+    last_failure_at REAL NOT NULL,
+    PRIMARY KEY (name_hash, device_id)
+);
+CREATE TABLE IF NOT EXISTS admin_recovery (
+    code_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS viewer_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -265,6 +307,12 @@ class SetupRequest(BaseModel):
     username: str = Field(default="admin", min_length=1, max_length=40, pattern=USERNAME_PATTERN)
 
 
+class RecoveryRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=40, pattern=USERNAME_PATTERN)
+    code: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
+
+
 class UserCreate(BaseModel):
     username: str = Field(min_length=1, max_length=40, pattern=USERNAME_PATTERN)
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
@@ -322,6 +370,11 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def hash_recovery_code(code: str) -> str:
+    """The code is typed by hand, so spaces, dashes and small letters make no difference."""
+    return hash_token(re.sub(r"[\s-]", "", code).upper())
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
@@ -337,6 +390,26 @@ def verify_password(password: str, stored: str) -> bool:
         "sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(iterations)
     )
     return hmac.compare_digest(digest.hex(), digest_hex)
+
+
+# Checked when a name has no account, so the answer takes as long as for a real one
+UNUSED_PASSWORD_HASH = hash_password(secrets.token_urlsafe(16))
+
+
+def login_wait_s(failures: int) -> int:
+    """How long a login has to wait after this many wrong passwords in a row."""
+    if failures <= FREE_LOGIN_ATTEMPTS:
+        return 0
+    return LOGIN_WAITS_S[min(failures - FREE_LOGIN_ATTEMPTS, len(LOGIN_WAITS_S)) - 1]
+
+
+def describe_wait(seconds: float) -> str:
+    """Rounds up, so a login at the stated time is never too early."""
+    if seconds <= 60:
+        amount, unit = math.ceil(seconds), "second"
+    else:
+        amount, unit = math.ceil(seconds / 60), "minute"
+    return f"{amount} {unit}" if amount == 1 else f"{amount} {unit}s"
 
 
 def ntfy_sender(topic_url: str) -> Callable[[str, str], None]:
@@ -865,6 +938,81 @@ def create_app(
         )
         return expires_at
 
+    def find_trusted_device(db: sqlite3.Connection, request: Request, user_id: Optional[int]) -> Optional[int]:
+        token = request.cookies.get(TRUSTED_COOKIE)
+        if not token or user_id is None:
+            return None
+        row = db.execute(
+            "SELECT id FROM trusted_devices WHERE token_hash = ? AND user_id = ? AND last_used_at > ?",
+            (hash_token(token), user_id, time.time() - TRUSTED_DEVICE_TTL_S),
+        ).fetchone()
+        return row[0] if row else None
+
+    def trust_device(request: Request, response: Response, db: sqlite3.Connection, user_id: int) -> None:
+        """
+        Marks the browser as trusted for this account after a complete login. The mark does not log
+        anyone in. It only gives the browser its own limit for wrong passwords.
+        """
+        now = time.time()
+        db.execute("DELETE FROM trusted_devices WHERE last_used_at <= ?", (now - TRUSTED_DEVICE_TTL_S,))
+        token = request.cookies.get(TRUSTED_COOKIE)
+        # A browser shared by several accounts keeps one token. A token the server did not issue is replaced
+        if not token or db.execute(
+            "SELECT 1 FROM trusted_devices WHERE token_hash = ?", (hash_token(token),)
+        ).fetchone() is None:
+            token = secrets.token_urlsafe(32)
+        db.execute(
+            "INSERT INTO trusted_devices (user_id, token_hash, created_at, last_used_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(token_hash, user_id) DO UPDATE SET last_used_at = excluded.last_used_at",
+            (user_id, hash_token(token), now, now),
+        )
+        # No Secure flag, for the same reason as the session cookie
+        response.set_cookie(
+            TRUSTED_COOKIE,
+            token,
+            max_age=TRUSTED_DEVICE_TTL_S,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+
+    def reserve_login_attempt(name_hash: str, device_id: int, has_account: bool) -> float:
+        """
+        Counts a login as wrong before its password is checked, so many logins sent at once cannot
+        pass the limit together. A right password clears the count. Returns the seconds left to
+        wait, and counts nothing during a wait.
+        """
+        now = time.time()
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM login_attempts WHERE last_failure_at <= ?", (now - LOGIN_ATTEMPTS_KEPT_S,))
+            row = db.execute(
+                "SELECT failures, last_failure_at FROM login_attempts WHERE name_hash = ? AND device_id = ?",
+                (name_hash, device_id),
+            ).fetchone()
+            failures = row[0] if row else 0
+            if row:
+                # A clock that was set back gives a negative time, which must not lengthen the wait
+                passed = now - row[1]
+                wait = login_wait_s(failures)
+                if 0 <= passed < wait:
+                    return wait - passed
+            db.execute(
+                "INSERT INTO login_attempts (name_hash, device_id, has_account, failures, last_failure_at) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(name_hash, device_id) DO UPDATE SET "
+                "has_account = excluded.has_account, failures = excluded.failures, "
+                "last_failure_at = excluded.last_failure_at",
+                (name_hash, device_id, int(has_account), failures + 1, now),
+            )
+            if not has_account:
+                db.execute(
+                    "DELETE FROM login_attempts WHERE has_account = 0 AND rowid NOT IN "
+                    "(SELECT rowid FROM login_attempts WHERE has_account = 0 "
+                    "ORDER BY last_failure_at DESC LIMIT ?)",
+                    (MAX_UNKNOWN_NAMES,),
+                )
+        return 0
+
     def admin_count(db: sqlite3.Connection) -> int:
         return db.execute("SELECT COUNT(*) FROM users WHERE is_admin = 1").fetchone()[0]
 
@@ -965,8 +1113,8 @@ def create_app(
             setup_state["code"],
         )
 
-    failed_pairings: list = []
-    failed_logins: list = []
+    unknown_device_checks = threading.BoundedSemaphore(UNKNOWN_DEVICE_CHECKS)
+    trusted_device_checks = threading.BoundedSemaphore(1)
     last_movement_alert: dict = {}
     # When the live view of each camera was last asked for, on the monotonic clock
     live_watched: dict = {}
@@ -1118,7 +1266,7 @@ def create_app(
         }
 
     @app.post("/admin/setup")
-    def admin_setup(body: SetupRequest, response: Response):
+    def admin_setup(body: SetupRequest, request: Request, response: Response):
         with connect() as db:
             if admin_count(db) > 0:
                 raise HTTPException(status_code=409, detail="the admin account is already set up")
@@ -1134,28 +1282,83 @@ def create_app(
             except sqlite3.IntegrityError:
                 raise HTTPException(status_code=409, detail="that username already exists")
             expires_at = start_session(response, db, cursor.lastrowid)
+            trust_device(request, response, db, cursor.lastrowid)
         setup_state["code"] = None
         app.state.setup_code = None
         return {"ok": True, "username": body.username, "is_admin": True, "expires_at": expires_at}
 
     @app.post("/login")
     @app.post("/admin/login")
-    def login(body: LoginRequest, response: Response):
-        now = time.time()
-        # Repeated wrong passwords lock logins for a while, so the password cannot be guessed
-        failed_logins[:] = [t for t in failed_logins if now - t < LOCKOUT_WINDOW_S]
-        if len(failed_logins) >= MAX_FAILED_ATTEMPTS:
-            raise HTTPException(status_code=429, detail="too many failed attempts, try later")
+    def login(body: LoginRequest, request: Request, response: Response):
         with connect() as db:
             row = db.execute(
                 "SELECT id, username, password_hash, is_admin FROM users WHERE username = ?",
                 (body.username,),
             ).fetchone()
-            if row is None or not verify_password(body.password, row[2]):
-                failed_logins.append(now)
-                raise HTTPException(status_code=401, detail="wrong username or password")
+            device_id = find_trusted_device(db, request, row[0] if row else None)
+        # Only the hash of the name is kept, because people sometimes type a password into the name field
+        name_hash = hash_token(body.username.lower())
+        # Each trusted device has its own count. All unknown devices share the count stored under 0
+        attempt_key = (name_hash, device_id or 0)
+        if device_id is not None:
+            checks = trusted_device_checks
+            checks.acquire()
+        else:
+            # Logins from unknown devices do not queue, because a flood of them would use up the server's threads
+            checks = unknown_device_checks
+            if not checks.acquire(blocking=False):
+                raise HTTPException(
+                    status_code=429,
+                    detail="The server is busy with other logins. Try again in a moment.",
+                    headers={"Retry-After": "1"},
+                )
+        try:
+            wait = reserve_login_attempt(*attempt_key, has_account=row is not None)
+            if wait > 0:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Too many wrong tries. Try again in {describe_wait(wait)}.",
+                    headers={"Retry-After": str(math.ceil(wait))},
+                )
+            matches = verify_password(body.password, row[2] if row else UNUSED_PASSWORD_HASH)
+        finally:
+            checks.release()
+        if row is None or not matches:
+            raise HTTPException(status_code=401, detail="wrong username or password")
+        with connect() as db:
+            db.execute("DELETE FROM login_attempts WHERE name_hash = ? AND device_id = ?", attempt_key)
             expires_at = start_session(response, db, row[0])
+            trust_device(request, response, db, row[0])
         return {"ok": True, "username": row[1], "is_admin": bool(row[3]), "expires_at": expires_at}
+
+    @app.post("/login/recover")
+    def recover_admin(body: RecoveryRequest, request: Request, response: Response):
+        """
+        Sets a new password with a code from the recovery command on the server. Wrong codes need no
+        limit, because a code is too long to guess in the minutes it works.
+        """
+        now = time.time()
+        code_hash = hash_recovery_code(body.code)
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT u.id, u.username FROM admin_recovery r JOIN users u ON u.id = r.user_id "
+                "WHERE r.code_hash = ? AND r.expires_at > ? AND u.username = ? AND u.is_admin = 1",
+                (code_hash, now, body.username),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=401, detail="Wrong account name, or the code is wrong or too old.")
+            user_id, username = row
+            db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(body.password), user_id))
+            # Whoever used the account before has to log in again, and earlier mistakes no longer count
+            db.execute("DELETE FROM admin_recovery WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM trusted_devices WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM login_attempts WHERE name_hash = ?", (hash_token(username.lower()),))
+            expires_at = start_session(response, db, user_id)
+            trust_device(request, response, db, user_id)
+        log.warning("The password of the admin account %s was changed with a recovery code.", username)
+        return {"ok": True, "username": username, "is_admin": True, "expires_at": expires_at}
 
     @app.post("/logout")
     @app.post("/admin/logout")
@@ -1348,6 +1551,7 @@ def create_app(
         code = f"{secrets.randbelow(1_000_000):06d}"
         with connect() as db:
             db.execute("DELETE FROM pairing_codes WHERE guard_id = ?", (body.guard_id,))
+            db.execute("DELETE FROM pairing_attempts WHERE guard_id = ?", (body.guard_id,))
             db.execute(
                 "INSERT INTO pairing_codes (code, guard_id, expires_at) VALUES (?, ?, ?)",
                 (code, body.guard_id, time.time() + pairing_ttl_s),
@@ -1501,7 +1705,7 @@ def create_app(
             return {"id": cursor.lastrowid, "username": body.username, "is_admin": body.is_admin}
 
     @app.put("/admin/users/{user_id}", dependencies=[Depends(require_admin)])
-    def update_user(user_id: int, body: UserUpdate):
+    def update_user(user_id: int, body: UserUpdate, request: Request):
         with connect() as db:
             row = db.execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
             if row is None:
@@ -1521,6 +1725,11 @@ def create_app(
                 )
                 # A new password signs the user out everywhere, so the old one cannot keep a session
                 db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+                # Other devices lose their trust too. The browser the change is made on keeps it
+                db.execute(
+                    "DELETE FROM trusted_devices WHERE user_id = ? AND id IS NOT ?",
+                    (user_id, find_trusted_device(db, request, user_id)),
+                )
             return user_rows(db, "WHERE id = ?", (user_id,))[0]
 
     @app.delete("/admin/users/{user_id}", dependencies=[Depends(require_admin)])
@@ -1705,27 +1914,45 @@ def create_app(
     # Device pairing and ingestion
 
     @app.post("/pairing/complete")
-    def complete_pairing(body: PairingCompletion):
+    def complete_pairing(body: PairingCompletion, request: Request):
         validate_guard_id(body.guard_id)
         now = time.time()
-        failed_pairings[:] = [t for t in failed_pairings if now - t < LOCKOUT_WINDOW_S]
-        if len(failed_pairings) >= MAX_FAILED_ATTEMPTS:
-            raise HTTPException(status_code=429, detail="too many failed attempts, try later")
+        address = request.client.host if request.client else ""
+        token = None
         with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT code FROM pairing_codes WHERE guard_id = ? AND expires_at > ?",
                 (body.guard_id, now),
             ).fetchone()
-            if row is None or not hmac.compare_digest(row[0], body.code):
-                failed_pairings.append(now)
+            # Without an active code there is nothing to guess, so nothing is counted
+            if row is None:
                 raise HTTPException(status_code=401, detail="invalid or expired code")
-            # A code works once
-            db.execute("DELETE FROM pairing_codes WHERE guard_id = ?", (body.guard_id,))
-            token = secrets.token_urlsafe(32)
-            db.execute(
-                "INSERT OR REPLACE INTO devices (guard_id, token_hash, created_at) VALUES (?, ?, ?)",
-                (body.guard_id, hash_token(token), now),
+            failures = dict(
+                db.execute("SELECT address, failures FROM pairing_attempts WHERE guard_id = ?", (body.guard_id,))
             )
+            if failures.get(address, 0) >= MAX_PAIRING_ATTEMPTS_PER_ADDRESS:
+                raise HTTPException(status_code=429, detail="too many wrong codes, create a new code")
+            matches = hmac.compare_digest(row[0].encode("utf-8"), body.code.encode("utf-8"))
+            if matches:
+                token = secrets.token_urlsafe(32)
+                db.execute(
+                    "INSERT OR REPLACE INTO devices (guard_id, token_hash, created_at) VALUES (?, ?, ?)",
+                    (body.guard_id, hash_token(token), now),
+                )
+            else:
+                db.execute(
+                    "INSERT INTO pairing_attempts (guard_id, address, failures) VALUES (?, ?, 1) "
+                    "ON CONFLICT(guard_id, address) DO UPDATE SET failures = failures + 1",
+                    (body.guard_id, address),
+                )
+            # A code works once, and stops working after too many wrong tries
+            if matches or sum(failures.values()) + 1 >= MAX_PAIRING_ATTEMPTS_PER_CODE:
+                db.execute("DELETE FROM pairing_codes WHERE guard_id = ?", (body.guard_id,))
+                db.execute("DELETE FROM pairing_attempts WHERE guard_id = ?", (body.guard_id,))
+        # Raised after the block above, because an error inside it would undo the count
+        if token is None:
+            raise HTTPException(status_code=401, detail="invalid or expired code")
         return {"guard_id": body.guard_id, "device_token": token}
 
     @app.post("/guards/{guard_id}/segments")

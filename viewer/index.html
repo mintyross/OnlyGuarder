@@ -171,6 +171,8 @@
   .login { max-width: 360px; margin: 40px auto; }
   .login form { display: grid; gap: 10px; }
   .login input { width: 100%; }
+  .login .login-help { width: 100%; margin-top: 12px; }
+  .login .login-command { display: block; margin: 0 0 14px; padding: 10px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; user-select: all; }
 
   .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: flex; align-items: flex-end; justify-content: center; z-index: 20; }
   .overlay .panel { width: min(100%, 520px); margin: 0 0 0 0; border-radius: 14px 14px 0 0; max-height: 80vh; overflow: auto; }
@@ -4313,7 +4315,7 @@ function motionKeyOf(data) {
   return JSON.stringify(data.cameras.map((c) => [c.guard_id, c.last_event_at, c.last_event_ready, c.last_motion_at]));
 }
 
-function showLogin(message, needsSetup = false) {
+function clearSignedInPage() {
   me = null;
   layout = null;
   stopUpdateWatch();
@@ -4326,6 +4328,19 @@ function showLogin(message, needsSetup = false) {
   stopDashboard();
   hideNotifPanel();
   view.textContent = "";
+}
+
+async function enterViewer(reply) {
+  me = { username: reply.username, is_admin: reply.is_admin };
+  sessionEndsAt = reply.expires_at * 1000;
+  showSession();
+  await loadLayout(true);
+  if (!location.hash) location.hash = "#/dashboard";
+  else renderPage();
+}
+
+function showLogin(message, needsSetup = false) {
+  clearSignedInPage();
   const box = el("section", "login panel");
   box.append(el("h2", "", "Log in"));
   if (message) box.append(el("p", "warn", message));
@@ -4357,20 +4372,69 @@ function showLogin(message, needsSetup = false) {
     submit.disabled = true;
     try {
       const reply = await api("POST", "/login", { username: user.value.trim(), password: pass.value });
-      me = { username: reply.username, is_admin: reply.is_admin };
-      sessionEndsAt = reply.expires_at * 1000;
-      showSession();
-      await loadLayout(true);
-      if (!location.hash) location.hash = "#/dashboard";
-      else renderPage();
+      await enterViewer(reply);
     } catch (failure) {
       error.textContent = failure.message;
       submit.disabled = false;
     }
   });
   box.append(form);
+  if (!needsSetup) box.append(button("I can't log in", "secondary login-help", () => showRecovery(user.value.trim())));
   view.append(box);
   setTimeout(() => pass.focus(), 0);
+}
+
+function showRecovery(name) {
+  clearSignedInPage();
+  const box = el("section", "login panel");
+  box.append(
+    el("h2", "", "I can't log in"),
+    el("p", "muted", "Viewers: ask an admin for a new password. Admins can set one in Settings, Accounts."),
+    el("p", "muted", "Admins: log in on the home server itself and run this command. It shows a code that works for 15 minutes."),
+    el("code", "login-command", "sudo bash /opt/onlyguarder/server/recover.sh"),
+  );
+  const form = el("form");
+  const field = (label, type, id, autocomplete) => {
+    const input = el("input");
+    input.type = type;
+    input.id = id;
+    input.autocomplete = autocomplete;
+    input.required = true;
+    const caption = el("label", "", label);
+    caption.htmlFor = id;
+    form.append(caption, input);
+    return input;
+  };
+  const user = field("Admin name", "text", "recover-name", "username");
+  user.value = name || "admin";
+  user.maxLength = 40;
+  const code = field("Recovery code", "text", "recover-code", "off");
+  code.placeholder = "XXXX-XXXX-XXXX-XXXX";
+  code.maxLength = 64;
+  code.spellcheck = false;
+  const pass = field("New password (at least 8 characters)", "password", "recover-password", "new-password");
+  const repeat = field("Repeat password", "password", "recover-repeat", "new-password");
+  const submit = button("Set new password", "", () => {});
+  submit.type = "submit";
+  const error = el("div", "status alert", "");
+  error.setAttribute("role", "status");
+  form.append(submit, error);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (pass.value.length < 8) { error.textContent = "The password must be at least 8 characters."; return; }
+    if (pass.value !== repeat.value) { error.textContent = "The two passwords do not match."; return; }
+    submit.disabled = true;
+    try {
+      const reply = await api("POST", "/login/recover", { username: user.value.trim(), code: code.value, password: pass.value });
+      await enterViewer(reply);
+    } catch (failure) {
+      error.textContent = failure.message;
+      submit.disabled = false;
+    }
+  });
+  box.append(form, button("Back to login", "secondary login-help", () => showLogin("")));
+  view.append(box);
+  setTimeout(() => code.focus(), 0);
 }
 
 function showSession() {

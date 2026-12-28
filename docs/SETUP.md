@@ -302,7 +302,7 @@ For the phones, install the newest APK over the old one. Your pairing stays in p
 
 Pairing codes expire after 10 minutes, and each one works once. Create a new code in **Settings**, then **Cameras and rooms**, and try again.
 
-If the phone says **too many failed attempts**, wait a few minutes before you try again.
+If the phone says **Too many wrong codes**, create a new code in the admin panel and use that one.
 
 </details>
 
@@ -323,7 +323,19 @@ Power the computer on by hand. The service starts at boot, and the phones resume
 <details>
 <summary><b>I forgot the admin password</b></summary>
 
-There is no reset for a forgotten admin password yet. Keep the password written down, in a safe place.
+If another admin account exists, that admin can set a new password in **Settings**, then **Accounts**. Otherwise, use the home server:
+
+1. Log in on the server and run:
+
+   ```bash
+   sudo bash /opt/onlyguarder/server/recover.sh
+   ```
+
+2. Type the number of the admin account. The command prints a **recovery code**. It works once, for 15 minutes.
+3. Open the viewer at home and choose **I can't log in** below the login form.
+4. Enter the admin name, the recovery code and a new password.
+
+You are then logged in. All other devices that used this account have to log in again with the new password.
 
 </details>
 

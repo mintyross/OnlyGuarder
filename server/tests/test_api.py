@@ -179,8 +179,8 @@ def test_wrong_password_is_refused(anonymous):
     assert anonymous.post("/admin/login", json={"password": "nope"}).status_code == 401
 
 
-def test_repeated_wrong_passwords_lock_login(anonymous):
-    for _ in range(5):
+def test_repeated_wrong_passwords_make_the_login_wait(anonymous):
+    for _ in range(6):
         assert anonymous.post("/admin/login", json={"password": "nope"}).status_code == 401
     assert anonymous.post("/admin/login", json={"password": ADMIN}).status_code == 429
 

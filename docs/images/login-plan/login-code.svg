@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 370" width="900" height="370" role="img" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif"><title>When the 6-digit code is asked for</title><desc>A trusted device with a code entered in the last 30 days needs only the password. Any other device also needs the code.</desc>
+<rect x="1" y="1" width="898" height="368" rx="14" fill="#ffffff" stroke="#cbd2d9" stroke-width="1.5"/>
+<text x="32" y="44.0" font-size="22" fill="#1f2933" font-weight="700" text-anchor="start">When the 6-digit code is asked for</text>
+<text x="32" y="70.0" font-size="15" fill="#52606d" font-weight="400" text-anchor="start">For accounts with a second factor.</text>
+<rect x="32" y="170" width="150" height="76" rx="10" fill="#e8f0fc" stroke="#1f5fbf" stroke-width="1.5"/>
+<text x="107.0" y="203.8" font-size="16" fill="#1f2933" font-weight="600" text-anchor="middle">Password</text>
+<text x="107.0" y="224.3" font-size="14" fill="#52606d" font-weight="400" text-anchor="middle">every login</text>
+<polyline points="182,208 228,208" fill="none" stroke="#52606d" stroke-width="2"/><polygon points="228,208 218,202 218,214" fill="#52606d"/>
+<rect x="230" y="154" width="230" height="108" rx="10" fill="#ffffff" stroke="#1f2933" stroke-width="1.5"/>
+<text x="345.0" y="191.6" font-size="16" fill="#1f2933" font-weight="600" text-anchor="middle">Has this device</text>
+<text x="345.0" y="213.2" font-size="16" fill="#1f2933" font-weight="600" text-anchor="middle">had a code in the</text>
+<text x="345.0" y="234.8" font-size="16" fill="#1f2933" font-weight="600" text-anchor="middle">last 30 days?</text>
+<polyline points="345,154 345,125 638,125" fill="none" stroke="#52606d" stroke-width="2"/><polygon points="638,125 628,119 628,131" fill="#52606d"/>
+<text x="360" y="116.0" font-size="15" fill="#1b7f4b" font-weight="600" text-anchor="start">Yes</text>
+<polyline points="345,262 345,307 408,307" fill="none" stroke="#52606d" stroke-width="2"/><polygon points="408,307 398,301 398,313" fill="#52606d"/>
+<text x="335" y="292.0" font-size="15" fill="#b44d12" font-weight="600" text-anchor="end">No, or a new device</text>
+<rect x="410" y="268" width="190" height="78" rx="10" fill="#e8f0fc" stroke="#1f5fbf" stroke-width="1.5"/>
+<text x="505.0" y="302.8" font-size="16" fill="#1f2933" font-weight="600" text-anchor="middle">6-digit code</text>
+<text x="505.0" y="323.4" font-size="14" fill="#52606d" font-weight="400" text-anchor="middle">from the authenticator app</text>
+<polyline points="600,307 638,307" fill="none" stroke="#52606d" stroke-width="2"/><polygon points="638,307 628,301 628,313" fill="#52606d"/>
+<rect x="640" y="88" width="228" height="74" rx="10" fill="#e6f6ec" stroke="#1b7f4b" stroke-width="1.5"/>
+<text x="754.0" y="120.8" font-size="16" fill="#1b7f4b" font-weight="600" text-anchor="middle">Logged in</text>
+<text x="754.0" y="141.3" font-size="14" fill="#52606d" font-weight="400" text-anchor="middle">password was enough</text>
+<rect x="640" y="268" width="228" height="78" rx="10" fill="#e6f6ec" stroke="#1b7f4b" stroke-width="1.5"/>
+<text x="754.0" y="302.8" font-size="16" fill="#1b7f4b" font-weight="600" text-anchor="middle">Logged in</text>
+<text x="754.0" y="323.4" font-size="14" fill="#52606d" font-weight="400" text-anchor="middle">no code here for 30 days</text>
+</svg>
