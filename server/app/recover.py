@@ -1,7 +1,6 @@
 """Creates a one-time code for an admin who cannot log in: python -m app.recover --data-dir PATH."""
 
 import argparse
-import secrets
 import sqlite3
 import sys
 import time
@@ -9,12 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Callable, Optional
 
-from app.main import RECOVERY_CODE_TTL_S, hash_recovery_code
-
-# Letters and digits that look alike are left out, because the code is typed by hand
-CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
-CODE_GROUPS = 4
-CODE_GROUP_LENGTH = 4
+from app.main import RECOVERY_CODE_TTL_S, hash_recovery_code, new_recovery_code
 
 
 def admin_accounts(db: sqlite3.Connection) -> list:
@@ -23,9 +17,7 @@ def admin_accounts(db: sqlite3.Connection) -> list:
 
 def create_code(db: sqlite3.Connection, user_id: int) -> str:
     """Stores only the hash of the code. A new code replaces an older one of the same account."""
-    code = "-".join(
-        "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_GROUP_LENGTH)) for _ in range(CODE_GROUPS)
-    )
+    code = new_recovery_code()
     now = time.time()
     with db:
         db.execute("DELETE FROM admin_recovery WHERE user_id = ? OR expires_at <= ?", (user_id, now))
@@ -67,6 +59,7 @@ def recover(data_dir: Path, ask: Callable[[str], str] = input) -> int:
     print(f"Recovery code for {username}: {code}")
     print(f"It works once, for {RECOVERY_CODE_TTL_S // 60} minutes.")
     print("In the viewer at home, open \"I can't log in\" below the login form and enter it there.")
+    print("You then choose a new password and set up your authenticator app again. The old one stops working.")
     return 0
 
 

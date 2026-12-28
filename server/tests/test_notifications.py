@@ -29,7 +29,7 @@ def make_client(tmp_path, monkeypatch):
         options = {
             "data_dir": tmp_path,
             "guard_tokens": {"guard-1": TOKEN_1, "guard-2": TOKEN_2},
-            "admin_password": ADMIN,
+            "admin_password": ADMIN, "admins_need_second_factor": False,
             "notify": kwargs.pop("notify", None),
         }
         options.update(kwargs)

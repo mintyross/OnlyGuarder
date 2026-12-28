@@ -10,8 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.main import create_app
-from app.recover import CODE_ALPHABET, recover
+from app.main import CODE_ALPHABET, create_app
+from app.recover import recover
 
 ADMIN = "correct-horse-battery"
 VIEWER = "viewer-password-1"
@@ -22,7 +22,7 @@ CODE = re.compile(rf"(?:[{CODE_ALPHABET}]{{4}}-){{3}}[{CODE_ALPHABET}]{{4}}")
 
 @pytest.fixture
 def app(tmp_path):
-    return create_app(data_dir=tmp_path, admin_password=ADMIN)
+    return create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False)
 
 
 def log_in(client, password=ADMIN, username="admin"):

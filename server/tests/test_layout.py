@@ -27,7 +27,7 @@ def app(tmp_path):
     return create_app(
         data_dir=tmp_path,
         guard_tokens={"guard-1": TOKEN, "guard-2": "token-2"},
-        admin_password=ADMIN,
+        admin_password=ADMIN, admins_need_second_factor=False,
     )
 
 

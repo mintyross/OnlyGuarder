@@ -9,7 +9,7 @@ ADMIN = "correct-horse-battery"
 
 @pytest.fixture
 def client(tmp_path):
-    http = TestClient(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN))
+    http = TestClient(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False))
     assert http.post("/login", json={"password": ADMIN}).status_code == 200
     # Uploaded out of order: quiet, strong, weak, quiet and older
     for started_at in (1060.0, 1120.0, 1180.0, 1000.0):

@@ -75,8 +75,8 @@ $("setup-button").addEventListener("click", async () => {
       username: $("setup-username").value.trim(),
       password,
     });
-    // The new account is already logged in, so the viewer opens where the first phone is paired
-    location.href = "/#/settings/cameras";
+    // The new account is already logged in. Its second factor comes first, because nothing can be changed without it
+    location.href = "/#/settings/security";
   } catch (error) {
     report(error);
   }

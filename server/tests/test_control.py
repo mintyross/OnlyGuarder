@@ -30,14 +30,14 @@ def logged_in(app):
 
 
 def test_heartbeat_reply_defaults_to_recording_with_no_resolution_change(tmp_path):
-    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN))
+    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False))
     reply = heartbeat(client)
     assert reply["recording"] is True
     assert reply["resolution"] is None
 
 
 def test_pause_and_resume_reach_the_phone_in_the_heartbeat_reply(tmp_path):
-    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN))
+    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False))
     assert set_control(client, recording=False).status_code == 200
     assert heartbeat(client)["recording"] is False
     assert set_control(client, recording=True).status_code == 200
@@ -45,7 +45,7 @@ def test_pause_and_resume_reach_the_phone_in_the_heartbeat_reply(tmp_path):
 
 
 def test_resolution_is_sent_until_it_is_changed(tmp_path):
-    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN))
+    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False))
     set_control(client, recording=True, resolution="FULL_HD")
     assert heartbeat(client)["resolution"] == "FULL_HD"
     set_control(client, recording=True, resolution="SD")
@@ -53,24 +53,24 @@ def test_resolution_is_sent_until_it_is_changed(tmp_path):
 
 
 def test_control_rejects_unknown_resolution(tmp_path):
-    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN))
+    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False))
     assert set_control(client, recording=True, resolution="4K").status_code == 422
 
 
 def test_control_for_unknown_guard_is_not_found(tmp_path):
-    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN))
+    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False))
     assert set_control(client, recording=False, guard="ghost").status_code == 404
 
 
 def test_control_needs_the_admin_login(tmp_path):
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False)
     anonymous = TestClient(app)
     response = anonymous.put("/admin/guards/guard-1/control", json={"recording": False, "resolution": None})
     assert response.status_code == 401
 
 
 def test_layout_shows_the_requested_state(tmp_path):
-    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN))
+    client = logged_in(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False))
     set_control(client, recording=False, resolution="HD")
     camera = next(c for c in client.get("/layout").json()["cameras"] if c["guard_id"] == "guard-1")
     assert camera["desired_recording"] is False

@@ -27,7 +27,7 @@ def starts():
 def admin(tmp_path, starts):
     app = create_app(
         data_dir=tmp_path,
-        admin_password=ADMIN,
+        admin_password=ADMIN, admins_need_second_factor=False,
         update_starter=lambda: starts.append(time.time()),
     )
     client = TestClient(app)
@@ -56,7 +56,7 @@ def test_second_click_while_running_is_refused(admin, starts):
 
 
 def test_a_stale_running_state_does_not_block_forever(tmp_path, starts):
-    app = create_app(data_dir=tmp_path, admin_password=ADMIN, update_starter=lambda: starts.append(1))
+    app = create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False, update_starter=lambda: starts.append(1))
     client = TestClient(app)
     client.post("/login", json={"password": ADMIN})
     status_file = tmp_path / "update" / "status.json"
@@ -69,7 +69,7 @@ def test_updater_that_cannot_start_reports_an_error(tmp_path):
     def broken():
         raise OSError("sudo rule missing")
 
-    app = create_app(data_dir=tmp_path, admin_password=ADMIN, update_starter=broken)
+    app = create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False, update_starter=broken)
     client = TestClient(app)
     client.post("/login", json={"password": ADMIN})
     assert client.post("/admin/update").status_code == 500
@@ -96,7 +96,7 @@ def test_installed_commit_is_shown(tmp_path, admin):
 def test_viewer_cannot_start_an_update(tmp_path, starts):
     app = create_app(
         data_dir=tmp_path,
-        admin_password=ADMIN,
+        admin_password=ADMIN, admins_need_second_factor=False,
         update_starter=lambda: starts.append(1),
     )
     admin = TestClient(app)

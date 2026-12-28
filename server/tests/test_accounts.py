@@ -13,7 +13,7 @@ VIEWER_PASSWORD = "viewer-password-1"
 
 @pytest.fixture
 def app(tmp_path):
-    return create_app(data_dir=tmp_path, guard_tokens={"guard-1": "token-1", "guard-2": "token-2"}, admin_password=ADMIN)
+    return create_app(data_dir=tmp_path, guard_tokens={"guard-1": "token-1", "guard-2": "token-2"}, admin_password=ADMIN, admins_need_second_factor=False)
 
 
 @pytest.fixture
@@ -120,7 +120,8 @@ def test_viewer_sees_only_the_rooms_of_their_groups(app, admin):
     layout = viewer_client(app).get("/layout").json()
     assert [room["name"] for room in layout["rooms"]] == ["Kitchen"]
     assert [camera["guard_id"] for camera in layout["cameras"]] == ["guard-1"]
-    assert layout["user"] == {"username": "viewer", "is_admin": False}
+    assert layout["user"] == {"username": "viewer", "is_admin": False, "second_factor": False, "can_change": False}
+    assert "alerts_mode" not in layout
 
 
 def test_admin_sees_every_room_and_camera(admin):
@@ -247,7 +248,7 @@ def test_user_list_shows_groups(admin):
 
 
 def test_old_password_setting_becomes_the_owner_account(tmp_path):
-    main_app = create_app(data_dir=tmp_path, admin_password=ADMIN)
+    main_app = create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False)
     assert main_app is not None
     db = sqlite3.connect(tmp_path / "onlyguarder.sqlite3")
     stored = db.execute("SELECT password_hash FROM users WHERE username = 'admin'").fetchone()[0]

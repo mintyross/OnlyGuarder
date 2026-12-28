@@ -33,7 +33,7 @@ def app(tmp_path):
     return create_app(
         data_dir=tmp_path,
         guard_tokens={"guard-1": TOKEN_1, "guard-2": TOKEN_2},
-        admin_password=ADMIN,
+        admin_password=ADMIN, admins_need_second_factor=False,
     )
 
 
@@ -311,7 +311,7 @@ def test_timeline_returns_window_segments_and_incidents_and_filters_by_group(app
 
 def test_old_default_gap_is_dropped_once_and_a_chosen_gap_is_kept(tmp_path):
     def gap_after_start():
-        client = TestClient(create_app(data_dir=tmp_path, admin_password=ADMIN))
+        client = TestClient(create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False))
         client.post("/login", json={"password": ADMIN})
         return client.get("/admin/settings").json()["incident_gap_seconds"]
 

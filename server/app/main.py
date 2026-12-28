@@ -1,5 +1,6 @@
 """Ingestion, timeline, viewer and admin API for the OnlyGuarder server."""
 
+import base64
 import bisect
 import collections
 import hashlib
@@ -23,6 +24,7 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator, Literal, NamedTuple, Optional
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -56,6 +58,27 @@ SESSION_TTL_S = 4 * 3600
 MIN_PASSWORD_LENGTH = 8
 # A code from the recovery command on the server lets an admin choose a new password
 RECOVERY_CODE_TTL_S = 15 * 60
+# Codes from an authenticator app, as in RFC 6238
+TOTP_STEP_S = 30
+TOTP_DIGITS = 6
+TOTP_SECRET_BYTES = 20
+# The codes before and after the current one also work, because clocks differ a little
+TOTP_DRIFT_STEPS = 1
+# How long a device needs only the password after a code was entered on it
+CODE_REMEMBERED_S = 30 * 24 * 3600
+# How long a right password waits for its code
+LOGIN_SECOND_STEP_S = 5 * 60
+SECOND_FACTOR_SETUP_S = 15 * 60
+# After a login with a recovery code, a new authenticator needs only the password for this long
+RECOVERY_LOGIN_SETUP_S = 15 * 60
+RECOVERY_CODE_COUNT = 10
+# Letters and digits that look alike are left out, because recovery codes are typed by hand
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
+CODE_GROUPS = 4
+CODE_GROUP_LENGTH = 4
+# Wrong codes after a right password that make the server warn the admins, and how often it may do so
+WRONG_CODES_BEFORE_ALERT = 5
+WRONG_CODE_ALERT_COOLDOWN_S = 3600
 PBKDF2_ITERATIONS = 200_000
 DEFAULT_ALERT_SCORE = 0.5
 # Detections are joined only when their clips would touch, because each clip adds a second on both sides
@@ -204,6 +227,12 @@ CREATE TABLE IF NOT EXISTS admin_recovery (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at REAL,
+    PRIMARY KEY (user_id, code_hash)
+);
 CREATE TABLE IF NOT EXISTS viewer_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE
@@ -301,6 +330,21 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+class LoginCodeRequest(BaseModel):
+    login_token: str = Field(min_length=1, max_length=100)
+    # Six digits from the authenticator app, or a recovery code
+    code: str = Field(min_length=1, max_length=64)
+
+
+class IdentityProof(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+    code: Optional[str] = Field(default=None, max_length=64)
+
+
+class SecondFactorCode(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
 class SetupRequest(BaseModel):
     setup_code: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
@@ -373,6 +417,38 @@ def hash_token(token: str) -> str:
 def hash_recovery_code(code: str) -> str:
     """The code is typed by hand, so spaces, dashes and small letters make no difference."""
     return hash_token(re.sub(r"[\s-]", "", code).upper())
+
+
+def new_recovery_code() -> str:
+    return "-".join(
+        "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_GROUP_LENGTH)) for _ in range(CODE_GROUPS)
+    )
+
+
+def totp_code(secret: str, step: int) -> str:
+    """The code an authenticator app shows for a base32 key in this 30-second step."""
+    digest = hmac.new(base64.b32decode(secret), step.to_bytes(8, "big"), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF
+    return str(number % 10**TOTP_DIGITS).zfill(TOTP_DIGITS)
+
+
+def matching_totp_step(secret: str, code: str, now: float) -> Optional[int]:
+    """The step a typed code belongs to, or None when it fits none of the accepted ones."""
+    typed = re.sub(r"\s", "", code).encode("utf-8")
+    current = int(now // TOTP_STEP_S)
+    for step in range(current - TOTP_DRIFT_STEPS, current + TOTP_DRIFT_STEPS + 1):
+        if hmac.compare_digest(totp_code(secret, step).encode("ascii"), typed):
+            return step
+    return None
+
+
+def wrong_code_text(now: float) -> str:
+    """Names the server's time, because every code fails when that clock is wrong."""
+    return (
+        "Wrong code, or it was used already. Wait for the next one and try again. "
+        f"Codes need the right time. The server's clock says {time.strftime('%Y-%m-%d %H:%M', time.localtime(now))}."
+    )
 
 
 def hash_password(password: str) -> str:
@@ -812,10 +888,12 @@ def create_app(
     pairing_ttl_s: int = PAIRING_TTL_S,
     update_starter: Optional[Callable[[], None]] = None,
     startup_grace_s: float = ONLINE_WINDOW_S,
+    admins_need_second_factor: bool = True,
 ) -> FastAPI:
     """
     Builds the app. Everything the owner changes is stored in the database and set from the admin panel.
-    The parameters guard_tokens, admin_password, notify and update_starter exist for tests only.
+    The parameters guard_tokens, admin_password, notify, update_starter and admins_need_second_factor
+    exist for tests only.
     """
     data_dir = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
 
@@ -843,8 +921,22 @@ def create_app(
             "watermarked": "INTEGER NOT NULL DEFAULT 0",
             "protected": "INTEGER NOT NULL DEFAULT 0",
         },
-        "sessions": {"user_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE"},
-        "users": {"last_seen_notification": "INTEGER NOT NULL DEFAULT 0"},
+        "sessions": {
+            "user_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE",
+            # When the person last proved who they are. Sessions from an older version have no time here
+            "verified_at": "REAL",
+            # How the browser is connected. Home is the only way so far
+            "channel": "TEXT NOT NULL DEFAULT 'home'",
+        },
+        "users": {
+            "last_seen_notification": "INTEGER NOT NULL DEFAULT 0",
+            "totp_secret": "TEXT",
+            # The second factor is on once this has a time
+            "totp_confirmed_at": "REAL",
+            "totp_last_step": "INTEGER",
+        },
+        # Until then this device needs only the password
+        "trusted_devices": {"code_valid_until": "REAL"},
     }
     for table, columns in migrations.items():
         existing = {row[1] for row in setup.execute(f"PRAGMA table_info({table})")}
@@ -899,13 +991,24 @@ def create_app(
             return None
         with connect() as db:
             row = db.execute(
-                "SELECT u.id, u.username, u.is_admin, s.expires_at FROM sessions s "
+                "SELECT u.id, u.username, u.is_admin, s.expires_at, u.totp_confirmed_at, s.verified_at FROM sessions s "
                 "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
                 (hash_token(token),),
             ).fetchone()
         if row is None or row[3] <= time.time():
             return None
-        return {"id": row[0], "username": row[1], "is_admin": bool(row[2]), "expires_at": row[3]}
+        return {
+            "id": row[0],
+            "username": row[1],
+            "is_admin": bool(row[2]),
+            "expires_at": row[3],
+            "second_factor": row[4] is not None,
+            "can_change": can_change(bool(row[2]), row[4] is not None, row[5] is not None),
+        }
+
+    def can_change(is_admin: bool, second_factor: bool, verified: bool) -> bool:
+        """An admin without a second factor, or with a session that never asked for it, can only watch."""
+        return is_admin and (not admins_need_second_factor or (second_factor and verified))
 
     def require_session(request: Request) -> dict:
         user = session_user(request)
@@ -913,19 +1016,33 @@ def create_app(
             raise HTTPException(status_code=401, detail="log in to continue")
         return user
 
-    def require_admin(request: Request) -> dict:
+    def require_admin_account(request: Request) -> dict:
+        """For the few admin pages that stay readable without a second factor."""
         user = require_session(request)
         if not user["is_admin"]:
             raise HTTPException(status_code=403, detail="only admin users can do this")
         return user
 
-    def start_session(response: Response, db: sqlite3.Connection, user_id: int) -> float:
+    def require_admin(request: Request) -> dict:
+        user = require_admin_account(request)
+        if not user["can_change"]:
+            raise HTTPException(
+                status_code=403,
+                detail="Log in again to change anything."
+                if user["second_factor"]
+                else "Set up your second factor in Settings, My security. Until then you can watch, but not change anything.",
+            )
+        return user
+
+    def start_session(response: Response, db: sqlite3.Connection, user_id: int) -> tuple[str, float]:
+        """Returns the hash the session is stored under and the time it ends."""
         token = secrets.token_urlsafe(32)
-        expires_at = time.time() + SESSION_TTL_S
-        db.execute("DELETE FROM sessions WHERE expires_at <= ?", (time.time(),))
+        now = time.time()
+        expires_at = now + SESSION_TTL_S
+        db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
         db.execute(
-            "INSERT INTO sessions (token_hash, expires_at, user_id) VALUES (?, ?, ?)",
-            (hash_token(token), expires_at, user_id),
+            "INSERT INTO sessions (token_hash, expires_at, user_id, verified_at, channel) VALUES (?, ?, ?, ?, 'home')",
+            (hash_token(token), expires_at, user_id, now),
         )
         # No Secure flag, because the home LAN is served over plain HTTP.
         response.set_cookie(
@@ -936,7 +1053,7 @@ def create_app(
             samesite="strict",
             path="/",
         )
-        return expires_at
+        return hash_token(token), expires_at
 
     def find_trusted_device(db: sqlite3.Connection, request: Request, user_id: Optional[int]) -> Optional[int]:
         token = request.cookies.get(TRUSTED_COOKIE)
@@ -948,10 +1065,13 @@ def create_app(
         ).fetchone()
         return row[0] if row else None
 
-    def trust_device(request: Request, response: Response, db: sqlite3.Connection, user_id: int) -> None:
+    def trust_device(
+        request: Request, response: Response, db: sqlite3.Connection, user_id: int, code_entered: bool = False
+    ) -> None:
         """
         Marks the browser as trusted for this account after a complete login. The mark does not log
-        anyone in. It only gives the browser its own limit for wrong passwords.
+        anyone in. It gives the browser its own limit for wrong passwords, and after a code it lets
+        the browser log in with only the password for 30 days.
         """
         now = time.time()
         db.execute("DELETE FROM trusted_devices WHERE last_used_at <= ?", (now - TRUSTED_DEVICE_TTL_S,))
@@ -962,9 +1082,10 @@ def create_app(
         ).fetchone() is None:
             token = secrets.token_urlsafe(32)
         db.execute(
-            "INSERT INTO trusted_devices (user_id, token_hash, created_at, last_used_at) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(token_hash, user_id) DO UPDATE SET last_used_at = excluded.last_used_at",
-            (user_id, hash_token(token), now, now),
+            "INSERT INTO trusted_devices (user_id, token_hash, created_at, last_used_at, code_valid_until) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(token_hash, user_id) DO UPDATE SET last_used_at = excluded.last_used_at, "
+            "code_valid_until = COALESCE(excluded.code_valid_until, code_valid_until)",
+            (user_id, hash_token(token), now, now, now + CODE_REMEMBERED_S if code_entered else None),
         )
         # No Secure flag, for the same reason as the session cookie
         response.set_cookie(
@@ -976,11 +1097,12 @@ def create_app(
             path="/",
         )
 
-    def reserve_login_attempt(name_hash: str, device_id: int, has_account: bool) -> float:
+    def reserve_login_attempt(name_hash: str, device_id: int, has_account: bool) -> tuple[float, Optional[float]]:
         """
-        Counts a login as wrong before its password is checked, so many logins sent at once cannot
-        pass the limit together. A right password clears the count. Returns the seconds left to
-        wait, and counts nothing during a wait.
+        Counts a password or code as wrong before it is checked, so many logins sent at once cannot
+        pass the limit together. A complete login clears the count, and release_login_attempt takes
+        one try back. Returns the time of this try and of the one before it. Refuses, and counts
+        nothing, during a wait.
         """
         now = time.time()
         with connect() as db:
@@ -996,7 +1118,12 @@ def create_app(
                 passed = now - row[1]
                 wait = login_wait_s(failures)
                 if 0 <= passed < wait:
-                    return wait - passed
+                    left = wait - passed
+                    raise HTTPException(
+                        status_code=429,
+                        detail=f"Too many wrong tries. Try again in {describe_wait(left)}.",
+                        headers={"Retry-After": str(math.ceil(left))},
+                    )
             db.execute(
                 "INSERT INTO login_attempts (name_hash, device_id, has_account, failures, last_failure_at) "
                 "VALUES (?, ?, ?, ?, ?) ON CONFLICT(name_hash, device_id) DO UPDATE SET "
@@ -1011,7 +1138,121 @@ def create_app(
                     "ORDER BY last_failure_at DESC LIMIT ?)",
                     (MAX_UNKNOWN_NAMES,),
                 )
-        return 0
+        return now, row[1] if row else None
+
+    def release_login_attempt(attempt_key: tuple[str, int], reserved: tuple[float, Optional[float]]) -> None:
+        """Takes back one counted try. Earlier wrong tries stay, with the time of the last one."""
+        reserved_at, previous_at = reserved
+        with connect() as db:
+            db.execute(
+                "UPDATE login_attempts SET failures = failures - 1, "
+                "last_failure_at = CASE WHEN last_failure_at = ? THEN ? ELSE last_failure_at END "
+                "WHERE name_hash = ? AND device_id = ? AND failures > 0",
+                (reserved_at, reserved_at if previous_at is None else previous_at, *attempt_key),
+            )
+            db.execute(
+                "DELETE FROM login_attempts WHERE name_hash = ? AND device_id = ? AND failures <= 0", attempt_key
+            )
+
+    def clear_login_attempts(db: sqlite3.Connection, attempt_key: tuple[str, int]) -> None:
+        db.execute("DELETE FROM login_attempts WHERE name_hash = ? AND device_id = ?", attempt_key)
+        with login_lock:
+            wrong_codes.pop(attempt_key, None)
+
+    def check_password(
+        attempt_key: tuple[str, int], password: str, stored: Optional[str]
+    ) -> tuple[bool, tuple[float, Optional[float]]]:
+        """Counts the try, then checks it. Names without an account are checked against an unused password."""
+        # Each trusted device has its own count. All unknown devices share the count stored under 0
+        if attempt_key[1]:
+            checks = trusted_device_checks
+            checks.acquire()
+        else:
+            # Logins from unknown devices do not queue, because a flood of them would use up the server's threads
+            checks = unknown_device_checks
+            if not checks.acquire(blocking=False):
+                raise HTTPException(
+                    status_code=429,
+                    detail="The server is busy with other logins. Try again in a moment.",
+                    headers={"Retry-After": "1"},
+                )
+        try:
+            reserved = reserve_login_attempt(*attempt_key, has_account=stored is not None)
+            return verify_password(password, stored or UNUSED_PASSWORD_HASH) and stored is not None, reserved
+        finally:
+            checks.release()
+
+    def use_code(db: sqlite3.Connection, user_id: int, code: str) -> Optional[str]:
+        """Accepts a code once and tells which kind it was: "app" or "recovery". None means it is wrong."""
+        now = time.time()
+        row = db.execute(
+            "SELECT totp_secret FROM users WHERE id = ? AND totp_confirmed_at IS NOT NULL", (user_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        step = matching_totp_step(row[0], code, now)
+        if step is not None:
+            # A last step far ahead was stored while the clock was wrong, and must not block every new code
+            newest = int(now // TOTP_STEP_S) + TOTP_DRIFT_STEPS
+            used = db.execute(
+                "UPDATE users SET totp_last_step = ? WHERE id = ? "
+                "AND (totp_last_step IS NULL OR totp_last_step < ? OR totp_last_step > ?)",
+                (step, user_id, step, newest),
+            )
+            return "app" if used.rowcount == 1 else None
+        used = db.execute(
+            "UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL",
+            (now, user_id, hash_recovery_code(code)),
+        )
+        return "recovery" if used.rowcount == 1 else None
+
+    def note_wrong_code(attempt_key: tuple[str, int], username: str) -> None:
+        """Warns the admins when a right password is followed by several wrong codes."""
+        now = time.monotonic()
+        with login_lock:
+            wrong_codes[attempt_key] = wrong_codes.get(attempt_key, 0) + 1
+            name_hash = attempt_key[0]
+            due = wrong_codes[attempt_key] >= WRONG_CODES_BEFORE_ALERT and (
+                name_hash not in last_code_alert or now - last_code_alert[name_hash] >= WRONG_CODE_ALERT_COOLDOWN_S
+            )
+            if due:
+                last_code_alert[name_hash] = now
+        if due:
+            record_notification(
+                "security",
+                "",
+                None,
+                f"Wrong login codes: {username}",
+                f"Someone entered the right password for {username}, but {WRONG_CODES_BEFORE_ALERT} or more wrong codes. "
+                "If this was not you, change the password.",
+                always_push=True,
+            )
+
+    def recovery_codes_left(db: sqlite3.Connection, user_id: int) -> int:
+        return db.execute(
+            "SELECT COUNT(*) FROM recovery_codes WHERE user_id = ? AND used_at IS NULL", (user_id,)
+        ).fetchone()[0]
+
+    def replace_recovery_codes(db: sqlite3.Connection, user_id: int) -> list[str]:
+        codes = [new_recovery_code() for _ in range(RECOVERY_CODE_COUNT)]
+        db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
+        db.executemany(
+            "INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)",
+            [(user_id, hash_recovery_code(code)) for code in codes],
+        )
+        return codes
+
+    def remove_second_factor(db: sqlite3.Connection, user_id: int) -> None:
+        db.execute(
+            "UPDATE users SET totp_secret = NULL, totp_confirmed_at = NULL, totp_last_step = NULL WHERE id = ?",
+            (user_id,),
+        )
+        db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
+        db.execute("UPDATE trusted_devices SET code_valid_until = NULL WHERE user_id = ?", (user_id,))
+
+    def drop_expired(entries: dict, now: float) -> None:
+        for key in [key for key, entry in entries.items() if entry["ends"] <= now]:
+            del entries[key]
 
     def admin_count(db: sqlite3.Connection) -> int:
         return db.execute("SELECT COUNT(*) FROM users WHERE is_admin = 1").fetchone()[0]
@@ -1113,6 +1354,14 @@ def create_app(
             setup_state["code"],
         )
 
+    # Logins that wait for their code, setups that wait for their first code, and sessions that began with
+    # a recovery code. They last minutes, so they are kept in memory only
+    login_lock = threading.Lock()
+    waiting_logins: dict = {}
+    waiting_setups: dict = {}
+    recovery_logins: dict = {}
+    wrong_codes: dict = {}
+    last_code_alert: dict = {}
     unknown_device_checks = threading.BoundedSemaphore(UNKNOWN_DEVICE_CHECKS)
     trusted_device_checks = threading.BoundedSemaphore(1)
     last_movement_alert: dict = {}
@@ -1144,10 +1393,16 @@ def create_app(
                 # Only the error type is logged, so the bot token never reaches the log
                 log.warning("Could not send the alert to Telegram (%s)", type(error).__name__)
 
-    def record_notification(kind: str, guard_id: str, ref_id: Optional[int], title: str, message: str) -> int:
-        """Records a notification in the same code path as the push, and pushes unless Home mode is on."""
+    def record_notification(
+        kind: str, guard_id: str, ref_id: Optional[int], title: str, message: str, always_push: bool = False
+    ) -> int:
+        """
+        Records a notification in the same code path as the push, and pushes unless Home mode is on.
+        A notification without a camera is shown to admins only.
+        """
         with connect() as db:
-            muted = 1 if (get_setting(db, "alerts_mode") or DEFAULT_ALERTS_MODE) == "home" else 0
+            home = (get_setting(db, "alerts_mode") or DEFAULT_ALERTS_MODE) == "home"
+            muted = 1 if home and not always_push else 0
             cursor = db.execute(
                 "INSERT INTO notifications (created_at, kind, guard_id, ref_id, title, message, muted) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1252,7 +1507,17 @@ def create_app(
         return FileResponse(ADMIN_PAGE, media_type="text/html")
 
     def describe_session(user: dict) -> dict:
-        return {"username": user["username"], "is_admin": user["is_admin"], "expires_at": user["expires_at"]}
+        return {key: user[key] for key in ("username", "is_admin", "expires_at", "second_factor", "can_change")}
+
+    def describe_login(username: str, is_admin: bool, expires_at: float, second_factor: bool) -> dict:
+        return {
+            "ok": True,
+            "username": username,
+            "is_admin": is_admin,
+            "expires_at": expires_at,
+            "second_factor": second_factor,
+            "can_change": can_change(is_admin, second_factor, verified=True),
+        }
 
     @app.get("/admin/status")
     def admin_status(request: Request):
@@ -1262,7 +1527,8 @@ def create_app(
         return {
             "configured": configured,
             "logged_in": user is not None,
-            **(describe_session(user) if user else {"username": None, "is_admin": False, "expires_at": None}),
+            **(describe_session(user) if user else {"username": None, "is_admin": False, "expires_at": None,
+                                                  "second_factor": False, "can_change": False}),
         }
 
     @app.post("/admin/setup")
@@ -1281,61 +1547,104 @@ def create_app(
                 )
             except sqlite3.IntegrityError:
                 raise HTTPException(status_code=409, detail="that username already exists")
-            expires_at = start_session(response, db, cursor.lastrowid)
+            _, expires_at = start_session(response, db, cursor.lastrowid)
             trust_device(request, response, db, cursor.lastrowid)
         setup_state["code"] = None
         app.state.setup_code = None
-        return {"ok": True, "username": body.username, "is_admin": True, "expires_at": expires_at}
+        return describe_login(body.username, True, expires_at, second_factor=False)
 
     @app.post("/login")
     @app.post("/admin/login")
     def login(body: LoginRequest, request: Request, response: Response):
+        now = time.time()
         with connect() as db:
             row = db.execute(
-                "SELECT id, username, password_hash, is_admin FROM users WHERE username = ?",
+                "SELECT id, username, password_hash, is_admin, totp_confirmed_at FROM users WHERE username = ?",
                 (body.username,),
             ).fetchone()
             device_id = find_trusted_device(db, request, row[0] if row else None)
+            remembered = device_id is not None and db.execute(
+                "SELECT 1 FROM trusted_devices WHERE id = ? AND code_valid_until > ?", (device_id, now)
+            ).fetchone() is not None
         # Only the hash of the name is kept, because people sometimes type a password into the name field
-        name_hash = hash_token(body.username.lower())
-        # Each trusted device has its own count. All unknown devices share the count stored under 0
-        attempt_key = (name_hash, device_id or 0)
-        if device_id is not None:
-            checks = trusted_device_checks
-            checks.acquire()
-        else:
-            # Logins from unknown devices do not queue, because a flood of them would use up the server's threads
-            checks = unknown_device_checks
-            if not checks.acquire(blocking=False):
-                raise HTTPException(
-                    status_code=429,
-                    detail="The server is busy with other logins. Try again in a moment.",
-                    headers={"Retry-After": "1"},
-                )
-        try:
-            wait = reserve_login_attempt(*attempt_key, has_account=row is not None)
-            if wait > 0:
-                raise HTTPException(
-                    status_code=429,
-                    detail=f"Too many wrong tries. Try again in {describe_wait(wait)}.",
-                    headers={"Retry-After": str(math.ceil(wait))},
-                )
-            matches = verify_password(body.password, row[2] if row else UNUSED_PASSWORD_HASH)
-        finally:
-            checks.release()
-        if row is None or not matches:
+        attempt_key = (hash_token(body.username.lower()), device_id or 0)
+        matches, reserved = check_password(attempt_key, body.password, row[2] if row else None)
+        if not matches:
             raise HTTPException(status_code=401, detail="wrong username or password")
+        user_id, username, password_hash, is_admin, second_factor_since = row
+        if second_factor_since is not None and not remembered:
+            # The right password is not a wrong try, but it does not clear the earlier ones either
+            release_login_attempt(attempt_key, reserved)
+            login_token = secrets.token_urlsafe(32)
+            with login_lock:
+                drop_expired(waiting_logins, now)
+                waiting_logins[hash_token(login_token)] = {
+                    "user_id": user_id,
+                    "password_hash": password_hash,
+                    "attempt_key": attempt_key,
+                    "ends": now + LOGIN_SECOND_STEP_S,
+                }
+            return {"code_required": True, "login_token": login_token}
         with connect() as db:
-            db.execute("DELETE FROM login_attempts WHERE name_hash = ? AND device_id = ?", attempt_key)
-            expires_at = start_session(response, db, row[0])
-            trust_device(request, response, db, row[0])
-        return {"ok": True, "username": row[1], "is_admin": bool(row[3]), "expires_at": expires_at}
+            clear_login_attempts(db, attempt_key)
+            _, expires_at = start_session(response, db, user_id)
+            trust_device(request, response, db, user_id)
+        return describe_login(username, bool(is_admin), expires_at, second_factor_since is not None)
+
+    @app.post("/login/code")
+    def login_code(body: LoginCodeRequest, request: Request, response: Response):
+        """The second step of a login: a code from the authenticator app, or a recovery code."""
+        now = time.time()
+        waiting_key = hash_token(body.login_token)
+        with login_lock:
+            drop_expired(waiting_logins, now)
+            waiting = waiting_logins.get(waiting_key)
+        start_again = HTTPException(status_code=410, detail="This login took too long. Enter your password again.")
+        if waiting is None:
+            raise start_again
+        user_id, attempt_key = waiting["user_id"], waiting["attempt_key"]
+        reserved = reserve_login_attempt(*attempt_key, has_account=True)
+        kind = None
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT username, is_admin FROM users "
+                "WHERE id = ? AND password_hash = ? AND totp_confirmed_at IS NOT NULL",
+                (user_id, waiting["password_hash"]),
+            ).fetchone()
+            if row is not None:
+                kind = use_code(db, user_id, body.code)
+            if kind is not None:
+                clear_login_attempts(db, attempt_key)
+                session_key, expires_at = start_session(response, db, user_id)
+                trust_device(request, response, db, user_id, code_entered=True)
+                codes_left = recovery_codes_left(db, user_id)
+        if row is None:
+            # The password or the second factor was changed in the meantime
+            release_login_attempt(attempt_key, reserved)
+            with login_lock:
+                waiting_logins.pop(waiting_key, None)
+            raise start_again
+        if kind is None:
+            note_wrong_code(attempt_key, row[0])
+            raise HTTPException(status_code=401, detail=wrong_code_text(now))
+        with login_lock:
+            waiting_logins.pop(waiting_key, None)
+            if kind == "recovery":
+                drop_expired(recovery_logins, now)
+                recovery_logins[session_key] = {"ends": now + RECOVERY_LOGIN_SETUP_S}
+        return {
+            **describe_login(row[0], bool(row[1]), expires_at, second_factor=True),
+            "used_recovery_code": kind == "recovery",
+            "recovery_codes_left": codes_left,
+        }
 
     @app.post("/login/recover")
     def recover_admin(body: RecoveryRequest, request: Request, response: Response):
         """
-        Sets a new password with a code from the recovery command on the server. Wrong codes need no
-        limit, because a code is too long to guess in the minutes it works.
+        Sets a new password with a code from the recovery command on the server, and removes the second
+        factor, which may be lost too. Wrong codes need no limit, because a code is too long to guess in
+        the minutes it works.
         """
         now = time.time()
         code_hash = hash_recovery_code(body.code)
@@ -1354,11 +1663,12 @@ def create_app(
             db.execute("DELETE FROM admin_recovery WHERE user_id = ?", (user_id,))
             db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             db.execute("DELETE FROM trusted_devices WHERE user_id = ?", (user_id,))
+            remove_second_factor(db, user_id)
             db.execute("DELETE FROM login_attempts WHERE name_hash = ?", (hash_token(username.lower()),))
-            expires_at = start_session(response, db, user_id)
+            _, expires_at = start_session(response, db, user_id)
             trust_device(request, response, db, user_id)
-        log.warning("The password of the admin account %s was changed with a recovery code.", username)
-        return {"ok": True, "username": username, "is_admin": True, "expires_at": expires_at}
+        log.warning("The admin account %s got a new password with a code from the recovery command.", username)
+        return describe_login(username, True, expires_at, second_factor=False)
 
     @app.post("/logout")
     @app.post("/admin/logout")
@@ -1388,6 +1698,121 @@ def create_app(
             path="/",
         )
         return {"expires_at": expires_at, "session_seconds": SESSION_TTL_S}
+
+    # The second factor of the person who is logged in
+
+    def session_key_of(request: Request) -> str:
+        return hash_token(request.cookies.get(SESSION_COOKIE, ""))
+
+    def code_needed(request: Request, user: dict) -> bool:
+        """A code is needed to change a second factor, except shortly after a login with a recovery code."""
+        if not user["second_factor"]:
+            return False
+        with login_lock:
+            drop_expired(recovery_logins, time.time())
+            return session_key_of(request) not in recovery_logins
+
+    def prove_identity(request: Request, user: dict, body: IdentityProof, needs_code: bool) -> None:
+        """Asks for the password again, and for a code. Mistakes count like those at the login."""
+        with connect() as db:
+            stored = db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()[0]
+            device_id = find_trusted_device(db, request, user["id"])
+        attempt_key = (hash_token(user["username"].lower()), device_id or 0)
+        matches, reserved = check_password(attempt_key, body.password, stored)
+        if not matches:
+            raise HTTPException(status_code=403, detail="Wrong password.")
+        if needs_code and not (body.code or "").strip():
+            release_login_attempt(attempt_key, reserved)
+            raise HTTPException(status_code=403, detail="Enter a code from your authenticator app or a recovery code.")
+        with connect() as db:
+            accepted = not needs_code or use_code(db, user["id"], body.code) is not None
+            if accepted:
+                clear_login_attempts(db, attempt_key)
+        if not accepted:
+            note_wrong_code(attempt_key, user["username"])
+            raise HTTPException(status_code=403, detail=wrong_code_text(time.time()))
+
+    @app.get("/me/second-factor")
+    def get_second_factor(request: Request, user: dict = Depends(require_session)):
+        with connect() as db:
+            since = db.execute("SELECT totp_confirmed_at FROM users WHERE id = ?", (user["id"],)).fetchone()[0]
+            left = recovery_codes_left(db, user["id"])
+        return {
+            "enabled": since is not None,
+            "since": since,
+            "recovery_codes_left": left,
+            "setup_needs_code": code_needed(request, user),
+        }
+
+    @app.post("/me/second-factor/setup")
+    def begin_second_factor(body: IdentityProof, request: Request, user: dict = Depends(require_session)):
+        """Creates a key for the authenticator app. An earlier one keeps working until the new one is confirmed."""
+        prove_identity(request, user, body, code_needed(request, user))
+        secret = base64.b32encode(secrets.token_bytes(TOTP_SECRET_BYTES)).decode("ascii")
+        now = time.time()
+        with login_lock:
+            drop_expired(waiting_setups, now)
+            waiting_setups[session_key_of(request)] = {"secret": secret, "ends": now + SECOND_FACTOR_SETUP_S}
+        return {
+            "secret": secret,
+            "uri": f"otpauth://totp/OnlyGuarder:{quote(user['username'])}?secret={secret}&issuer=OnlyGuarder",
+        }
+
+    @app.post("/me/second-factor/confirm")
+    def confirm_second_factor(
+        body: SecondFactorCode, request: Request, response: Response, user: dict = Depends(require_session)
+    ):
+        """Switches the second factor on after the first right code, and shows the recovery codes once."""
+        now = time.time()
+        session_key = session_key_of(request)
+        with login_lock:
+            drop_expired(waiting_setups, now)
+            waiting = waiting_setups.get(session_key)
+        if waiting is None:
+            raise HTTPException(status_code=410, detail="This setup took too long. Start it again.")
+        step = matching_totp_step(waiting["secret"], body.code, now)
+        if step is None:
+            raise HTTPException(status_code=403, detail=wrong_code_text(now))
+        with login_lock:
+            # Two requests sent together must not both switch it on
+            if waiting_setups.get(session_key) is not waiting:
+                raise HTTPException(status_code=410, detail="This setup is already finished.")
+            del waiting_setups[session_key]
+            recovery_logins.pop(session_key, None)
+        with connect() as db:
+            # A session ended in the meantime, for example by a new password, must not change anything
+            kept = db.execute("UPDATE sessions SET verified_at = ? WHERE token_hash = ?", (now, session_key))
+            if kept.rowcount == 0:
+                raise HTTPException(status_code=401, detail="log in to continue")
+            remove_second_factor(db, user["id"])
+            db.execute(
+                "UPDATE users SET totp_secret = ?, totp_confirmed_at = ?, totp_last_step = ? WHERE id = ?",
+                (waiting["secret"], now, step, user["id"]),
+            )
+            codes = replace_recovery_codes(db, user["id"])
+            # The other sessions never asked for this second factor, so they end
+            db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", (user["id"], session_key))
+            trust_device(request, response, db, user["id"], code_entered=True)
+        return {"recovery_codes": codes}
+
+    @app.post("/me/second-factor/recovery-codes")
+    def renew_recovery_codes(body: IdentityProof, request: Request, user: dict = Depends(require_session)):
+        if not user["second_factor"]:
+            raise HTTPException(status_code=409, detail="Set up the second factor first.")
+        prove_identity(request, user, body, needs_code=True)
+        with connect() as db:
+            return {"recovery_codes": replace_recovery_codes(db, user["id"])}
+
+    @app.post("/me/second-factor/off")
+    def switch_off_second_factor(body: IdentityProof, request: Request, user: dict = Depends(require_session)):
+        if user["is_admin"]:
+            raise HTTPException(status_code=409, detail="Admins need a second factor. You can replace it instead.")
+        if not user["second_factor"]:
+            raise HTTPException(status_code=409, detail="The second factor is already off.")
+        prove_identity(request, user, body, needs_code=True)
+        with connect() as db:
+            remove_second_factor(db, user["id"])
+        return {"ok": True}
 
     # Admin settings, guards and rooms
 
@@ -1667,11 +2092,11 @@ def create_app(
 
     def user_rows(db: sqlite3.Connection, where: str = "", params: tuple = ()) -> list:
         rows = db.execute(
-            "SELECT id, username, is_admin FROM users " + where + " ORDER BY username COLLATE NOCASE",
+            "SELECT id, username, is_admin, totp_confirmed_at IS NOT NULL FROM users " + where + " ORDER BY username COLLATE NOCASE",
             params,
         ).fetchall()
         result = []
-        for user_id, username, is_admin in rows:
+        for user_id, username, is_admin, second_factor in rows:
             groups = db.execute(
                 "SELECT g.id, g.name FROM viewer_group_members m JOIN viewer_groups g ON g.id = m.group_id "
                 "WHERE m.user_id = ? ORDER BY g.name COLLATE NOCASE",
@@ -1682,6 +2107,7 @@ def create_app(
                     "id": user_id,
                     "username": username,
                     "is_admin": bool(is_admin),
+                    "second_factor": bool(second_factor),
                     "groups": [{"id": g[0], "name": g[1]} for g in groups],
                 }
             )
@@ -1742,6 +2168,17 @@ def create_app(
                 raise HTTPException(status_code=409, detail="the last admin user cannot be deleted")
             db.execute("DELETE FROM users WHERE id = ?", (user_id,))
         return {"removed": user_id}
+
+    @app.delete("/admin/users/{user_id}/second-factor")
+    def reset_second_factor(user_id: int, admin: dict = Depends(require_admin)):
+        """For someone who lost their phone and recovery codes. Their password stays the same."""
+        if user_id == admin["id"]:
+            raise HTTPException(status_code=409, detail="Replace your own second factor in Settings, My security.")
+        with connect() as db:
+            if db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
+                raise HTTPException(status_code=404, detail="unknown user")
+            remove_second_factor(db, user_id)
+            return user_rows(db, "WHERE id = ?", (user_id,))[0]
 
     def group_rows(db: sqlite3.Connection, where: str = "", params: tuple = ()) -> list:
         groups = db.execute(
@@ -1815,7 +2252,8 @@ def create_app(
 
     # Software update
 
-    @app.get("/admin/update", dependencies=[Depends(require_admin)])
+    # Readable without a second factor, so the page that started an update can still report how it ended
+    @app.get("/admin/update", dependencies=[Depends(require_admin_account)])
     def get_update(logs: bool = False):
         status = read_update_status()
         installed = installed_commit_file.read_text(encoding="utf-8").strip() if installed_commit_file.exists() else None
@@ -2353,8 +2791,11 @@ def create_app(
                     "last_event_ready": True,
                 }
             )
+        with connect() as db:
+            alerts_mode = get_setting(db, "alerts_mode") or DEFAULT_ALERTS_MODE
         return {
-            "user": {"username": user["username"], "is_admin": user["is_admin"]},
+            "user": {key: user[key] for key in ("username", "is_admin", "second_factor", "can_change")},
+            **({"alerts_mode": alerts_mode} if user["is_admin"] else {}),
             "rooms": [{"id": r[0], "name": r[1]} for r in visible_rooms],
             "cameras": items,
         }

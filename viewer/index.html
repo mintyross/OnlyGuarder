@@ -178,6 +178,24 @@
   .overlay .panel { width: min(100%, 520px); margin: 0 0 0 0; border-radius: 14px 14px 0 0; max-height: 80vh; overflow: auto; }
 
   .page-title { font-size: 1.35rem; margin-bottom: 10px; }
+
+  /* The second factor */
+  .watch-only { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); font-size: .92rem; }
+  .watch-only[hidden] { display: none; }
+  .qr-code { display: block; width: min(100%, 220px); margin: 0 auto; border-radius: 6px; }
+  .authenticator-key { display: block; padding: 10px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; font-size: 1rem; text-align: center; user-select: all; }
+  .proof-field { display: grid; gap: 6px; }
+  .proof-field input { width: 100%; min-height: 44px; }
+  .recovery-codes { margin: 0; padding: 12px 12px 12px 52px; display: grid; gap: 6px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; font-family: monospace; font-size: 1.05rem; }
+  @media print {
+    body:has(.recovery-codes) > *:not(.settings-backdrop) { display: none !important; }
+    body:has(.recovery-codes) { background: #fff; }
+    .settings-backdrop:has(.recovery-codes) { position: static; background: none; }
+    .settings-backdrop .recovery-codes { background: none; border: 0; color: #000; }
+    .settings-dialog:has(.recovery-codes) { border: 0; background: none; color: #000; max-height: none; }
+    .settings-dialog:has(.recovery-codes) .settings-help { color: #000; }
+    .settings-dialog:has(.recovery-codes) .settings-dialog-actions { display: none; }
+  }
   h3 { font-size: .98rem; margin-bottom: 6px; }
   .section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 22px 0 10px; }
   .section-head h2 { margin: 0; }
@@ -481,6 +499,7 @@
   </button>
 </nav>
 <main>
+  <div id="watch-only" class="watch-only" hidden></div>
   <div id="status" class="status"></div>
   <div id="view">Loading…</div>
 </main>
@@ -490,7 +509,7 @@
 </div>
 
 <script>
-const SETTINGS_SECTIONS = { storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", server: "Server" };
+const SETTINGS_SECTIONS = { storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", security: "My security", server: "Server" };
 const LAYOUT_POLL_MS = 3000;
 const DASHBOARD_POLL_MS = 5000;
 const SNAPSHOT_POLL_MS = 2000;
@@ -504,7 +523,7 @@ const $ = (id) => document.getElementById(id);
 const view = $("view");
 const statusLine = $("status");
 
-let me = null;               // { username, is_admin } once logged in
+let me = null;               // { username, is_admin, second_factor, can_change } once logged in
 let sessionEndsAt = 0;       // milliseconds
 let layout = null;
 let layoutKey = "";
@@ -597,6 +616,11 @@ function isAdmin() {
   return Boolean(me && me.is_admin);
 }
 
+// An admin without a second factor can only watch
+function canChange() {
+  return Boolean(me && me.can_change);
+}
+
 function camera(guard) {
   return layout ? layout.cameras.find((c) => c.guard_id === guard) || null : null;
 }
@@ -676,6 +700,8 @@ function notifRow(item) {
 }
 
 async function openNotification(item) {
+  // A warning about a login belongs to no camera
+  if (!item.guard_id) return;
   if (item.kind !== "motion" || !item.ref_id) {
     location.hash = `#/camera/${encodeURIComponent(item.guard_id)}`;
     return;
@@ -942,7 +968,7 @@ function createPlayer() {
   });
 
   const attachDelete = (guard, segment) => {
-    if (!isAdmin() || !segment) return;
+    if (!canChange() || !segment) return;
     actions.append(button("Delete this footage", "danger small", async () => {
       if (!confirm("Delete this footage for good? It cannot be undone.")) return;
       try {
@@ -958,7 +984,7 @@ function createPlayer() {
   };
 
   const attachKeep = (guard, from, to) => {
-    if (!isAdmin()) return;
+    if (!canChange()) return;
     const keep = button("Keep", "secondary small", async () => {
       try {
         await api("PUT", `/admin/guards/${encodeURIComponent(guard)}/protect`, { from, to, protected: true });
@@ -1526,15 +1552,15 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   const stopLivePicture = liveNode.tagName === "IMG" ? startLivePicture(liveNode, cam.guard_id, () => Number(fpsSlider.value)) : null;
   fpsSlider.setAttribute("aria-label", "Live preview frame rate");
   const fpsLabel = el("span", "muted", `${Number(fpsSlider.value).toFixed(1)} FPS target`);
-  const fpsStatus = el("span", "muted", isAdmin() ? "The phone sends at this rate while the live view is open." : "Capture rate is set by an admin.");
-  fpsSlider.disabled = !isAdmin();
-  fpsSlider.title = isAdmin() ? "Target snapshot rate for this camera" : "Only an admin can change the camera capture rate";
+  const fpsStatus = el("span", "muted", canChange() ? "The phone sends at this rate while the live view is open." : "Capture rate is set by an admin.");
+  fpsSlider.disabled = !canChange();
+  fpsSlider.title = canChange() ? "Target snapshot rate for this camera" : "Only an admin can change the camera capture rate";
   fpsSlider.addEventListener("input", () => {
     const fps = Number(fpsSlider.value);
     fpsLabel.textContent = `${fps.toFixed(1)} FPS target`;
   });
   fpsSlider.addEventListener("change", () => {
-    if (!isAdmin()) return;
+    if (!canChange()) return;
     const fps = Number(fpsSlider.value);
     sendControl(cam.guard_id, {
       recording: cam.desired_recording,
@@ -1703,9 +1729,11 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   if (cam.removed) {
     side.append(el("p", "muted", "This camera was removed. Its recorded footage stays until deleted or cleared by the storage limit."));
   } else {
-    side.append(isAdmin()
+    side.append(canChange()
       ? controlPanel(cam)
-      : el("p", "muted", "Only admin users can change this camera."));
+      : el("p", "muted", isAdmin()
+        ? "Set up your second factor to change this camera."
+        : "Only admin users can change this camera."));
   }
 
   const dayIncPanel = el("section", "panel");
@@ -2158,6 +2186,7 @@ function renderDashboard() {
     const home = button("Home", "", () => setAlertsMode("home"));
     const away = button("Away", "", () => setAlertsMode("away"));
     segmented.append(home, away);
+    home.disabled = away.disabled = !canChange();
     const showMode = (mode) => {
       home.classList.toggle("on", mode === "home");
       away.classList.toggle("on", mode === "away");
@@ -2212,7 +2241,7 @@ function renderDashboard() {
     spark.title = `Hourly incidents today: ${stats.hourly_today.join(", ")}`;
 
     if (storageUi && stats.storage) {
-      promptCleanup(stats.storage);
+      if (canChange()) promptCleanup(stats.storage);
       const s = stats.storage;
       const usedRatio = s.quota_bytes ? s.used_bytes / s.quota_bytes : 0;
       storageUi.big.textContent = sizeText(s.used_bytes);
@@ -2287,14 +2316,9 @@ function renderDashboard() {
   dashboardRefresh = load;
   load().catch((error) => { if (token === renderToken) setStatus(error.message, true); });
   if (isAdmin()) {
-    api("GET", "/admin/settings").then((settings) => {
-      if (token !== renderToken) return;
-      const home = lower.querySelector(".mode-switch button");
-      const away = lower.querySelectorAll(".mode-switch button")[1];
-      const mode = settings.alerts_mode || "away";
-      home.classList.toggle("on", mode === "home");
-      away.classList.toggle("on", mode === "away");
-    }).catch(() => {});
+    const [home, away] = lower.querySelectorAll(".mode-switch button");
+    home.classList.toggle("on", layout.alerts_mode === "home");
+    away.classList.toggle("on", layout.alerts_mode === "away");
   }
   recentIncidentItems(12).then((items) => {
     if (token !== renderToken) return;
@@ -2360,6 +2384,384 @@ async function sendControl(guard, body, state, doneText) {
 }
 
 
+// QR code for the authenticator setup: byte mode, error correction level M, versions 1 to 10.
+// The key must not leave the home, so no outside service draws it.
+
+const QR_ECC_PER_BLOCK = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];
+const QR_BLOCKS = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
+const QR_ALIGNMENT = [[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+const QR_MASKS = [
+  (x, y) => (x + y) % 2 === 0,
+  (x, y) => y % 2 === 0,
+  (x) => x % 3 === 0,
+  (x, y) => (x + y) % 3 === 0,
+  (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0,
+  (x, y) => (x * y) % 2 + (x * y) % 3 === 0,
+  (x, y) => ((x * y) % 2 + (x * y) % 3) % 2 === 0,
+  (x, y) => ((x + y) % 2 + (x * y) % 3) % 2 === 0,
+];
+
+function qrMultiply(a, b) {
+  let product = 0;
+  for (let bit = 7; bit >= 0; bit--) {
+    product = (product << 1) ^ ((product >>> 7) * 0x11D);
+    product ^= ((b >>> bit) & 1) * a;
+  }
+  return product;
+}
+
+function qrErrorCorrection(data, length) {
+  const divisor = new Array(length).fill(0);
+  divisor[length - 1] = 1;
+  let root = 1;
+  for (let i = 0; i < length; i++) {
+    for (let j = 0; j < length; j++) {
+      divisor[j] = qrMultiply(divisor[j], root);
+      if (j + 1 < length) divisor[j] ^= divisor[j + 1];
+    }
+    root = qrMultiply(root, 2);
+  }
+  const rest = new Array(length).fill(0);
+  for (const value of data) {
+    const factor = value ^ rest.shift();
+    rest.push(0);
+    divisor.forEach((part, i) => { rest[i] ^= qrMultiply(part, factor); });
+  }
+  return rest;
+}
+
+// The number of bytes a version holds, data and error correction together
+function qrTotalBytes(version) {
+  let modules = (16 * version + 128) * version + 64;
+  if (version >= 2) {
+    const count = QR_ALIGNMENT[version].length;
+    modules -= (25 * count - 10) * count - 55;
+    if (version >= 7) modules -= 36;
+  }
+  return Math.floor(modules / 8);
+}
+
+function qrCodewords(bytes, version) {
+  const dataLength = qrTotalBytes(version) - QR_ECC_PER_BLOCK[version] * QR_BLOCKS[version];
+  const bits = [];
+  const put = (value, length) => { for (let i = length - 1; i >= 0; i--) bits.push((value >>> i) & 1); };
+  put(4, 4);
+  put(bytes.length, version < 10 ? 8 : 16);
+  for (const byte of bytes) put(byte, 8);
+  put(0, Math.min(4, dataLength * 8 - bits.length));
+  put(0, (8 - bits.length % 8) % 8);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) data.push(parseInt(bits.slice(i, i + 8).join(""), 2));
+  for (let pad = 0xEC; data.length < dataLength; pad ^= 0xEC ^ 0x11) data.push(pad);
+
+  // Longer blocks come last, and the blocks are woven together byte by byte
+  const count = QR_BLOCKS[version];
+  const shortLength = Math.floor(dataLength / count);
+  const longBlocks = dataLength % count;
+  const blocks = [];
+  let start = 0;
+  for (let i = 0; i < count; i++) {
+    const length = shortLength + (i >= count - longBlocks ? 1 : 0);
+    const part = data.slice(start, start + length);
+    start += length;
+    blocks.push({ part, check: qrErrorCorrection(part, QR_ECC_PER_BLOCK[version]) });
+  }
+  const result = [];
+  for (let i = 0; i <= shortLength; i++) for (const block of blocks) if (i < block.part.length) result.push(block.part[i]);
+  for (let i = 0; i < QR_ECC_PER_BLOCK[version]; i++) for (const block of blocks) result.push(block.check[i]);
+  return result;
+}
+
+function qrPenalty(grid) {
+  const size = grid.length;
+  let penalty = 0;
+  let dark = 0;
+  const lines = [...grid, ...grid.map((_, x) => grid.map((row) => row[x]))];
+  for (const line of lines) {
+    const text = line.map(Number).join("");
+    for (const run of text.match(/0{5,}|1{5,}/g) || []) penalty += run.length - 2;
+    for (let i = 0; i + 11 <= size; i++) {
+      const part = text.slice(i, i + 11);
+      if (part === "10111010000" || part === "00001011101") penalty += 40;
+    }
+  }
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (grid[y][x]) dark++;
+      if (x && y && grid[y][x] === grid[y - 1][x] && grid[y][x] === grid[y][x - 1] && grid[y][x] === grid[y - 1][x - 1]) penalty += 3;
+    }
+  }
+  return penalty + Math.floor(Math.abs(dark * 20 - size * size * 10) / (size * size)) * 10;
+}
+
+// Rows of true for dark and false for light
+function qrMatrix(text, forcedMask = null) {
+  const bytes = [...new TextEncoder().encode(text)];
+  const fits = (v) => 4 + (v < 10 ? 8 : 16) + bytes.length * 8 <= (qrTotalBytes(v) - QR_ECC_PER_BLOCK[v] * QR_BLOCKS[v]) * 8;
+  let version = 1;
+  while (version <= 10 && !fits(version)) version++;
+  if (version > 10) throw new Error("The text is too long for the QR code.");
+  const size = version * 4 + 17;
+  const grid = Array.from({ length: size }, () => new Array(size).fill(false));
+  const fixed = Array.from({ length: size }, () => new Array(size).fill(false));
+  const set = (x, y, dark) => {
+    if (x < 0 || y < 0 || x >= size || y >= size) return;
+    grid[y][x] = Boolean(dark);
+    fixed[y][x] = true;
+  };
+
+  for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]]) {
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const ring = Math.max(Math.abs(dx), Math.abs(dy));
+        set(cx + dx, cy + dy, ring !== 2 && ring !== 4);
+      }
+    }
+  }
+  const centers = QR_ALIGNMENT[version];
+  const last = centers.length - 1;
+  centers.forEach((cx, i) => centers.forEach((cy, j) => {
+    if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) return;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+  }));
+  if (version >= 7) {
+    let rest = version;
+    for (let i = 0; i < 12; i++) rest = (rest << 1) ^ ((rest >>> 11) * 0x1F25);
+    const bits = (version << 12) | rest;
+    for (let i = 0; i < 18; i++) {
+      const a = size - 11 + i % 3;
+      const b = Math.floor(i / 3);
+      set(a, b, (bits >>> i) & 1);
+      set(b, a, (bits >>> i) & 1);
+    }
+  }
+  const drawFormat = (mask) => {
+    // Level M is 0 in the format bits
+    let rest = mask;
+    for (let i = 0; i < 10; i++) rest = (rest << 1) ^ ((rest >>> 9) * 0x537);
+    const bits = ((mask << 10) | rest) ^ 0x5412;
+    const bit = (i) => (bits >>> i) & 1;
+    for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+    set(8, 7, bit(6));
+    set(8, 8, bit(7));
+    set(7, 8, bit(8));
+    for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+    for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(i));
+    for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(i));
+    set(8, size - 8, true);
+  };
+  drawFormat(0);
+
+  // The bytes run up and down in columns of two, from the right, around the vertical timing line
+  const words = qrCodewords(bytes, version);
+  let index = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let step = 0; step < size; step++) {
+      for (const x of [right, right - 1]) {
+        const y = ((right + 1) & 2) === 0 ? size - 1 - step : step;
+        if (fixed[y][x] || index >= words.length * 8) continue;
+        grid[y][x] = ((words[index >>> 3] >>> (7 - (index & 7))) & 1) === 1;
+        index++;
+      }
+    }
+  }
+
+  const applyMask = (mask) => {
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (!fixed[y][x] && QR_MASKS[mask](x, y)) grid[y][x] = !grid[y][x];
+  };
+  let best = forcedMask;
+  if (best === null) {
+    let lowest = Infinity;
+    for (let mask = 0; mask < 8; mask++) {
+      applyMask(mask);
+      drawFormat(mask);
+      const penalty = qrPenalty(grid);
+      if (penalty < lowest) { lowest = penalty; best = mask; }
+      applyMask(mask);
+    }
+  }
+  applyMask(best);
+  drawFormat(best);
+  return grid;
+}
+
+function qrPicture(text) {
+  const grid = qrMatrix(text);
+  const edge = 4;
+  const size = grid.length + edge * 2;
+  const path = grid.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x + edge} ${y + edge}h1v1h-1z` : ""))).join("");
+  const svg = svgEl("svg", { class: "qr-code", viewBox: `0 0 ${size} ${size}`, role: "img", "aria-label": "QR code for the authenticator app", "shape-rendering": "crispEdges" });
+  svg.append(svgEl("rect", { width: size, height: size, fill: "#fff" }), svgEl("path", { d: path, fill: "#000" }));
+  return svg;
+}
+
+// The second factor: setup, recovery codes and the direct check of password and code
+
+function proofFields(needsCode) {
+  const box = el("div", "settings-dialog-body");
+  const input = (id, label, type, autocomplete) => {
+    const node = el("input");
+    node.id = id;
+    node.type = type;
+    node.autocomplete = autocomplete;
+    node.maxLength = type === "password" ? 200 : 64;
+    const caption = el("label", "settings-label", label);
+    caption.htmlFor = id;
+    const row = el("div", "proof-field");
+    row.append(caption, node);
+    box.append(row);
+    return node;
+  };
+  const password = input("proof-password", "Your password", "password", "current-password");
+  const code = needsCode ? input("proof-code", "Code from your authenticator app, or a recovery code", "text", "one-time-code") : null;
+  if (code) code.spellcheck = false;
+  return { box, read: () => ({ password: password.value, code: code ? code.value.trim() : null }) };
+}
+
+// Enter in a field presses the main button of the dialog
+function submitOnEnter(node, panel) {
+  node.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.target.tagName !== "INPUT") return;
+    event.preventDefault();
+    const main = [...panel.querySelectorAll(".settings-dialog-actions button")].pop();
+    if (main && !main.disabled) main.click();
+  });
+}
+
+function proofDialog({ title, text, needsCode, confirmLabel, danger = false, onProof }) {
+  const fields = proofFields(needsCode);
+  fields.box.prepend(el("p", "settings-help", text));
+  const dialog = settingsDialog({
+    title,
+    body: fields.box,
+    actions: [
+      { label: "Cancel", className: "secondary", action: (d) => d.close() },
+      {
+        label: confirmLabel,
+        className: danger ? "danger" : "primary",
+        action: async (d) => {
+          const proof = fields.read();
+          if (!proof.password) { d.error("Enter your password."); return; }
+          if (needsCode && !proof.code) { d.error("Enter a code."); return; }
+          await onProof(proof, d);
+        },
+      },
+    ],
+  });
+  submitOnEnter(fields.box, dialog.panel);
+  return dialog;
+}
+
+function showRecoveryCodes(dialog, codes, onDone) {
+  const body = el("div", "settings-dialog-body");
+  const list = el("ol", "recovery-codes");
+  for (const code of codes) list.append(el("li", "", code));
+  body.append(
+    el("p", "settings-help", "Each code works once, in place of the code from your app. You need them if you lose your phone. They are shown only now."),
+    list,
+    el("p", "settings-help", "Do not keep them only on the phone with the authenticator app."),
+  );
+  const copy = button("Copy", "secondary", () => settingsCopyText(codes.join("\n"), copy));
+  const print = button("Print", "secondary", () => window.print());
+  dialog.setTitle("Your recovery codes");
+  dialog.setBody(body);
+  dialog.setActions([copy, print, { label: "I saved them", className: "primary", action: (d) => { d.close(); onDone(); } }]);
+  // A click beside the dialog or Escape would lose the codes
+  dialog.keepOpen = true;
+}
+
+function showAuthenticatorKey(dialog, started, onDone) {
+  const body = el("div", "settings-dialog-body");
+  const link = el("a", "", "Open the authenticator app on this phone");
+  link.href = started.uri;
+  const key = el("code", "authenticator-key", started.secret.match(/.{1,4}/g).join(" "));
+  const code = el("input");
+  code.id = "setup-code";
+  code.type = "text";
+  code.inputMode = "numeric";
+  code.autocomplete = "one-time-code";
+  code.maxLength = 10;
+  const caption = el("label", "settings-label", "The 6-digit code the app shows now");
+  caption.htmlFor = code.id;
+  const row = el("div", "proof-field");
+  row.append(caption, code);
+  body.append(
+    el("p", "settings-help", "Scan this with an authenticator app. Any standard one will do."),
+    qrPicture(started.uri),
+    link,
+    el("p", "settings-help", "Or type this key into the app:"),
+    key,
+    row,
+  );
+  dialog.setTitle("Add OnlyGuarder to your app");
+  dialog.setBody(body);
+  dialog.setActions([
+    { label: "Cancel", className: "secondary", action: (d) => d.close() },
+    {
+      label: "Switch on",
+      className: "primary",
+      action: async (d) => {
+        if (!code.value.trim()) { d.error("Enter the code from the app."); return; }
+        const reply = await api("POST", "/me/second-factor/confirm", { code: code.value.trim() });
+        showRecoveryCodes(d, reply.recovery_codes, onDone);
+        // The admin pages open at once
+        loadLayout(true);
+      },
+    },
+  ]);
+  submitOnEnter(row, dialog.panel);
+  code.focus();
+}
+
+async function setUpSecondFactor(onDone = () => {}) {
+  const state = await api("GET", "/me/second-factor");
+  proofDialog({
+    title: state.enabled ? "Replace your authenticator" : "Set up your second factor",
+    text: state.enabled
+      ? "The old authenticator and the old recovery codes stop working when the new one is switched on. Other devices are signed out."
+      : "You need an authenticator app on your phone. After the setup, its code is asked for on new devices and then every 30 days. Other devices are signed out.",
+    needsCode: state.setup_needs_code,
+    confirmLabel: "Continue",
+    onProof: async (proof, dialog) => {
+      showAuthenticatorKey(dialog, await api("POST", "/me/second-factor/setup", proof), onDone);
+    },
+  });
+}
+
+function startSecondFactorSetup(onDone) {
+  setUpSecondFactor(onDone).catch((error) => setStatus(error.message, true));
+}
+
+function offerSecondFactor(reply) {
+  const lostPhone = reply.used_recovery_code;
+  if (!lostPhone && (!reply.is_admin || reply.second_factor)) return;
+  const left = reply.recovery_codes_left;
+  settingsDialog({
+    title: lostPhone ? "Set up a new authenticator?" : "Set up your second factor",
+    body: el("p", "settings-help", lostPhone
+      ? `You used a recovery code, and ${left} ${left === 1 ? "is" : "are"} left. If you lost your phone, set up a new authenticator now. For the next 15 minutes this needs only your password.`
+      : "Admins need a code from an authenticator app. Until you set it up, you can watch everything but change nothing."),
+    actions: [
+      { label: "Not now", className: "secondary", action: (d) => d.close() },
+      { label: "Set up", className: "primary", action: (d) => { d.close(); startSecondFactorSetup(() => renderPage()); } },
+    ],
+  });
+}
+
+function updateWatchOnlyNote() {
+  const note = $("watch-only");
+  note.hidden = !isAdmin() || canChange();
+  if (note.hidden) return;
+  note.replaceChildren(el("span", "", me.second_factor
+    ? "You can watch, but not change anything. Log in again to change this."
+    : "You can watch, but not change anything, until you set up your second factor."));
+  note.append(me.second_factor
+    ? button("Log in again", "secondary small", logOut)
+    : button("Set up", "btn-primary small", () => startSecondFactorSetup(() => renderPage())));
+}
+
 // Settings: every admin tool in one place
 
 const SETTINGS_SECTION_INFO = {
@@ -2380,6 +2782,12 @@ const SETTINGS_SECTION_INFO = {
     summary: "Viewer accounts, roles and room access",
     description: "Manage who can watch and which rooms each group can see.",
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 11a3 3 0 100-6M18 20c0-2.4-1-4.5-2.6-5.8"/></svg>',
+  },
+  security: {
+    label: "My security",
+    summary: "Second factor and recovery codes",
+    description: "Protect your own account with an authenticator app.",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
   },
   server: {
     label: "Server",
@@ -2481,13 +2889,17 @@ function settingsDialog({ title, body, actions = [] }) {
   panel.append(heading, bodyBox, actionsBox);
   backdrop.append(panel);
   backdrop.addEventListener("click", (event) => {
-    if (event.target === backdrop) handle.close();
+    if (event.target === backdrop && !handle.keepOpen) handle.close();
   });
 
   const focusables = () => [...panel.querySelectorAll("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href]")]
     .filter((node) => node.getClientRects().length > 0);
   const handle = {
     panel,
+    keepOpen: false,
+    setTitle(text) {
+      heading.textContent = text;
+    },
     close() {
       document.removeEventListener("keydown", onKey, true);
       backdrop.remove();
@@ -2522,7 +2934,7 @@ function settingsDialog({ title, body, actions = [] }) {
     if ([...document.querySelectorAll(".settings-backdrop")].pop() !== backdrop) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      handle.close();
+      if (!handle.keepOpen) handle.close();
       return;
     }
     if (event.key !== "Tab") return;
@@ -3295,14 +3707,21 @@ function renderSettings(section) {
   titleEl.textContent = title;
   titleEl.title = title;
   syncSettingsBack();
-  if (!isAdmin()) {
-    view.append(el("p", "muted", "Only admin users can open this page."));
+  // Only My security is open to viewers, and to admins who still need their second factor
+  const sections = Object.entries(SETTINGS_SECTION_INFO).filter(([id]) => canChange() || id === "security");
+  if (!sections.some(([id]) => id === section)) {
+    const text = !isAdmin()
+      ? "Only admin users can open this page."
+      : me.second_factor ? "Log in again to open this page." : "This page opens after you set up your second factor.";
+    const link = el("a", "", "Go to My security");
+    link.href = "#/settings/security";
+    view.append(el("p", "muted", text), link);
     return;
   }
 
   if (phone && !/^#\/settings\/[a-z]+/.test(location.hash)) {
     const list = el("ul", "settings-section-list");
-    for (const [id, info] of Object.entries(SETTINGS_SECTION_INFO)) {
+    for (const [id, info] of sections) {
       const li = el("li");
       const link = el("a", "settings-section-row");
       link.href = `#/settings/${id}`;
@@ -3326,7 +3745,7 @@ function renderSettings(section) {
   const nav = el("nav", "settings-nav");
   nav.setAttribute("aria-label", "Settings sections");
   const navUl = el("ul");
-  for (const [id, info] of Object.entries(SETTINGS_SECTION_INFO)) {
+  for (const [id, info] of sections) {
     const li = el("li");
     const link = el("a");
     link.href = `#/settings/${id}`;
@@ -3849,11 +4268,22 @@ function renderSettings(section) {
 
     const userItems = users.map((user) => ({
       primary: user.username,
-      cells: [user.is_admin ? "Admin" : "Viewer", user.groups.map((g) => g.name).join(", ") || "None"],
-      meta: [`Role: ${user.is_admin ? "Admin" : "Viewer"}`, `Groups: ${user.groups.map((g) => g.name).join(", ") || "None"}`],
+      cells: [user.is_admin ? "Admin" : "Viewer", user.second_factor ? "On" : "Off", user.groups.map((g) => g.name).join(", ") || "None"],
+      meta: [`Role: ${user.is_admin ? "Admin" : "Viewer"}`, `Second factor: ${user.second_factor ? "On" : "Off"}`, `Groups: ${user.groups.map((g) => g.name).join(", ") || "None"}`],
       menu: [
         { label: "Edit account", action: () => editAccountDialog(user, reload, say) },
         { label: "New password", action: () => passwordDialog(user, reload, say) },
+        ...(user.second_factor && user.username !== me.username ? [{
+          label: "Reset second factor",
+          action: () => settingsConfirm({
+            title: `Reset the second factor of "${user.username}"?`,
+            message: `Use this when ${user.username} lost the authenticator and the recovery codes. Until a new setup, the password alone is enough to log in.${user.is_admin ? " This admin can only watch until then." : ""}`,
+            confirmLabel: "Reset second factor",
+            onConfirm: async () => {
+              try { await api("DELETE", `/admin/users/${user.id}/second-factor`); await reload(`The second factor of "${user.username}" was reset.`); } catch (error) { say(error.message); }
+            },
+          }),
+        }] : []),
         {
           label: "Delete account",
           danger: true,
@@ -3911,7 +4341,7 @@ function renderSettings(section) {
       username.addEventListener("input", () => dialog.error(""));
       password.addEventListener("input", () => dialog.error(""));
     }));
-    accountsGroup.append(settingsList(userItems, ["Name", "Role", "Groups"], phone));
+    accountsGroup.append(settingsList(userItems, ["Name", "Role", "Second factor", "Groups"], phone));
     box.append(accountsGroup);
 
     const groupItems = groups.map((group) => ({
@@ -4112,6 +4542,72 @@ function renderSettings(section) {
     });
   }
 
+  // ------ My security ------
+
+  async function settingsSecurity(box, say, token) {
+    const state = await api("GET", "/me/second-factor");
+    if (token !== renderToken) return;
+    box.textContent = "";
+    box.append(settingsHeading(SETTINGS_SECTION_INFO.security));
+    const reload = async (text) => {
+      if (token !== renderToken) return;
+      await settingsSecurity(box, say, token);
+      if (text) say(text, true);
+    };
+
+    const factor = settingsGroup("Second factor");
+    const status = el("div", "settings-status-top");
+    status.append(el("span", `settings-dot${state.enabled ? " online" : ""}`), el("span", "", state.enabled ? "On" : "Off"));
+    factor.append(status);
+    if (state.enabled) {
+      factor.append(el("p", "settings-help", `Switched on ${timeText(state.since)}. A code from your authenticator app is asked for on new devices, and then every 30 days on each device.`));
+    } else {
+      factor.append(el("p", "settings-help", isAdmin()
+        ? "Admins need a second factor. Until you set it up, you can watch everything but change nothing."
+        : "A code from an authenticator app protects your account when someone learns your password. At home it is your choice."));
+    }
+    const row = el("div", "row");
+    row.append(button(state.enabled ? "Replace authenticator" : "Set up", state.enabled ? "secondary" : "primary",
+      () => startSecondFactorSetup(() => {
+        // The rest of Settings opens for an admin, so the whole page is drawn again
+        if (route().name === "settings") renderPage();
+      })));
+    if (state.enabled && !isAdmin()) {
+      row.append(button("Switch off", "danger", () => proofDialog({
+        title: "Switch off the second factor?",
+        text: "After this, your password alone is enough to log in.",
+        needsCode: true,
+        confirmLabel: "Switch off",
+        danger: true,
+        onProof: async (proof, dialog) => {
+          await api("POST", "/me/second-factor/off", proof);
+          dialog.close();
+          await loadLayout(true);
+          await reload("The second factor is off.");
+        },
+      })));
+    }
+    factor.append(row);
+    box.append(factor);
+
+    if (!state.enabled) return;
+    const recovery = settingsGroup("Recovery codes");
+    recovery.append(
+      el("p", "settings-help", `${state.recovery_codes_left} of 10 codes are unused. Each one works once, in place of the code from your app.`),
+      el("div", "row", button("Make new codes", "secondary", () => proofDialog({
+        title: "Make new recovery codes",
+        text: "Your old recovery codes stop working.",
+        needsCode: true,
+        confirmLabel: "Make new codes",
+        onProof: async (proof, dialog) => {
+          const reply = await api("POST", "/me/second-factor/recovery-codes", proof);
+          showRecoveryCodes(dialog, reply.recovery_codes, () => reload());
+        },
+      }))),
+    );
+    box.append(recovery);
+  }
+
   // ------ Server ------
 
   async function settingsServer(box, say, token) {
@@ -4219,7 +4715,7 @@ function renderSettings(section) {
   }
 
   if (token === renderToken) {
-    const draw = { storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, server: settingsServer }[section];
+    const draw = { storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, security: settingsSecurity, server: settingsServer }[section];
     draw(box, say, token).catch((error) => { if (token === renderToken) report(error); });
   }
 }
@@ -4237,7 +4733,7 @@ function route() {
   if (head === "events" || head === "motion") return { name: "events", query };
   if (head === "settings" || head === "admin") {
     const known = Object.prototype.hasOwnProperty.call(SETTINGS_SECTIONS, arg || "");
-    return { name: "settings", section: known ? arg : "storage", query };
+    return { name: "settings", section: known ? arg : canChange() ? "storage" : "security", query };
   }
   return { name: "dashboard", query };
 }
@@ -4292,6 +4788,8 @@ async function logOut() {
 
 function layoutKeyOf(data) {
   return JSON.stringify({
+    user: data.user,
+    alerts_mode: data.alerts_mode,
     rooms: data.rooms,
     cameras: data.cameras.map((c) => ({
       guard_id: c.guard_id,
@@ -4325,18 +4823,22 @@ function clearSignedInPage() {
   $("nav").hidden = true;
   $("bell").hidden = true;
   $("session").hidden = true;
+  $("watch-only").hidden = true;
+  // A dialog of the ended session must not stay over the login
+  for (const backdrop of document.querySelectorAll(".settings-backdrop")) backdrop.remove();
   stopDashboard();
   hideNotifPanel();
   view.textContent = "";
 }
 
 async function enterViewer(reply) {
-  me = { username: reply.username, is_admin: reply.is_admin };
+  me = { username: reply.username, is_admin: reply.is_admin, second_factor: reply.second_factor, can_change: reply.can_change };
   sessionEndsAt = reply.expires_at * 1000;
   showSession();
   await loadLayout(true);
   if (!location.hash) location.hash = "#/dashboard";
   else renderPage();
+  offerSecondFactor(reply);
 }
 
 function showLogin(message, needsSetup = false) {
@@ -4372,7 +4874,8 @@ function showLogin(message, needsSetup = false) {
     submit.disabled = true;
     try {
       const reply = await api("POST", "/login", { username: user.value.trim(), password: pass.value });
-      await enterViewer(reply);
+      if (reply.code_required) showCodeStep(reply.login_token);
+      else await enterViewer(reply);
     } catch (failure) {
       error.textContent = failure.message;
       submit.disabled = false;
@@ -4384,13 +4887,66 @@ function showLogin(message, needsSetup = false) {
   setTimeout(() => pass.focus(), 0);
 }
 
+function showCodeStep(loginToken) {
+  clearSignedInPage();
+  const box = el("section", "login panel");
+  const help = el("p", "muted", "");
+  const form = el("form");
+  const caption = el("label", "", "");
+  caption.htmlFor = "login-code";
+  const code = el("input");
+  code.id = "login-code";
+  code.type = "text";
+  code.required = true;
+  code.spellcheck = false;
+  const submit = button("Log in", "", () => {});
+  submit.type = "submit";
+  const error = el("div", "status alert", "");
+  error.setAttribute("role", "status");
+  form.append(caption, code, submit, error);
+  let recovery = false;
+  const other = button("", "secondary login-help", () => { recovery = !recovery; draw(); });
+  const draw = () => {
+    help.textContent = recovery
+      ? "Type one of the recovery codes you saved during the setup. It works once."
+      : "Type the 6-digit code from your authenticator app.";
+    caption.textContent = recovery ? "Recovery code" : "Code";
+    code.value = "";
+    code.placeholder = recovery ? "XXXX-XXXX-XXXX-XXXX" : "";
+    code.maxLength = recovery ? 64 : 10;
+    code.inputMode = recovery ? "text" : "numeric";
+    code.autocomplete = recovery ? "off" : "one-time-code";
+    other.textContent = recovery ? "Use the authenticator app" : "Use a recovery code";
+    error.textContent = "";
+    code.focus();
+  };
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    error.textContent = "";
+    try {
+      const reply = await api("POST", "/login/code", { login_token: loginToken, code: code.value.trim() });
+      await enterViewer(reply);
+    } catch (failure) {
+      if (failure.status === 410) { showLogin(failure.message); return; }
+      error.textContent = failure.message;
+      submit.disabled = false;
+      code.select();
+    }
+  });
+  box.append(el("h2", "", "Enter your code"), help, form, other,
+    button("Back to login", "secondary login-help", () => showLogin("")));
+  view.append(box);
+  draw();
+}
+
 function showRecovery(name) {
   clearSignedInPage();
   const box = el("section", "login panel");
   box.append(
     el("h2", "", "I can't log in"),
-    el("p", "muted", "Viewers: ask an admin for a new password. Admins can set one in Settings, Accounts."),
-    el("p", "muted", "Admins: log in on the home server itself and run this command. It shows a code that works for 15 minutes."),
+    el("p", "muted", "Viewers: ask an admin for a new password, or to reset your second factor. Both are in Settings, Accounts."),
+    el("p", "muted", "Admins: log in on the home server itself and run this command. It shows a code that works for 15 minutes. You then choose a new password and set up your authenticator again."),
     el("code", "login-command", "sudo bash /opt/onlyguarder/server/recover.sh"),
   );
   const form = el("form");
@@ -4408,7 +4964,7 @@ function showRecovery(name) {
   const user = field("Admin name", "text", "recover-name", "username");
   user.value = name || "admin";
   user.maxLength = 40;
-  const code = field("Recovery code", "text", "recover-code", "off");
+  const code = field("Code from the home server", "text", "recover-code", "off");
   code.placeholder = "XXXX-XXXX-XXXX-XXXX";
   code.maxLength = 64;
   code.spellcheck = false;
@@ -4441,7 +4997,8 @@ function showSession() {
   document.body.classList.add("signed-in");
   $("nav").hidden = false;
   $("bell").hidden = false;
-  $("nav-settings").hidden = !isAdmin();
+  $("nav-settings").hidden = false;
+  updateWatchOnlyNote();
   updateSessionText();
   refreshNotifications();
 }
@@ -4476,7 +5033,7 @@ async function loadLayout(force = false) {
   try {
     const next = await api("GET", "/layout");
     me = next.user;
-    $("nav-settings").hidden = !isAdmin();
+    updateWatchOnlyNote();
     const first = layout === null;
     const key = layoutKeyOf(next);
     const motionKey = motionKeyOf(next);
@@ -4537,7 +5094,7 @@ async function start() {
   try {
     const status = await api("GET", "/admin/status");
     if (status.logged_in) {
-      me = { username: status.username, is_admin: status.is_admin };
+      me = { username: status.username, is_admin: status.is_admin, second_factor: status.second_factor, can_change: status.can_change };
       sessionEndsAt = status.expires_at * 1000;
       showSession();
       if (!location.hash) location.hash = "#/dashboard";

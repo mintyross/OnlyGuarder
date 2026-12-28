@@ -1,6 +1,8 @@
 # Login protection plan
 
-Written 2026-12-28 against commit `4b54ff5`. **Approved by the owner on 2026-12-28, with the three recommendations in section 10.** Steps 1 and 2 of section 9 are built: the lockout, the pairing limits and the recovery command. Steps 3 and 4 are not built yet. Until step 3, recovery sets a new password only, because there is no second factor to remove.
+Written 2026-12-28 against commit `4b54ff5`. **Approved by the owner on 2026-12-28, with the three recommendations in section 10.** Steps 1 to 3 of section 9 are built: the lockout, the pairing limits, the recovery command, and the second factor with recovery codes. Step 4 is not built yet.
+
+Step 3 includes three small parts of step 4: each session stores when the person was last checked and how it is connected, *My security* exists for the second factor and the recovery codes, and changes to a person's own second factor ask for the password and a code each time. The server cannot yet tell whether someone connects from outside, so a viewer who connects through Tailscale is treated like one at home.
 
 ## The plan in short
 
@@ -150,7 +152,7 @@ All changes only add tables and columns, using the method the server already use
 | --- | --- | --- |
 | `users` | `totp_secret`, `totp_confirmed_at`, `totp_last_step` | Authenticator key, whether it is switched on, and the last code used |
 | `sessions` | `created_at`, `verified_at`, `trusted_device_id`, `channel` | 24-hour limit, recent check, device and kind of connection |
-| `trusted_devices` (new) | account, token hash, first and last use; later also a name and code valid until | Separate limits, the 30-day rule and the device list |
+| `trusted_devices` (new) | account, token hash, first and last use, code valid until; later also a name | Separate limits, the 30-day rule and the device list |
 | `recovery_codes` (new) | account, code hash, time used | Ten codes that work once |
 | `login_attempts` (new) | hash of the typed name, device, wrong tries, time of the last one | Waits that survive a restart |
 | `pairing_attempts` (new) | guard name, address, wrong tries | Limits for each pairing code |

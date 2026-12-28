@@ -112,14 +112,30 @@ The code is the last word on the line.
 4. Choose a password of at least 8 characters and type it twice.
 5. Tap **Create admin account**.
 
-The viewer then opens, already logged in, at **Settings**. From now on, everything is done in the viewer at `http://192.168.1.50:8000/`.
+The viewer then opens, already logged in, at **Settings**, **My security**. From now on, everything is done in the viewer at `http://192.168.1.50:8000/`.
 
 > [!NOTE]
 > The admin password is the key to everything in the system. Write it down somewhere safe.
 
+### 1.6 Set up your second factor
+
+Admins also need a 6-digit code from an authenticator app. Any standard app works, and it needs no internet. **Until this is done, an admin can watch but not change anything**, so you cannot pair a phone yet.
+
+1. Install an authenticator app on your own phone.
+2. In the viewer, open **Settings**, then **My security**, and tap **Set up**.
+3. Type your password.
+4. Scan the picture with the app. If the viewer is open on the same phone, tap **Open the authenticator app on this phone** instead.
+5. Type the code the app shows and tap **Switch on**.
+6. Print or copy the ten **recovery codes**. They are shown only once.
+
+> [!IMPORTANT]
+> Do not keep the recovery codes only on the phone with the authenticator app. You need them when that phone is lost.
+
+From now on, the code is asked for on each new device, and then every 30 days. Viewers can do the same setup if they wish.
+
 ---
 
-### 1.6 Remote access (development only)
+### 1.7 Remote access (development only)
 
 > [!WARNING]
 > Tailscale is used for **development only** for now. A different solution for remote access is planned for production and is not built yet. Do not rely on it to keep your home secure.
@@ -331,11 +347,28 @@ If another admin account exists, that admin can set a new password in **Settings
    sudo bash /opt/onlyguarder/server/recover.sh
    ```
 
-2. Type the number of the admin account. The command prints a **recovery code**. It works once, for 15 minutes.
+2. Type the number of the admin account. The command prints a code. It works once, for 15 minutes.
 3. Open the viewer at home and choose **I can't log in** below the login form.
-4. Enter the admin name, the recovery code and a new password.
+4. Enter the admin name, the code from the server and a new password.
+5. Set up your authenticator app again. The old one and the old recovery codes no longer work.
 
-You are then logged in. All other devices that used this account have to log in again with the new password.
+All other devices that used this account have to log in again with the new password.
+
+</details>
+
+<details>
+<summary><b>I lost the phone with my authenticator app</b></summary>
+
+Log in on another device with your password. When the code is asked for, choose **Use a recovery code** and type one of the codes you saved. The viewer then offers to set up a new authenticator. If the lost phone was unlocked, change your password too.
+
+Without recovery codes, ask an admin to open **Settings**, then **Accounts and groups**, and choose **Reset second factor** in the menu of your account. If you are the only admin, follow the steps under *I forgot the admin password*.
+
+</details>
+
+<details>
+<summary><b>The code from my authenticator app is always wrong</b></summary>
+
+The codes depend on the time. The error message shows the time of the server's clock. If it is wrong by more than half a minute, correct the clock of the server, or of the phone if that one is wrong. Recovery codes work even when a clock is wrong.
 
 </details>
 

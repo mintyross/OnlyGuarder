@@ -10,7 +10,7 @@ VIEWER_PW = "viewer-password-1"
 
 @pytest.fixture
 def app(tmp_path):
-    return create_app(data_dir=tmp_path, admin_password=ADMIN)
+    return create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False)
 
 
 def login(app, username, password):
@@ -51,7 +51,7 @@ def test_health_history_is_collected(tmp_path, monkeypatch):
         pytest.skip("this system has no /proc")
     monkeypatch.setattr(main, "HEALTH_SAMPLE_S", 0.05)
     monkeypatch.setattr(main, "HEALTH_HISTORY_S", 1)
-    admin = login(create_app(data_dir=tmp_path, admin_password=ADMIN), "admin", ADMIN)
+    admin = login(create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False), "admin", ADMIN)
     main.time.sleep(0.3)
     at, cpu, memory = admin.get("/admin/system").json()["history"][-1]
     assert abs(at - main.time.time()) < 5

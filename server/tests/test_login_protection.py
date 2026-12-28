@@ -16,7 +16,7 @@ VIEWER = "viewer-password-1"
 
 @pytest.fixture
 def app(tmp_path):
-    return create_app(data_dir=tmp_path, admin_password=ADMIN)
+    return create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False)
 
 
 def log_in(client, password=ADMIN, username="admin"):

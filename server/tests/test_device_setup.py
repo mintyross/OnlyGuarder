@@ -9,7 +9,7 @@ TOKEN = "setup-token"
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False)
     http = TestClient(app)
     http.post("/login", json={"password": ADMIN})
     return http

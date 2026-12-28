@@ -19,7 +19,7 @@ def logged_in(app):
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False)
     return logged_in(app)
 
 
@@ -159,7 +159,7 @@ def test_event_requires_device_token(client):
 
 @pytest.fixture
 def anonymous(tmp_path):
-    return TestClient(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN))
+    return TestClient(create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False))
 
 
 def test_footage_needs_a_login(tmp_path, anonymous, client):
@@ -197,7 +197,7 @@ def test_admin_page_is_served(anonymous):
 
 
 def test_password_is_stored_as_a_hash(tmp_path):
-    logged_in(create_app(data_dir=tmp_path, admin_password=ADMIN))
+    logged_in(create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False))
     db = sqlite3.connect(tmp_path / "onlyguarder.sqlite3")
     stored = db.execute("SELECT password_hash FROM users WHERE username = 'admin'").fetchone()[0]
     db.close()
@@ -257,7 +257,7 @@ def settings_body(quota_bytes, ntfy_url="", alert_min_score=0.5):
 
 @pytest.fixture
 def admin_client(tmp_path):
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False)
     return logged_in(app)
 
 
@@ -293,7 +293,7 @@ def test_upload_over_quota_removes_oldest_file_from_disk(admin_client, tmp_path)
 
 
 def test_settings_change_needs_a_login(tmp_path):
-    app = create_app(data_dir=tmp_path, admin_password=ADMIN)
+    app = create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False)
     assert put_settings(TestClient(app), 250).status_code == 401
 
 
@@ -331,7 +331,7 @@ def notifying_client(tmp_path, notifier, failing=False):
     app = create_app(
         data_dir=tmp_path,
         guard_tokens={"guard-1": TOKEN},
-        admin_password=ADMIN,
+        admin_password=ADMIN, admins_need_second_factor=False,
         notify=notifier,
     )
     return logged_in(app)
@@ -370,7 +370,7 @@ def test_failed_alert_does_not_reject_the_event(tmp_path):
 # Device pairing with codes created in the admin panel
 
 def pairing_client(tmp_path, ttl=600):
-    app = create_app(data_dir=tmp_path, admin_password=ADMIN, pairing_ttl_s=ttl)
+    app = create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False, pairing_ttl_s=ttl)
     return logged_in(app)
 
 
@@ -410,7 +410,7 @@ def test_expired_pairing_code_is_refused(tmp_path):
 
 
 def test_creating_a_code_requires_a_login(tmp_path):
-    anonymous = TestClient(create_app(data_dir=tmp_path, admin_password=ADMIN))
+    anonymous = TestClient(create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False))
     assert create_code(anonymous).status_code == 401
 
 
@@ -546,7 +546,7 @@ def test_movement_sends_one_alert_per_minute(tmp_path):
     app = create_app(
         data_dir=tmp_path,
         guard_tokens={"guard-1": TOKEN},
-        admin_password=ADMIN,
+        admin_password=ADMIN, admins_need_second_factor=False,
         notify=notifier,
     )
     client = logged_in(app)
@@ -590,7 +590,7 @@ def test_old_database_gets_the_recording_column(tmp_path):
     )
     old.close()
 
-    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN)
+    app = create_app(data_dir=tmp_path, guard_tokens={"guard-1": TOKEN}, admin_password=ADMIN, admins_need_second_factor=False)
     guards = logged_in(app).get("/admin/guards").json()
     assert guards[0]["recording"] is True
     assert guards[0]["battery"] == 50
