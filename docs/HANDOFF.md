@@ -1,3 +1,25 @@
+## 2026-12-28, Stage 3 pairing and offline alarm, step 2 part A (commit 2c9a0e8)
+
+Done: the owner pressed Update; step 1 is installed on the home server with both packages, and the service runs.
+Done, introducer: `introducer/`, a Cloudflare Worker with one Durable Object. It is not deployed, and the server does not use it yet.
+Done, protocol: the server opens `/server` with a time and a P-256 signature over the text in `introducer/src/proof.js`. Every signature works once, clocks may differ by five minutes, and a refusal tells the right time or the newest time used. Without `SERVER_PUBLIC_KEY` nobody is let in.
+Done, connection: `{"type":"alive"}` every minute, answered with today's use. A check runs every minute and closes the connection after three minutes of silence. It sends no alarm; that is step 5.
+Done, CI: the job `introducer` runs `npm ci`, `npm test` and `npm run check` (a build without upload).
+Step 2 is split in three. Part B: the server's connection, Settings, Outside connection, the ten-minute alert and the setup tool, followed by the first deployment. Part C: the Cloud limits bars, the measurement and the one-button trial. The owner confirmed only part A; the details of B and C were explained but not yet confirmed.
+Verified: 12 introducer tests pass in Cloudflare's local engine, and six removed protections each made a test fail. The CI commands passed in a clean copy.
+Verified: `cryptography` and `websockets` connected to the local introducer from Python, with a throwaway key and the signature changed from DER to 64 bytes. This check is not in the repository.
+Verified: server tests on Windows: 355 passed, 9 skipped, 5 known `flock` failures.
+Not verified: the new CI job on GitHub, anything on the real Cloudflare network, the payment card question, the real daily use.
+Found: in the local engine, a close does not reach a connection that has never sent anything. The server must send its first `alive` at once and connect again when no answer comes.
+Found: expected use is about 4,300 written rows a day, not 1,500 as in section 4 of the plan, because each minute writes three rows. That is about 4% of the free limit. The plan also leaves out the limit of 13,000 GB-s a day; one object stays below it even if it never sleeps.
+Found: a plain `wrangler login` asks for every permission, including billing. Request only `account:read workers_scripts:write`, and tell the owner first if more is needed. `wrangler login --device` works without a browser on the same computer, which makes the one-button trial possible. The home server has no Node.js.
+Found: Cloudflare's pages do not settle the payment card question. `workers.dev` refuses some standard program names such as Python urllib, so the server should send its own `User-Agent`.
+Pending, Stage 3: parts B and C, steps 3 to 7, then the viewer app and computer page. Before step 4, a short test of alerts through Chrome on the locked Poco. The 24-hour and power-cut tests from `docs/LONG_RUN_TEST.md` are open. `CLAUDE.md` does not list `introducer/` yet. Notion was not changed.
+Next step: push when the owner asks and check the CI job. Then explain part B and wait for confirmation before changing code.
+Open question: may `CLAUDE.md` get a line for `introducer/`? Update Notion to the approved plan?
+
+---
+
 ## 2026-12-28, Stage 3 pairing and offline alarm, step 1 (commit deb3d4f)
 
 Done: step 1 of `docs/PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. No visible change.
