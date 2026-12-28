@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.content.ServiceConnection
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -216,10 +217,28 @@ class MainActivity : ComponentActivity() {
         manager.query(DownloadManager.Query().setFilterById(savedId)).use { cursor ->
             if (cursor.moveToFirst() && cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL) {
                 updatePrefs.edit().remove("download_id").apply()
-                openDownloadedApk(savedId)
+                val file = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))
+                if (isGuardUpdate(file)) {
+                    openDownloadedApk(savedId)
+                } else {
+                    manager.remove(savedId)
+                    showUpdateProblem("The downloaded file is not a newer Guard app, so it was deleted. Nothing was installed.")
+                }
             }
         }
     }
+
+    /** Reads the app and version inside the file. Android itself checks the signature during the installation. */
+    private fun isGuardUpdate(fileUri: String?): Boolean {
+        val path = fileUri?.let { Uri.parse(it).path } ?: return false
+        val file = packageManager.getPackageArchiveInfo(path, 0)
+        val installed = packageManager.getPackageInfo(packageName, 0)
+        return ReleaseUpdate.isUpdate(file?.packageName, file?.let(::versionOf), packageName, versionOf(installed))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun versionOf(info: PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(downloadComplete) }
@@ -237,18 +256,15 @@ class MainActivity : ComponentActivity() {
         }
         Thread {
             val release = try {
-                val connection = URL("https://api.github.com/repos/mintyross/OnlyGuarder/releases/latest").openConnection() as HttpURLConnection
+                val connection = URL(ReleaseUpdate.RELEASES_URL).openConnection() as HttpURLConnection
                 connection.connectTimeout = 8000
                 connection.readTimeout = 8000
                 connection.setRequestProperty("Accept", "application/vnd.github+json")
                 connection.setRequestProperty("User-Agent", "OnlyGuarder-Android")
                 if (connection.responseCode !in 200..299) null
-                else ReleaseUpdate.parseLatest(connection.inputStream.bufferedReader().use { it.readText() })
+                else ReleaseUpdate.parseNewest(connection.inputStream.bufferedReader().use { it.readText() })
             } catch (_: Exception) { null }
-            val current = runCatching {
-                if (Build.VERSION.SDK_INT >= 28) packageManager.getPackageInfo(packageName, 0).longVersionCode
-                else packageManager.getPackageInfo(packageName, 0).versionCode.toLong()
-            }.getOrNull()
+            val current = runCatching { versionOf(packageManager.getPackageInfo(packageName, 0)) }.getOrNull()
             runOnUiThread {
                 when {
                     release == null || current == null -> {
@@ -309,10 +325,14 @@ class MainActivity : ComponentActivity() {
         val install = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         try { startActivity(install) } catch (_: Exception) {
-            android.app.AlertDialog.Builder(this).setMessage("Android could not open the downloaded update. Install it from the GitHub Releases page.")
-                .setPositiveButton("Open Releases") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mintyross/OnlyGuarder/releases"))) }
-                .setNegativeButton("Close", null).show()
+            showUpdateProblem("Android could not open the downloaded update. Install it from the GitHub Releases page.")
         }
+    }
+
+    private fun showUpdateProblem(message: String) {
+        android.app.AlertDialog.Builder(this).setMessage(message)
+            .setPositiveButton("Open Releases") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mintyross/OnlyGuarder/releases"))) }
+            .setNegativeButton("Close", null).show()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
