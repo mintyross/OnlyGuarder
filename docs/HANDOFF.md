@@ -1,3 +1,18 @@
+## 2026-12-28, Stage 3 login protection, steps 1 and 2 (commit 61c5b89)
+
+Done, plan: `docs/LOGIN_PROTECTION_PLAN.md` with seven pictures in `docs/images/login-plan`, approved by the owner with its three recommendations (section 10).
+Done, step 1: each trusted device has its own limit for wrong passwords and unknown devices share one per account; five free tries, then waits from 30 s to 15 min, kept in the database. Wrong pairing codes count per code: 5 per network address, 20 in total. New tables `trusted_devices`, `login_attempts`, `pairing_attempts`.
+Done, step 2: `server/recover.sh` and `app/recover.py` print a one-time code for an admin (15 min), used on the new "I can't log in" page of the viewer through `POST /login/recover`. New table `admin_recovery`. `docs/SETUP.md` describes it.
+Verified: 280 server tests passed on the home server (Debian 13) in a temporary folder, and CI passed on 61c5b89 for server and Guard. The lockout and a full recovery were checked in a browser on a local test server. For step 1, a database of 4b54ff5 opened with its users, and the old version could open it again. The owner updated the server and reported that the test of the recovery command with real `sudo` succeeded (2026-12-28).
+Not verified: pairing a real Guard phone with the new limits; the lockout on the owner's own devices.
+Decided by the owner (2026-12-28): second factor required for admins and for anyone connecting from outside, optional for viewers at home; the code is also asked for at home, on a new device and then every 30 days; an admin without a second factor can watch but change nothing.
+Tooling: on Windows, 5 tests in `tests/test_update.py` fail because `flock` is missing. To test on Linux, pack with `git -c core.autocrlf=false archive`, otherwise the shell scripts get Windows line endings. New Python packages would break the Update button, because `update.sh` runs the tests before it installs packages.
+Pending, Stage 3: step 3 (second factor and recovery codes), step 4 (session limits, recent check, device list), then pairing, introducer and offline alarm, then the viewer app and computer page. Notion was not changed, so its Roadmap, Architecture and Open Decisions still describe the older plan. The 24-hour and power-cut tests are still open.
+Next step: build step 3 from sections 2 and 3 of the plan. Recovery must then also remove the old second factor and its recovery codes.
+Open question: are WebRTC with paired devices the official plan, and does Web Push replace ntfy? Neither blocks steps 3 and 4.
+
+---
+
 ## 2026-12-28, Stage 3 feasibility: alerts and video on mobile data (commit a169b85)
 
 Done: `experiments/push-test`, a separate Android app and a sender (`send.mjs`) for encrypted Web Push without a Firebase project; `experiments/webrtc-test`, a test player that carries a recording over WebRTC (`node run.mjs pc|public|phone 480p|720p|speed`). Nothing in `guard/`, `server/` or `viewer/` changed.
