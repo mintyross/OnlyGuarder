@@ -132,7 +132,7 @@ A stranger who learns the introducer's address could waste its daily requests, w
 
 **The first setup** runs from the owner's Windows computer with Cloudflare's own tool, Wrangler, operated by the agent. The tool is logged out afterwards.
 
-**The one-button version** is tried in step 2 of section 10, not left until the end. The trial must answer three questions: how the home server can run Cloudflare's tool without a new installation by hand, which permissions the approval needs, and how the server forgets the approval afterwards. If the trial works, it replaces the setup from the computer. If it fails, the guided screen shows the instructions for the computer at that point.
+**The one-button version** is tried in step 2 of section 10, not left until the end. The trial must answer three questions: how the home server can run Cloudflare's tool without a new installation by hand, which permissions the approval needs, and how the server forgets the approval afterwards. If the trial works, it replaces the setup from the computer. If it fails, the guided screen shows the instructions for the computer at that point. The trial worked on 2026-12-28. Its results and the plan for the button are in `INTRODUCER_BUTTON_PLAN.md`.
 
 Cloudflare's own *Deploy* button is not suitable. It makes a separate copy of the code on GitHub, which would not follow our updates. One shared introducer for all homes was also rejected, because its operator would see when other homes are online and would be responsible for them.
 
