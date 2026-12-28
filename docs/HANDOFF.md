@@ -1,3 +1,20 @@
+## 2026-12-28, Stage 3 plan for pairing, the introducer and the offline alarm (commit 74564af)
+
+Done: `docs/PAIRING_AND_OFFLINE_ALARM_PLAN.md`, approved by the owner. It has seven steps that can each be released alone (section 10). No code was changed.
+Decided by the owner (2026-12-28): WebRTC with paired devices is the official plan for remote access. Web Push replaces ntfy, also in the install script; the existing ntfy setting is removed last, after alerts work on real devices.
+Decided by the owner (2026-12-28), section 11: the device page comes from the owner's Cloudflare account; only admins' devices get alerts; the alarm is sent after three minutes of silence, also in Home mode; no Telegram backup for the offline alarm at first; the first setup may use the owner's Windows computer.
+Decided by the owner (2026-12-28), setup: one guided screen, no six-digit number to compare, and a trial of the one-button Cloudflare setup in step 2.
+Found while planning: browsers offer notifications and key storage only on secure addresses, so the home address over plain HTTP cannot pair a browser. A small public page without a login is needed (section 1).
+Packages: `cryptography` and `websockets` are needed and are not on the home server. The updater stays unchanged: the packages load only when used, tests skip without them, and CI must fail on such a skip (section 9).
+Verified: the plan was compared with the server code, the updater and Cloudflare's current documentation. Both packages have ready-made files for the home server's processor and Python 3.13. Both diagrams rendered; the pairing diagram had a small wording change afterwards.
+Not verified: whether Cloudflare asks for a payment card, alerts through Chrome on the locked Poco, a whole night of sleep, sending from the home server, and the real use of the free allowance (calculated only).
+Pending, Stage 3: the seven steps, then the viewer app and computer page. That part first needs an experiment to choose a WebRTC library for the server. Notion was not changed, so its pages still describe the older plan. The 24-hour and power-cut tests from `docs/LONG_RUN_TEST.md` are open; the power-cut test is needed before step 5 is released.
+Proposed, not decided: a signature check in the updater, SSH only with keys, fixed package versions with checksums (section 12).
+Next step: build step 1 of section 10 after the owner asks for it: the two packages, the server's keys, the check that the home address accepts only `home` sessions, and the CI rule.
+Open question: none for step 1. Update Notion to the approved plan?
+
+---
+
 ## 2026-12-28, Stage 3 login protection, step 4, and faster updates (commit 3f20fd2)
 
 Done, step 4 (1ecb2b4), the last step of `docs/LOGIN_PROTECTION_PLAN.md`: a session can be extended, but never beyond 24 hours after the login. Sensitive account changes answer with status 428 when the last check is older than ten minutes; the viewer then asks for the password and a code (`POST /me/check`) and tries again.
