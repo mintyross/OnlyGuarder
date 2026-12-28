@@ -1104,9 +1104,11 @@ def create_app(
         one try back. Returns the time of this try and of the one before it. Refuses, and counts
         nothing, during a wait.
         """
-        now = time.time()
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # Read only now, because a time from before the queue for the database would be older than the
+            # newest mistake, look like a clock that was set back, and skip the wait
+            now = time.time()
             db.execute("DELETE FROM login_attempts WHERE last_failure_at <= ?", (now - LOGIN_ATTEMPTS_KEPT_S,))
             row = db.execute(
                 "SELECT failures, last_failure_at FROM login_attempts WHERE name_hash = ? AND device_id = ?",

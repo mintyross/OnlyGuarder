@@ -135,6 +135,18 @@ def test_logins_sent_together_cannot_pass_the_limit(app, tmp_path, monkeypatch):
     assert query(tmp_path, "SELECT failures FROM login_attempts") == [(len(checked),)]
 
 
+def test_login_that_queued_for_the_database_still_has_to_wait(app, tmp_path):
+    """The sixth mistake is saved while another login waits for the database, so it is newer than that login."""
+    fail(TestClient(app), 5)
+    with closing(sqlite3.connect(tmp_path / "onlyguarder.sqlite3")) as db, ThreadPoolExecutor(1) as pool:
+        db.execute("BEGIN IMMEDIATE")
+        queued = pool.submit(lambda: log_in(TestClient(app)).status_code)
+        time.sleep(0.5)
+        db.execute("UPDATE login_attempts SET failures = 6, last_failure_at = ?", (time.time(),))
+        db.commit()
+        assert queued.result() == 429
+
+
 # Trusted and unknown devices
 
 def test_stranger_cannot_lock_out_a_trusted_device(app):
