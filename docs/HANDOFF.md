@@ -1,3 +1,19 @@
+## 2026-12-28, Stage 3 login protection, step 3 (commit f7dcc92)
+
+Done, login: a code from an authenticator app is asked for on a new device and then every 30 days on each device (`POST /login`, then `POST /login/code`). Ten recovery codes each replace one code. Wrong codes count like wrong passwords, only a complete login clears the count, and five wrong codes after a right password warn the admins even in Home mode.
+Done, admin rule: without a second factor an admin can watch, but `require_admin` refuses everything else, including reading Settings and starting an update. Only `GET /admin/update` stays readable, so the update page can report the result.
+Done, viewer: *My security* in Settings, open to every account; the QR code is drawn in the viewer. Admins can reset the second factor of others. The recovery command also removes the old second factor and its recovery codes.
+Done, small parts of step 4: `sessions.verified_at` and `sessions.channel` (only `home` so far), and a direct check of password and code when a person changes their own second factor. After a login with a recovery code, a new authenticator needs only the password for 15 minutes.
+Verified: 327 server tests passed on the home server (Debian 13) in a temporary folder, and CI passed on f7dcc92. A database of 0b79b8b opened with its users, passwords and open sessions, worked again in the old version, and then again in the new one. Setup, wrong code, recovery code login, server recovery and the locked admin view were checked in a browser with throwaway data. The QR code matched the encoder bundled with npm in all 1,680 comparisons.
+Not verified: scanning with a real authenticator app, printing the recovery codes on paper, the Update button with this version, and the login on the owner's own devices.
+Known limit: the server cannot tell whether someone connects from outside, so a viewer using Tailscale is not asked for a second factor. A lost phone that is logged in stays so until its session ends, the password is changed or a new authenticator is set up.
+Tooling: tests that log in as an admin with only a password pass `admins_need_second_factor=False` to `create_app`. `gh` is not installed on the owner's Windows machine; the public GitHub API shows the CI result. The owner allows SSH to the home server for tests; the installed server and its data stay untouched.
+Pending, Stage 3: step 4 (24-hour session limit, ten-minute recent check, password change and device list in *My security*), then pairing, introducer and offline alarm, then the viewer app and computer page. Notion was not changed and still describes the older plan. The 24-hour and power-cut tests are still open.
+Next step: the owner presses Update and sets up the second factor right after it. Then build step 4 from sections 4, 5, 6 and 8 of the plan.
+Open question: are WebRTC with paired devices the official plan, and does Web Push replace ntfy? Neither blocks step 4.
+
+---
+
 ## 2026-12-28, Stage 3 login protection, steps 1 and 2 (commit 61c5b89)
 
 Done, plan: `docs/LOGIN_PROTECTION_PLAN.md` with seven pictures in `docs/images/login-plan`, approved by the owner with its three recommendations (section 10).
