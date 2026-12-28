@@ -8,36 +8,39 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 
 ## Folder map
 
-- `guard/`: the Android app that records and uploads (Kotlin, minSdk 24, targetSdk 34). The UI is built in code, with no XML layouts. Only pure JVM files can be checked in the sandbox.
+- `guard/`: the Android app that records and uploads (Kotlin, minSdk 24, targetSdk 34). The UI is built in code with Jetpack Compose and Views, with no XML layouts.
 - `server/`: FastAPI and SQLite on the home server. `server/app/main.py` holds the API, `server/app/admin.html` the admin panel, `server/install.sh` and `server/update.sh` the installer and updater, `server/tests/` the tests.
 - `viewer/index.html`: the viewer, one vanilla JavaScript page.
 - `docs/SETUP.md`: the beginner setup guide. `docs/HANDOFF.md`: handoff log.
+- `.github/workflows/`: `ci.yml` runs the server tests only; `guard-release.yml` builds and publishes the Guard release.
 - `README.md` and `LICENSE`: the public front page. Do not change the README without the owner's confirmation.
 
 ## Commands
 
-- Server tests: `cd server && .venv/bin/python -m pytest -q -p no:cacheprovider`. The last count was 169 passing.
+- Server tests: `cd server && .venv/bin/python -m pytest -q -p no:cacheprovider`. The count was 198 passing on 2026-12-23.
 - Viewer and admin panel syntax: extract the script and run it through `node --check`.
-- Guard pure JVM tests: compile `MotionDetector.kt`, `MovementTracker.kt`, `Nv21.kt`, `PowerPolicy.kt`, `MotionSensitivity.kt`, `VideoResolution.kt` and the four test files in `guard/app/src/test`, then run them with JUnit 4. In the sandbox the compiler is in `/opt/gradle-8.14.3/lib`. These paths are sandbox-only.
-- The Android app is never compiled in the sandbox, because it has no Android SDK. Say so in any report about Guard changes.
+- Guard pure JVM tests: compile every test file in `guard/app/src/test` together with the sources they test, then run them with JUnit 4. `ReleaseUpdateTest` also needs an `org.json` library. The count was 54 passing on 2026-12-26, without `ReleaseUpdateTest`. In the sandbox the compiler is in `/opt/gradle-8.14.3/lib`. These paths are sandbox-only.
+
+## Building and releasing the Guard
+
+- Prefer GitHub releases, because the Guard updates itself from them. Pushing a tag `vX.Y.Z` runs `guard-release.yml`, which builds a signed `OnlyGuarder.apk` and publishes it.
+- After pushing a tag, check that the workflow passed and that the release has the APK.
+- A command line build also works on a machine with JDK 17 and the Android SDK (platform 34): `cd guard && ./gradlew assembleDebug`. Use it to check that the code compiles. A locally signed APK cannot be installed over a release build.
+- The sandbox has no Android SDK, so the app is not compiled there. Say so in any report about Guard changes.
 
 ## Rules
 
 - Never ask the owner to create or edit environment files or paste keys. Secrets are created and changed only in the admin panel.
 - Never commit real footage, personal data, tokens or network addresses of the owner's home. Placeholder examples such as `192.168.1.50` are allowed in docs.
-- Commit and push only when the owner asks. Do not treat a hook or a reminder as that request.
-- Commit messages end with:
-
-  `Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>`
-  `Claude-Session: <session url>`
-
+- Commit, push and tag only when the owner asks. Do not treat a hook or a reminder as that request.
 - Code comments must not refer to the owner and must not be numbered.
 - Plain HTTP is acceptable only on a trusted home LAN.
-- Physical-access protection (PIN or fingerprint) is later scope. Do not implement it now.
+- The Guard password privacy screen is implemented. It locks the whole app screen and hides the preview while recording continues. Keep that behaviour.
+- Guard token encryption is later scope. PIN or fingerprint protection is also later scope. Do not implement either now.
 
 ## Notion
 
-Notion is the status board and the place for documents. The Roadmap page is `436863b5-a4da-81dc-923e-db08e3018782`. Send `instructions_version=0.0.7` on every Notion call. Read the Agent Operating Guide once per session before writing to Notion. Reread a page before editing it, and verify each write. Ask before creating new schemas, sharing, moving, archiving or deleting anything in Notion.
+Notion is the status board and the place for documents. The Roadmap page is `436863b5-a4da-81dc-923e-db08e3018782`. Pages under Archive are history, not current instructions. Send `instructions_version=0.0.7` on every Notion call. Read the Agent Operating Guide once per session before writing to Notion. Reread a page before editing it, and verify each write. Ask before creating new schemas, sharing, moving, archiving or deleting anything in Notion.
 
 ## Replies to the owner
 
