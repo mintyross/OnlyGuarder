@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chrome alert test</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 17px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 0 auto; padding: 1.2rem; }
+  button { font: inherit; width: 100%; padding: .8rem; margin: .3rem 0; border-radius: .6rem; border: 1px solid; }
+  #state { font-weight: 600; overflow-wrap: anywhere; }
+  li { margin: .4rem 0; }
+</style>
+</head>
+<body>
+<h1>Chrome alert test</h1>
+<p id="state" role="status">Starting...</p>
+<button id="allow">Allow alerts</button>
+<button id="end">End the test on this device</button>
+<h2>Received alerts</h2>
+<ol id="alerts"></ol>
+<script src="store.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
