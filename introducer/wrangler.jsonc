@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The setup gives the real name, which has a random part. It is never written here
+  "name": "onlyguarder-introducer",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  // No second public address for each version
+  "preview_urls": false,
+  // Cloudflare keeps no log of connections and addresses for us
+  "observability": { "enabled": false },
+  "send_metrics": false,
+  "durable_objects": {
+    "bindings": [{ "name": "INTRODUCER", "class_name": "Introducer" }]
+  },
+  // The free plan offers only this kind of storage
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Introducer"] }]
+}

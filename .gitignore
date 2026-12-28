@@ -18,3 +18,8 @@ local.properties
 *.apk
 *.keystore
 *.jks
+
+# Introducer
+node_modules/
+.wrangler/
+.dev.vars*

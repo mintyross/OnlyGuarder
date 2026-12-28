@@ -25,6 +25,25 @@ jobs:
         env:
           ONLYGUARDER_REQUIRE_PACKAGES: "1"
 
+  introducer:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: introducer
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: introducer/package-lock.json
+      - run: npm ci
+      - run: npm test
+      # Builds the upload and checks the settings, but sends nothing to Cloudflare
+      - run: npm run check
+
   guard:
     runs-on: ubuntu-latest
     defaults:
