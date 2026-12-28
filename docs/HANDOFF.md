@@ -1,3 +1,25 @@
+## 2026-12-28, Stage 3 pairing and offline alarm, first deployment of the introducer (commit af56968)
+
+Done: the owner pressed Update, created the free Cloudflare account and ran the setup. The introducer runs at Cloudflare, and Settings, Outside connection shows *Connected* (reported by the owner). No code was changed in this session.
+Done: part C was studied and explained to the owner. **The owner has not confirmed it yet**, so no code may be changed for it.
+Verified: the installed files are identical to af56968, the service has not restarted since the update, and all three CI jobs passed. The owner searched the service log since the update and found no errors or warnings.
+Verified: for ten minutes the server sent a sign of life every 60 seconds over one unchanged connection, and every one was answered in under 0.1 seconds. The same connection was still open at 20:16.
+Verified: Cloudflare asked for no payment card (reported by the owner). This settles the question in section 13 of the plan for this account.
+Not verified: the return after a break on the real network, the permissions that Cloudflare listed, the time until the first connection, and whether the logout was confirmed. The owner ran the setup outside the agent's view. On the owner's computer no login folder of the tool is left.
+Not verified: the real daily use, and the logout when the terminal window is closed during a setup.
+Proposed, bars: a page *Cloud limits* in Settings for admins, with written rows and requests against 100,000 a day and the time of the last report, a table `cloud_usage` (day, kind, amount), and one warning a day at 70%. The stop at 90% waits for step 3 and the 30-day chart for step 6. The introducer does not change. A damaged report or a busy database must not end the connection.
+Proposed, measurement: after the Update with the bars, one full UTC day, then the owner reads rows, requests and duration from Cloudflare's page. Expected: about 4,300 rows and 2,900 requests. Cloudflare's own figures count every message, although billing counts 20 messages as one request.
+Proposed, trial: in a temporary folder on the home server, download Node.js from nodejs.org with a checked SHA-256, run `npm ci` for `introducer/`, `wrangler login --device`, deploy a second introducer under its own name, delete it, log out and remove the folder. This needs the owner's yes, because it downloads programs. If it works, the real button is built in step 6.
+Found: Cloudflare lets only its own programs use the login with a code, so the server cannot do this login without Wrangler. The code is valid for five minutes.
+Found: Node.js 24 is a download of about 32 MB, and `introducer/node_modules` takes about 190 MB on Windows. Wrangler needs Node.js 22.19 or newer.
+Found: the trial cannot test the choice of a `workers.dev` name, because the owner's account already has one. The later button must ask for it, since Wrangler otherwise chooses a name by itself.
+Found: a later button would run Wrangler on the computer that holds the footage. Give the owner a recommendation after the trial, before building it.
+Pending, Stage 3: the break test, part C, steps 3 to 7, then the viewer app and computer page. Before step 4, a short test of alerts through Chrome on the locked Poco. The 24-hour and power-cut tests from `docs/LONG_RUN_TEST.md` are open. `CLAUDE.md` does not list `introducer/` yet. Notion was not changed.
+Next step: ask the owner for the three missing answers (permissions, time until connected, logout) and for a yes to part C. For the break test, the owner unplugs the router's internet cable for three minutes while the agent watches; expect *Not connected* within about 90 seconds and *Connected* within about five minutes after the cable is back.
+Open question: is part C confirmed as proposed, including the temporary downloads on the home server and the second test introducer? May `CLAUDE.md` get a line for `introducer/`? Update Notion to the approved plan?
+
+---
+
 ## 2026-12-28, Stage 3 pairing and offline alarm, step 2 part B (commit 8bd0c19)
 
 Done, connection: `server/app/outside.py` keeps one outgoing connection to the introducer in its own thread. It is off until an address is saved. Pauses after a failure grow from 5 seconds to 5 minutes.
