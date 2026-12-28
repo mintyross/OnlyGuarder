@@ -33,6 +33,8 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
+from app import keys, outside
+
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
@@ -82,6 +84,9 @@ RECOVERY_CODE_COUNT = 10
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
 CODE_GROUPS = 4
 CODE_GROUP_LENGTH = 4
+# The code for setting up the outside connection, and the time the setup then has to finish
+OUTSIDE_CODE_S = 10 * 60
+OUTSIDE_SETUP_S = 30 * 60
 # Wrong codes after a right password that make the server warn the admins, and how often it may do so
 WRONG_CODES_BEFORE_ALERT = 5
 WRONG_CODE_ALERT_COOLDOWN_S = 3600
@@ -417,6 +422,15 @@ class DeviceSetup(BaseModel):
     label: Optional[str] = Field(default=None, max_length=CAMERA_LABEL_MAX)
     # Null means the camera is not placed in any room. A room left out of the request keeps the saved room.
     room_id: Optional[int] = None
+
+
+class OutsideSetupStart(BaseModel):
+    code: str = Field(max_length=40)
+
+
+class OutsideSetupEnd(BaseModel):
+    ticket: str = Field(max_length=100)
+    host: str = Field(max_length=200)
 
 
 def hash_token(token: str) -> str:
@@ -919,11 +933,12 @@ def create_app(
     update_starter: Optional[Callable[[], None]] = None,
     startup_grace_s: float = ONLINE_WINDOW_S,
     admins_need_second_factor: bool = True,
+    local_introducer: bool = False,
 ) -> FastAPI:
     """
     Builds the app. Everything the owner changes is stored in the database and set from the admin panel.
-    The parameters guard_tokens, admin_password, notify, update_starter and admins_need_second_factor
-    exist for tests only.
+    The parameters guard_tokens, admin_password, notify, update_starter, admins_need_second_factor and
+    local_introducer exist for tests only.
     """
     data_dir = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
 
@@ -1452,6 +1467,9 @@ def create_app(
     recovery_logins: dict = {}
     wrong_codes: dict = {}
     last_code_alert: dict = {}
+    # The code from Settings, Outside connection, and the permission the setup tool gets for it
+    outside_codes: dict = {}
+    outside_tickets: dict = {}
     unknown_device_checks = threading.BoundedSemaphore(UNKNOWN_DEVICE_CHECKS)
     trusted_device_checks = threading.BoundedSemaphore(1)
     last_movement_alert: dict = {}
@@ -1557,6 +1575,16 @@ def create_app(
                 log.exception("Could not check camera online state")
 
     threading.Thread(target=online_watcher, name="camera-online-watcher", daemon=True).start()
+
+    outside_connection = outside.OutsideConnection(
+        connect,
+        lambda: record_notification(
+            "outside", "", None, "Outside connection", "The outside connection has been down for ten minutes."
+        ),
+        allow_local=local_introducer,
+    )
+    app.state.outside_connection = outside_connection
+    outside_connection.start_if_set_up()
 
     # Software update, run by a root service that the web service starts through one sudo rule
 
@@ -1993,6 +2021,76 @@ def create_app(
         enforce_quota()
         with connect() as db:
             return read_settings(db)
+
+    # The outside connection. The setup tool has no login, only the code that an admin reads to it
+
+    def own_public_key() -> str:
+        try:
+            with connect() as db:
+                return keys.public_key_text(keys.server_key(db))
+        except ImportError:
+            raise HTTPException(
+                status_code=503, detail="A Python package is missing on the server. Update the server to install it."
+            )
+        except ValueError:
+            raise HTTPException(status_code=503, detail="The server's own key cannot be read.")
+
+    def use_once(entries: dict, key: str) -> bool:
+        with login_lock:
+            drop_expired(entries, time.time())
+            return entries.pop(key, None) is not None
+
+    @app.get("/admin/outside", dependencies=[Depends(require_admin)])
+    def get_outside():
+        return outside_connection.describe()
+
+    @app.post("/admin/outside/code", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def create_outside_code():
+        # A server that cannot make its key says so now, and not in the middle of the setup
+        own_public_key()
+        code = new_recovery_code()
+        with login_lock:
+            # Only the newest code works, and a setup that was started with an older one ends
+            outside_codes.clear()
+            outside_tickets.clear()
+            outside_codes[hash_recovery_code(code)] = {"ends": time.time() + OUTSIDE_CODE_S}
+        return {"code": code, "expires_in_seconds": OUTSIDE_CODE_S}
+
+    @app.delete("/admin/outside", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def disconnect_outside():
+        with login_lock:
+            outside_codes.clear()
+            outside_tickets.clear()
+        with connect() as db:
+            outside.forget_host(db)
+        outside_connection.address_changed()
+        return {"ok": True}
+
+    @app.post("/outside/begin")
+    def begin_outside_setup(body: OutsideSetupStart):
+        # The code is too long to be guessed, so wrong tries are not counted
+        if not use_once(outside_codes, hash_recovery_code(body.code)):
+            raise HTTPException(status_code=401, detail="This code is wrong, used or too old. Make a new one.")
+        public_key = own_public_key()
+        with connect() as db:
+            host = outside.saved_host(db)
+        ticket = secrets.token_urlsafe(32)
+        with login_lock:
+            outside_tickets.clear()
+            outside_tickets[hash_token(ticket)] = {"ends": time.time() + OUTSIDE_SETUP_S}
+        # The present address lets a repeated setup update the same introducer
+        return {"public_key": public_key, "ticket": ticket, "host": host}
+
+    @app.post("/outside/finish")
+    def finish_outside_setup(body: OutsideSetupEnd):
+        if not outside_connection.accepts(body.host):
+            raise HTTPException(status_code=400, detail="This is not the address of an introducer.")
+        if not use_once(outside_tickets, hash_token(body.ticket)):
+            raise HTTPException(status_code=401, detail="This setup has ended. Start again with a new code.")
+        with connect() as db:
+            outside.save_host(db, body.host)
+        outside_connection.address_changed()
+        return {"ok": True}
 
     @app.put("/admin/alerts-mode", dependencies=[Depends(require_admin)])
     def put_alerts_mode(body: AlertsModeRequest):

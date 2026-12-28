@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "setup": "node setup.js",
     "test": "node --test --test-timeout=15000 test/*.test.js",
     "check": "wrangler deploy --dry-run"
   },

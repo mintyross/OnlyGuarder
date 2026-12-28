@@ -164,6 +164,36 @@ Tailscale lets you open the viewer from outside your home, without opening anyth
 > [!NOTE]
 > The Tailscale address works only while both devices are online and signed in to the same account.
 
+### 1.8 Outside connection (optional)
+
+The **introducer** is a small helper program in your own free Cloudflare account. Your server keeps one outgoing connection to it, so your router needs no open port. Later versions will use it to reach your phone when your home goes silent. **Today it only shows whether the connection works**, so you can skip this part. Recording and the viewer at home never need it.
+
+You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a copy of this project.
+
+1. Create a free account at [Cloudflare](https://dash.cloudflare.com/sign-up), confirm your email address and switch on a second factor there. **You do not need a payment card.** If Cloudflare asks for one, stop.
+2. On the computer, open a terminal in the `OnlyGuarder` folder and install the tools of the introducer. This is needed once:
+
+   ```bash
+   npm ci --prefix introducer
+   ```
+
+3. Start the setup:
+
+   ```bash
+   node introducer/setup.js
+   ```
+
+4. Your browser opens a Cloudflare page. It should ask for access to your account details and to Workers scripts, and to stay logged in. Approve it within two minutes. The tool ends this login when it finishes.
+5. When the tool asks for the address and the code, open **Settings**, **Outside connection** in the viewer, tap **Set up** and then **Make a code**. Type both into the tool. The code works once and for ten minutes.
+6. A new Cloudflare account has no `workers.dev` subdomain yet, so the tool asks for one. Choose a **neutral name**, because it is part of a public address.
+
+**Outside connection** should then show **Connected**. The first time can take a few minutes.
+
+> [!NOTE]
+> **Update server** does not update the introducer. When a new version needs it, run step 3 again. It updates the same introducer and keeps its address.
+
+When the connection is down for ten minutes, you get one alert. If your home internet is down, Telegram cannot be reached either, and you find the alert in the viewer. **Disconnect** makes the server forget the introducer. To remove it completely, also delete it in your Cloudflare account.
+
 ---
 
 ## 📱 Part 2: The Guard phones

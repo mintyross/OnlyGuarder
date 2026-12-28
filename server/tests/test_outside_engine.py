@@ -1,0 +1,216 @@
+"""
+The connection against the real introducer code in Cloudflare's local engine, and the real setup tool.
+They need Node.js and the packages of introducer/, which the home server does not have. CI sets
+ONLYGUARDER_REQUIRE_INTRODUCER, and there a skip is a failure.
+"""
+import json
+import os
+import shutil
+import socket
+import sqlite3
+import subprocess
+import threading
+import time
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+import uvicorn
+from fastapi.testclient import TestClient
+
+from app import keys, outside
+from app.main import create_app
+
+INTRODUCER = Path(__file__).resolve().parents[2] / "introducer"
+ADMIN = "correct-horse-battery"
+pytestmark = pytest.mark.needs_package("cryptography", "websockets")
+
+
+@pytest.fixture(autouse=True)
+def needs_the_introducer():
+    if shutil.which("node") is None or not (INTRODUCER / "node_modules" / "miniflare").exists():
+        reason = "Node.js or the packages of introducer/ are not installed"
+        if os.environ.get("ONLYGUARDER_REQUIRE_INTRODUCER") == "1":
+            pytest.fail(reason, pytrace=False)
+        pytest.skip(reason)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(outside, "ALIVE_EVERY_S", 0.2)
+    monkeypatch.setattr(outside, "CHANGE_CHECK_S", 0.05)
+    monkeypatch.setattr(outside, "PAUSES_S", (0.2,))
+    return monkeypatch
+
+
+@pytest.fixture
+def start(tmp_path):
+    apps = []
+
+    def build():
+        apps.append(create_app(
+            data_dir=tmp_path / "data", admin_password=ADMIN, admins_need_second_factor=False, local_introducer=True,
+        ))
+        return apps[-1]
+
+    yield build
+    for app in apps:
+        app.state.outside_connection.stop()
+
+
+@pytest.fixture
+def run_introducer(tmp_path):
+    running = []
+
+    def run(public_key, port):
+        process = subprocess.Popen(
+            ["node", str(INTRODUCER / "test" / "local.js"), public_key, str(tmp_path / "introducer"), str(port)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        running.append(process)
+        assert process.stdout.readline().strip() == f"127.0.0.1:{port}"
+        return process
+
+    yield run
+    for process in running:
+        stop_introducer(process)
+
+
+def stop_introducer(process):
+    if process.poll() is None:
+        process.stdin.close()
+        process.wait(timeout=20)
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def log_in(app):
+    client = TestClient(app)
+    assert client.post("/login", json={"username": "admin", "password": ADMIN}).status_code == 200
+    return client
+
+
+def begin(client):
+    code = client.post("/admin/outside/code").json()["code"]
+    return client.post("/outside/begin", json={"code": code}).json()
+
+
+def eventually(check, seconds=20):
+    ends = time.monotonic() + seconds
+    while time.monotonic() < ends:
+        if check():
+            return
+        time.sleep(0.05)
+    pytest.fail("it did not happen in time")
+
+
+def shown(client):
+    return client.get("/admin/outside").json()
+
+
+def test_it_connects_and_comes_back_after_a_restart_of_either_side(start, quick, run_introducer):
+    app, port = start(), free_port()
+    client = log_in(app)
+    setup = begin(client)
+    process = run_introducer(setup["public_key"], port)
+    assert client.post("/outside/finish", json={"ticket": setup["ticket"], "host": f"127.0.0.1:{port}"}).status_code == 200
+    eventually(lambda: shown(client)["state"] == "connected")
+    # It stays connected while signs of life are answered
+    since = shown(client)["since"]
+    time.sleep(1)
+    assert shown(client) == {"state": "connected", "host": f"127.0.0.1:{port}", "since": since, "reason": None}
+
+    stop_introducer(process)
+    eventually(lambda: shown(client)["state"] == "broken")
+    run_introducer(setup["public_key"], port)
+    eventually(lambda: shown(client)["state"] == "connected")
+
+    app.state.outside_connection.stop()
+    client = log_in(start())
+    eventually(lambda: shown(client)["state"] == "connected")
+
+
+def test_a_server_with_another_key_or_a_wrong_clock(start, quick, run_introducer, monkeypatch, tmp_path):
+    client, port = log_in(start()), free_port()
+    setup = begin(client)
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        stranger = keys.server_key(db)
+    process = run_introducer(keys.public_key_text(stranger), port)
+    client.post("/outside/finish", json={"ticket": setup["ticket"], "host": f"127.0.0.1:{port}"})
+    eventually(lambda: shown(client)["state"] == "broken")
+    assert "Run the setup again" in shown(client)["reason"]
+    stop_introducer(process)
+
+    # An hour ahead: the right time comes with the first refusal. After that the clock is set right
+    real = time.time
+    monkeypatch.setattr(outside.time, "time", lambda: real() + 3600)
+    run_introducer(setup["public_key"], port)
+    eventually(lambda: shown(client)["state"] == "connected")
+
+
+def test_a_time_used_before_a_restart_is_followed_by_a_later_one(start, quick, run_introducer, monkeypatch):
+    app, port = start(), free_port()
+    client = log_in(app)
+    setup = begin(client)
+    run_introducer(setup["public_key"], port)
+    # Four minutes ahead is still accepted. The restarted server has the right time, which is now too old
+    real = time.time
+    monkeypatch.setattr(outside.time, "time", lambda: real() + 240)
+    client.post("/outside/finish", json={"ticket": setup["ticket"], "host": f"127.0.0.1:{port}"})
+    eventually(lambda: shown(client)["state"] == "connected")
+    app.state.outside_connection.stop()
+    monkeypatch.setattr(outside.time, "time", real)
+    monkeypatch.setattr(outside, "PAUSES_S", (3600,))
+    client = log_in(start())
+    eventually(lambda: shown(client)["state"] == "connected")
+
+
+def test_a_second_server_with_the_same_key_is_noticed(start, quick, run_introducer, monkeypatch):
+    app, port = start(), free_port()
+    client = log_in(app)
+    setup = begin(client)
+    run_introducer(setup["public_key"], port)
+    client.post("/outside/finish", json={"ticket": setup["ticket"], "host": f"127.0.0.1:{port}"})
+    eventually(lambda: shown(client)["state"] == "connected")
+    monkeypatch.setattr(outside, "PAUSES_S", (0.2, 3600))
+    copy = log_in(start())
+    eventually(lambda: "Another server" in (shown(client)["reason"] or ""))
+    eventually(lambda: shown(copy)["state"] == "connected")
+    time.sleep(1)
+    assert [shown(client)["state"], shown(copy)["state"]] == ["broken", "connected"]
+
+
+def test_the_setup_tool_and_the_server_understand_each_other(start, monkeypatch, tmp_path):
+    # The address in this test does not exist, and nothing may look for it
+    monkeypatch.setattr(outside.OutsideConnection, "talk", lambda self, host: (_ for _ in ()).throw(OSError()))
+    app, port = start(), free_port()
+    client = log_in(app)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, ws="none", log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    eventually(lambda: server.started)
+    try:
+        hosts = []
+        for turn in ("first", "again"):
+            folder = tmp_path / turn
+            folder.mkdir()
+            code = client.post("/admin/outside/code").json()["code"]
+            result = subprocess.run(
+                ["node", str(INTRODUCER / "test" / "answer-setup.js"), str(folder), f"http://127.0.0.1:{port}", code],
+                capture_output=True, text=True, timeout=60,
+            )
+            assert result.returncode == 0, result.stderr
+            login, deploy, logout = json.loads(result.stdout)
+            with closing(sqlite3.connect(tmp_path / "data" / "onlyguarder.sqlite3")) as db:
+                assert deploy[-1] == "SERVER_PUBLIC_KEY:" + keys.public_key_text(keys.server_key(db))
+            hosts.append(shown(client)["host"])
+            assert hosts[-1].startswith(deploy[deploy.index("--name") + 1] + ".")
+        assert hosts[0] == hosts[1]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)

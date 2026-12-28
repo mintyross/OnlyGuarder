@@ -128,4 +128,8 @@ def test_missing_package_skips_at_home_and_fails_in_ci(tmp_path, required, packa
 
 def test_ci_requires_the_packages():
     workflow = SERVER_DIR.parent / ".github" / "workflows" / "ci.yml"
-    assert 'ONLYGUARDER_REQUIRE_PACKAGES: "1"' in workflow.read_text(encoding="utf-8")
+    text = workflow.read_text(encoding="utf-8")
+    server_job, introducer_job = text.split("\n  introducer:\n")
+    assert 'ONLYGUARDER_REQUIRE_PACKAGES: "1"' in server_job
+    assert 'ONLYGUARDER_REQUIRE_PACKAGES: "1"' in introducer_job
+    assert 'ONLYGUARDER_REQUIRE_INTRODUCER: "1"' in introducer_job

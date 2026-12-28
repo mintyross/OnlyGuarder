@@ -21,7 +21,7 @@ export function newKey() {
   return { privateKey, publicKey: point.toString("base64url") };
 }
 
-export async function startIntroducer(t, publicKey, { entry = "src/index.js", folder } = {}) {
+export async function startIntroducer(t, publicKey, { entry = "src/index.js", folder, port } = {}) {
   const introducer = new Miniflare(convertV4MiniflareOptions({
     name: "introducer",
     modulesRoot: ROOT,
@@ -31,6 +31,7 @@ export async function startIntroducer(t, publicKey, { entry = "src/index.js", fo
     bindings: publicKey === undefined ? {} : { SERVER_PUBLIC_KEY: publicKey },
     durableObjects: { INTRODUCER: { className: "Introducer", useSQLite: true } },
     resourcePersistencePath: folder,
+    port,
     // Otherwise it asks Cloudflare for an example of a visitor's details
     cf: false,
     telemetry: { enabled: false },

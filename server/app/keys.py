@@ -6,6 +6,7 @@ are first needed and then stay the same, because every paired device depends on 
 The package cryptography is loaded inside the functions, so the server starts and records without it.
 """
 
+import base64
 import sqlite3
 from typing import TYPE_CHECKING, Optional
 
@@ -48,3 +49,21 @@ def new_private_key() -> str:
 
     key = ec.generate_private_key(ec.SECP256R1())
     return key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
+
+
+def public_key_text(key: "EllipticCurvePrivateKey") -> str:
+    """The public half as the introducer expects it: the uncompressed point in base64url without padding."""
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    point = key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    return base64.urlsafe_b64encode(point).rstrip(b"=").decode()
+
+
+def short_signature(key: "EllipticCurvePrivateKey", message: bytes) -> bytes:
+    """ECDSA with SHA-256 as r and s, 64 bytes, because browsers and Cloudflare cannot read the longer DER form."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+    r, s = decode_dss_signature(key.sign(message, ec.ECDSA(hashes.SHA256())))
+    return r.to_bytes(32, "big") + s.to_bytes(32, "big")

@@ -509,7 +509,7 @@
 </div>
 
 <script>
-const SETTINGS_SECTIONS = { storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", security: "My security", server: "Server" };
+const SETTINGS_SECTIONS = { storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", security: "My security", outside: "Outside connection", server: "Server" };
 const LAYOUT_POLL_MS = 3000;
 const DASHBOARD_POLL_MS = 5000;
 const SNAPSHOT_POLL_MS = 2000;
@@ -2864,6 +2864,12 @@ const SETTINGS_SECTION_INFO = {
     description: "Protect your own account and see which devices you use.",
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
   },
+  outside: {
+    label: "Outside connection",
+    summary: "The connection to your introducer",
+    description: "Connect this server to your own small helper at Cloudflare, the introducer.",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>',
+  },
   server: {
     label: "Server",
     summary: "Status, version, updates and session",
@@ -4731,6 +4737,112 @@ function renderSettings(section) {
     box.append(trusted);
   }
 
+  // ------ Outside connection ------
+
+  async function settingsOutside(box, say, token) {
+    box.textContent = "";
+    box.append(settingsHeading(SETTINGS_SECTION_INFO.outside));
+
+    const card = el("section", "settings-status-card");
+    const top = el("div", "settings-status-top");
+    const dot = el("span", "settings-dot");
+    const stateText = el("span", "", "Checking status…");
+    top.append(dot, stateText);
+    const meta = el("div", "settings-status-meta");
+    card.append(top, meta);
+
+    const group = settingsGroup("Setup");
+    const help = el("p", "settings-help", "");
+    const row = el("div", "row");
+    group.append(help, row);
+    box.append(card, group);
+
+    const load = async () => {
+      const outside = await api("GET", "/admin/outside");
+      if (token !== renderToken) return;
+      const off = outside.state === "off";
+      dot.classList.toggle("online", outside.state === "connected");
+      stateText.textContent = {
+        off: "Not set up",
+        connecting: "Connecting…",
+        connected: "Connected",
+        broken: `Not connected since ${outside.since ? timeText(outside.since) : "now"}`,
+      }[outside.state];
+      meta.textContent = "";
+      if (outside.state === "connected") meta.append(el("div", "", `Connected since ${timeText(outside.since)}`));
+      if (outside.reason) meta.append(el("div", "", outside.reason));
+      if (outside.state === "broken") meta.append(el("div", "", "The server keeps trying. Recording and the viewer at home are not affected."));
+      if (!off) meta.append(el("div", "", `Introducer: ${outside.host}`));
+
+      // The buttons stay the same nodes while nothing changes, so an open dialog can give the focus back
+      const mode = off ? "off" : "on";
+      if (row.dataset.mode === mode) return;
+      row.dataset.mode = mode;
+      row.textContent = "";
+      help.textContent = off
+        ? "This is optional. The setup runs once from a computer and uses your own free Cloudflare account."
+        : "Run the setup again after an update of the introducer, or when it does not accept this server. It keeps the same address.";
+      row.append(button(off ? "Set up" : "Run the setup again", off ? "primary" : "secondary", outsideSetupDialog));
+      if (!off) {
+        row.append(button("Disconnect", "danger", () => settingsConfirm({
+          title: "Disconnect from the introducer?",
+          message: "The server forgets the address and stops connecting. The introducer stays in your Cloudflare account until you delete it there.",
+          confirmLabel: "Disconnect",
+          onConfirm: async () => {
+            await apiWithCheck("DELETE", "/admin/outside");
+            await load();
+            say("The outside connection is off.", true);
+          },
+        })));
+      }
+    };
+
+    const failed = (error) => {
+      dot.classList.remove("online");
+      stateText.textContent = "The server does not answer";
+      meta.textContent = error.message;
+    };
+    const timer = setInterval(() => {
+      if (token !== renderToken || !card.isConnected) clearInterval(timer);
+      else if (!document.hidden) load().catch(failed);
+    }, 3000);
+    await load().catch(failed);
+  }
+
+  function outsideSetupDialog() {
+    const steps = el("div", "settings-dialog-body");
+    steps.append(
+      el("p", "settings-help", "1. On your computer, open a terminal in the OnlyGuarder folder and start the setup tool:"),
+      el("pre", "log", "node introducer/setup.js"),
+      el("p", "settings-help", "2. Follow it until it asks for a code. Then make the code here."),
+    );
+    settingsDialog({
+      title: "Set up the outside connection",
+      body: steps,
+      actions: [
+        { label: "Cancel", className: "secondary", action: (dialog) => dialog.close() },
+        {
+          label: "Make a code",
+          className: "primary",
+          action: async (dialog) => {
+            const reply = await apiWithCheck("POST", "/admin/outside/code");
+            const result = el("div", "settings-code-panel");
+            result.append(
+              el("p", "settings-help", "Address of this server:"),
+              el("div", "settings-password-value", location.origin),
+              el("p", "settings-help", "Code:"),
+              el("div", "code", reply.code),
+              el("p", "settings-help", `Valid for ${Math.round(reply.expires_in_seconds / 60)} minutes, and only once. Type it only into the setup tool.`),
+            );
+            const copy = button("Copy", "secondary", () => settingsCopyText(reply.code, copy));
+            dialog.setBody(result);
+            dialog.setActions([copy, { label: "Done", className: "primary", action: (handle) => handle.close() }]);
+          },
+        },
+      ],
+    });
+  }
+
   // ------ Server ------
 
   async function settingsServer(box, say, token) {
@@ -4838,7 +4950,7 @@ function renderSettings(section) {
   }
 
   if (token === renderToken) {
-    const draw = { storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, security: settingsSecurity, server: settingsServer }[section];
+    const draw = { storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, security: settingsSecurity, outside: settingsOutside, server: settingsServer }[section];
     draw(box, say, token).catch((error) => { if (token === renderToken) report(error); });
   }
 }
