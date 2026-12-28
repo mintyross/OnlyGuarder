@@ -1,3 +1,22 @@
+## 2026-12-28, Stage 3 pairing and offline alarm, trial of the one-button setup and plan for step 3 (commit 2c4b6fa)
+
+Done, trial: Node.js 24.24.0 (SHA-256 checked) and Wrangler 4.177.0 ran on the home server from a temporary folder. A second introducer was deployed, answered, and was deleted. The login was ended and the folder removed.
+Done, documents: `docs/INTRODUCER_BUTTON_PLAN.md` (the button, with the results of the trial), `docs/PAIRING_STEP_3_PLAN.md` (step 3) and a line for `introducer/` in `CLAUDE.md`. No program code was changed.
+Done, Notion: the Roadmap has a table of the seven steps at the top, and *Remote Access and Alerts* says what is built. Both pages were read again after the change.
+Decided by the owner (2026-12-28): the button is wanted although the agent advised against it. It runs as a separate user without access to the footage and is built in step 6. The measurement can wait.
+Verified: the installed server files are identical to aa6b1c2, the service restarted at 20:52 and was not restarted by the trial, and CI passed for c9c1fd9.
+Verified: `account:read`, `workers_scripts:write` and `offline_access` were enough. Cloudflare's list showed that the second introducer and its storage were gone and that the working one had not changed. The old login was refused right after the logout.
+Verified: in Cloudflare's local engine, waking the introducer writes no extra rows. A draft of the separate service passed `systemd-analyze verify` on the home server and was not installed. The pairing link fits into the viewer's present QR code.
+Not verified: the count against Cloudflare's own numbers, the button's isolation with the real tools, a start from the service, the choice of a `workers.dev` name, and what Cloudflare's approval page listed (the granted permissions were read from Wrangler's login file).
+Found: `wrangler delete` ends with an error although the deletion worked, so check Cloudflare's list. The approval covers every Worker in the account. The Update button cannot register a new service, so the button needs one run of the installer with `sudo`.
+Found, for step 3: `introducer/src/index.js` was written for one connection. Every connection may send `alive`, a new one closes all others, and the check for silence closes all. This must change before devices connect.
+Pending, Stage 3: the measurement, steps 3 to 7, then the viewer app and computer page. The 24-hour and power-cut tests from `docs/LONG_RUN_TEST.md` are open; the power-cut test is needed before step 5. After a push, turn the two plan names on the Notion Roadmap into links. Its older sections are from 2026-12-26 and were not checked.
+Pending, measurement: any full UTC day from 2026-12-29. Compare *Yesterday (UTC)* in Cloud limits with the *Metrics* tab of the introducer at Cloudflare, with the time zone there set to UTC. Expected: about 4,300 rows, 2,900 requests and a duration far below 13,000 GB-s. Near 11,000 means that the introducer never sleeps.
+Next step: when the owner has the Poco and the cable ready, prepare the test of alerts through Chrome on the locked phone, with `experiments/push-test/send.mjs` and a page served through the cable. Its result can change step 3. Do not build step 3 before the owner approves it.
+Open question: is `docs/PAIRING_STEP_3_PLAN.md` approved, including the changes to `introducer/src` and one new run of the setup? Should the device page ask for notifications only in step 4? Should the introducer move to a Cloudflare account of its own?
+
+---
+
 ## 2026-12-28, Stage 3 pairing and offline alarm, step 2 part C, the Cloud limits page (commit aa6b1c2)
 
 Done, break test: the owner unplugged the internet cable for about 95 seconds. The server noticed the lost connection after about 20 seconds and was connected again about 2 seconds after the internet returned, without a restart.
