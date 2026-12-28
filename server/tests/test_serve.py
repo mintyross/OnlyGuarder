@@ -6,7 +6,7 @@ from app import serve
 def test_serve_listens_on_all_addresses_by_default(tmp_path, monkeypatch):
     started = {}
 
-    def fake_run(app, host, port):
+    def fake_run(app, host, port, ws):
         started.update(app=app, host=host, port=port)
 
     monkeypatch.setattr(serve.uvicorn, "run", fake_run)
@@ -18,7 +18,7 @@ def test_serve_listens_on_all_addresses_by_default(tmp_path, monkeypatch):
 
 def test_serve_takes_port_from_arguments(tmp_path, monkeypatch):
     started = {}
-    monkeypatch.setattr(serve.uvicorn, "run", lambda app, host, port: started.update(port=port))
+    monkeypatch.setattr(serve.uvicorn, "run", lambda app, host, port, ws: started.update(port=port))
     serve.main(["--data-dir", str(tmp_path), "--port", "9000"])
     assert started["port"] == 9000
 

@@ -959,7 +959,7 @@ def create_app(
             # Sessions from an older version have no login time, so they cannot be extended
             "created_at": "REAL",
             "trusted_device_id": "INTEGER",
-            # How the browser is connected. Home is the only way so far
+            # How the browser is connected. Home is the only way so far, and the home address accepts no other
             "channel": "TEXT NOT NULL DEFAULT 'home'",
         },
         "users": {
@@ -1030,7 +1030,7 @@ def create_app(
             row = db.execute(
                 "SELECT u.id, u.username, u.is_admin, s.expires_at, u.totp_confirmed_at, s.verified_at, s.created_at, "
                 "s.trusted_device_id, d.last_used_at FROM sessions s JOIN users u ON u.id = s.user_id "
-                "LEFT JOIN trusted_devices d ON d.id = s.trusted_device_id WHERE s.token_hash = ?",
+                "LEFT JOIN trusted_devices d ON d.id = s.trusted_device_id WHERE s.token_hash = ? AND s.channel = 'home'",
                 (hash_token(token),),
             ).fetchone()
         now = time.time()

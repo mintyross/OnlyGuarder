@@ -15,7 +15,8 @@ def main(argv: Optional[list] = None) -> None:
     parser.add_argument("--host", default="0.0.0.0", help="address to listen on")
     parser.add_argument("--port", type=int, default=8000, help="port to listen on")
     args = parser.parse_args(argv)
-    uvicorn.run(create_app(data_dir=args.data_dir), host=args.host, port=args.port)
+    # Without ws="none", uvicorn loads the package websockets at every start, and a faulty one would stop the server
+    uvicorn.run(create_app(data_dir=args.data_dir), host=args.host, port=args.port, ws="none")
 
 
 if __name__ == "__main__":

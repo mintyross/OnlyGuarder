@@ -163,7 +163,7 @@ def test_every_admin_route_checks_the_rule(app, admin):
 
 def test_rule_is_on_in_a_normal_start(tmp_path, monkeypatch):
     started = {}
-    monkeypatch.setattr(serve.uvicorn, "run", lambda app, host, port: started.update(app=app))
+    monkeypatch.setattr(serve.uvicorn, "run", lambda app, host, port, ws: started.update(app=app))
     serve.main(["--data-dir", str(tmp_path)])
     app = started["app"]
     client = TestClient(app)
@@ -532,6 +532,21 @@ def test_recovery_removes_the_second_factor(app, secured, tmp_path):
     assert secured.get("/layout").status_code == 401
     set_up(client, "brand-new-password")
     assert client.get("/admin/users").status_code == 200
+
+
+# Sessions from elsewhere
+
+def test_home_address_refuses_a_session_from_another_channel(secured, tmp_path):
+    assert secured.get("/admin/users").status_code == 200
+    query(tmp_path, "UPDATE sessions SET channel = 'remote'")
+    assert secured.get("/layout").status_code == 401
+    assert secured.get("/admin/users").status_code == 401
+    assert secured.post("/session/extend").status_code == 401
+    assert secured.post("/me/check", json={"password": ADMIN, "code": code_now(secured.secret)}).status_code == 401
+    assert secured.get("/admin/status").json()["logged_in"] is False
+    # The refusal does not end the session, and the same session works again once it is a home session
+    query(tmp_path, "UPDATE sessions SET channel = 'home'")
+    assert secured.get("/admin/users").status_code == 200
 
 
 # Moving over

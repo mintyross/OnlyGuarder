@@ -20,7 +20,10 @@ jobs:
       # Without ffmpeg the tests that make real videos are skipped
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
       - run: pip install -r requirements.txt
+      # At home a test is skipped while its package is missing. Here that must fail, so a skip cannot hide a mistake
       - run: pytest -rs
+        env:
+          ONLYGUARDER_REQUIRE_PACKAGES: "1"
 
   guard:
     runs-on: ubuntu-latest

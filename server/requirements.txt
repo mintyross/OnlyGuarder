@@ -3,4 +3,6 @@ python-multipart>=0.0.9
 uvicorn>=0.29
 httpx2>=2.0
 pillow>=10.1
+cryptography>=42
+websockets>=13
 pytest>=8
