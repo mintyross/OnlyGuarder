@@ -1,3 +1,21 @@
+## 2026-12-28, Stage 3 login protection, step 4, and faster updates (commit 3f20fd2)
+
+Done, step 4 (1ecb2b4), the last step of `docs/LOGIN_PROTECTION_PLAN.md`: a session can be extended, but never beyond 24 hours after the login. Sensitive account changes answer with status 428 when the last check is older than ten minutes; the viewer then asks for the password and a code (`POST /me/check`) and tries again.
+Done, *My security*: a password change (`PUT /me/password`) and the list of trusted devices with a Remove button (`GET` and `DELETE /me/devices`). Removing a device ends its sessions and its trust. A new password ends the other sessions of the account and removes its other devices.
+Done, faster updates (3f20fd2): `server/tests/conftest.py` makes password checks quick in the tests only, and `test_password_strength.py` guards the real strength. The tests in the owner's update took 73 s, before that an estimated 5 to 6 minutes.
+Decided while building: a login on a remembered device, where no code was asked for, is not a recent check (`verified_at` is 0), because a stolen password would otherwise be enough to make new recovery codes. Setting up, replacing or switching off the own second factor still asks every time.
+Decided while building: sessions from before step 4 run to their end and cannot be extended. Removing a device also ends sessions that do not know their device.
+Verified: 356 server tests passed on the home server and CI passed on 3f20fd2. A database made by c90ffc9 opened in the new version, the old one and the new one again with all its data. The new screens were checked in a browser with throwaway data, also at phone width.
+Verified on the owner's server (2026-12-28): the Update button installed this version and the service runs. The owner tried the new version with a list of checks and reported that everything looks great, without naming the single checks.
+Not verified: whether the QR code was scanned with a real authenticator app (not confirmed by name), printing the recovery codes, the 24-hour limit in real use (tests only), and pairing a real Guard phone with the pairing limits.
+Known limits: the server cannot tell whether someone connects from outside, so a viewer using Tailscale is not asked for a second factor. Safari on an iPad may be listed as a Mac.
+Tooling: run the test files in parallel, at most 3 processes with `nice` on the home server. The rules for SSH are unchanged: tests and reading only, in a temporary folder.
+Pending, Stage 3: pairing, introducer and offline alarm, then the viewer app and computer page (order of work in the Notion page `444863b5-a4da-8146-87b6-f1bee64c8365`). Notion was not changed, so Roadmap, Architecture and Open Decisions still describe the older plan. The 24-hour and power-cut tests from `docs/LONG_RUN_TEST.md` are still open.
+Next step: get the owner's answers to the two open questions, then write a plan for pairing, the introducer and the offline alarm for review before any code changes.
+Open questions: are WebRTC with paired devices the official plan, and does Web Push replace ntfy, including the wish for ntfy in the install script? Both now block the next part.
+
+---
+
 ## 2026-12-28, Stage 3 login protection, step 3 (commit f7dcc92)
 
 Done, login: a code from an authenticator app is asked for on a new device and then every 30 days on each device (`POST /login`, then `POST /login/code`). Ten recovery codes each replace one code. Wrong codes count like wrong passwords, only a complete login clears the count, and five wrong codes after a right password warn the admins even in Home mode.
