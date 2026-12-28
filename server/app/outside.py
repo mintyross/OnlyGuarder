@@ -140,8 +140,9 @@ def was_replaced(error: Exception) -> bool:
 class OutsideConnection:
     """
     Keeps one connection to the introducer in a thread of its own. open_db opens the database and
-    commits at its end, and alert reports a long break. Tests set allow_local to reach an introducer
-    on this computer, which has no certificate.
+    commits at its end, alert reports a long break, and note_usage gets what the introducer says it has
+    used, together with the time. Tests set allow_local to reach an introducer on this computer, which has
+    no certificate.
     """
 
     def __init__(
@@ -149,9 +150,11 @@ class OutsideConnection:
         open_db: Callable[[], "AbstractContextManager[sqlite3.Connection]"],
         alert: Callable[[], object],
         allow_local: bool = False,
+        note_usage: Optional[Callable[[object, float], object]] = None,
     ) -> None:
         self.open_db = open_db
         self.alert = alert
+        self.note_usage = note_usage
         self.allow_local = allow_local
         self.changed = threading.Event()
         self.stopped = False
@@ -309,8 +312,9 @@ class OutsideConnection:
             while True:
                 connection.send(ALIVE)
                 sent_at = time.monotonic()
-                self.wait_for_answer(connection, sent_at + ANSWER_WAIT_S)
+                usage = self.wait_for_answer(connection, sent_at + ANSWER_WAIT_S)
                 self.note_answer(host)
+                self.pass_on_usage(usage)
                 # Nothing is expected until the next minute, but an end of the connection is noticed at once
                 while self.receive(connection, sent_at + ALIVE_EVERY_S) is not None:
                     pass
@@ -328,15 +332,16 @@ class OutsideConnection:
             except TimeoutError:
                 continue
 
-    def wait_for_answer(self, connection: "ClientConnection", until: float) -> None:
+    def wait_for_answer(self, connection: "ClientConnection", until: float) -> object:
+        """Returns the introducer's report of its use, which nobody has checked yet."""
         while (message := self.receive(connection, until)) is not None:
             try:
                 answer = json.loads(message)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             # A newer introducer may send messages that this version does not know yet
             if isinstance(answer, dict) and answer.get("type") == "alive":
-                return
+                return answer.get("usage")
         raise NoAnswer
 
     def note_answer(self, host: str) -> None:
@@ -346,6 +351,19 @@ class OutsideConnection:
             log.info("The outside connection works")
         if self.alert_sent:
             self.forget_alert()
+
+    def pass_on_usage(self, usage: object) -> None:
+        """Counting is less important than the connection, so no error in it may end the connection."""
+        if self.note_usage is None:
+            return
+        try:
+            self.note_usage(usage, self.right_time())
+        except Exception as error:
+            log.warning("Could not store the use of the introducer (%s)", type(error).__name__)
+
+    def right_time(self) -> float:
+        """The time in seconds, corrected when the introducer has refused this server's clock."""
+        return time.time() + self.clock_difference / 1000
 
     # The proof
 

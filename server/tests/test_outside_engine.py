@@ -122,6 +122,10 @@ def test_it_connects_and_comes_back_after_a_restart_of_either_side(start, quick,
     # It stays connected while signs of life are answered
     since = shown(client)["since"]
     time.sleep(1)
+    # Every sign of life brings the introducer's own count
+    cloud = client.get("/admin/cloud-limits").json()
+    assert cloud["today"]["rows_written"] >= 5 and cloud["today"]["requests"] >= 4
+    assert time.time() - cloud["reported_at"] < 5
     assert shown(client) == {"state": "connected", "host": f"127.0.0.1:{port}", "since": since, "reason": None}
 
     stop_introducer(process)

@@ -194,6 +194,8 @@ You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a cop
 
 When the connection is down for ten minutes, you get one alert. If your home internet is down, Telegram cannot be reached either, and you find the alert in the viewer. **Disconnect** makes the server forget the introducer. To remove it completely, also delete it in your Cloudflare account.
 
+**Settings**, **Cloud limits** shows how much of Cloudflare's free daily allowance the introducer has used. You get one warning a day when 70% is used. The allowance starts again at midnight UTC.
+
 ---
 
 ## 📱 Part 2: The Guard phones

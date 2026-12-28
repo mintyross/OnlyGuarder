@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
-from app import keys, outside
+from app import cloud_limits, keys, outside
 
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -271,6 +271,12 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE TABLE IF NOT EXISTS camera_online_state (
     guard_id TEXT PRIMARY KEY,
     online INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cloud_usage (
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    PRIMARY KEY (day, kind)
 );
 """
 
@@ -1576,12 +1582,16 @@ def create_app(
 
     threading.Thread(target=online_watcher, name="camera-online-watcher", daemon=True).start()
 
+    cloud_use = cloud_limits.CloudLimits(
+        connect, lambda message: record_notification("cloud", "", None, "Cloud limits", message)
+    )
     outside_connection = outside.OutsideConnection(
         connect,
         lambda: record_notification(
             "outside", "", None, "Outside connection", "The outside connection has been down for ten minutes."
         ),
         allow_local=local_introducer,
+        note_usage=cloud_use.note_report,
     )
     app.state.outside_connection = outside_connection
     outside_connection.start_if_set_up()
@@ -2043,6 +2053,10 @@ def create_app(
     @app.get("/admin/outside", dependencies=[Depends(require_admin)])
     def get_outside():
         return outside_connection.describe()
+
+    @app.get("/admin/cloud-limits", dependencies=[Depends(require_admin)])
+    def get_cloud_limits():
+        return {"state": outside_connection.describe()["state"], **cloud_use.describe(outside_connection.right_time())}
 
     @app.post("/admin/outside/code", dependencies=[Depends(require_admin), Depends(require_recent_check)])
     def create_outside_code():
