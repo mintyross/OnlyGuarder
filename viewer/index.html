@@ -3822,6 +3822,11 @@ function renderSettings(section) {
       li.append(link);
       list.append(li);
     }
+    if (window.OnlyGuarderApp) {
+      const li = el("li");
+      li.append(button("App settings", "secondary", () => OnlyGuarderApp.openSettings()));
+      list.append(li);
+    }
     const heading = el("div", "settings-heading");
     heading.append(el("h2", "", "Settings"), el("p", "settings-desc", "Choose a section to manage."));
     const shell = el("div", "settings-shell");
@@ -3841,6 +3846,11 @@ function renderSettings(section) {
     link.append(settingsIconMarkup(info), el("span", "", info.label));
     if (id === section) link.setAttribute("aria-current", "page");
     li.append(link);
+    navUl.append(li);
+  }
+  if (window.OnlyGuarderApp) {
+    const li = el("li");
+    li.append(button("App settings", "secondary", () => OnlyGuarderApp.openSettings()));
     navUl.append(li);
   }
   nav.append(navUl);
@@ -4836,7 +4846,7 @@ function renderSettings(section) {
             const result = el("div", "settings-code-panel");
             result.append(
               el("p", "settings-help", "Address of this server:"),
-              el("div", "settings-password-value", location.origin),
+              el("div", "settings-password-value", window.OnlyGuarderApp ? OnlyGuarderApp.homeAddress() : location.origin),
               el("p", "settings-help", "Code:"),
               el("div", "code", reply.code),
               el("p", "settings-help", `Valid for ${Math.round(reply.expires_in_seconds / 60)} minutes, and only once. Type it only into the setup tool.`),

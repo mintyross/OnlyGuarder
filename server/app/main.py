@@ -916,7 +916,7 @@ def describe_browser(user_agent: str) -> Optional[str]:
     also name the ones they are built on, so the order matters.
     """
     browsers = (
-        ("Edg", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser/", "Samsung Internet"), ("Firefox/", "Firefox"),
+        ("OnlyGuarderViewer/", "OnlyGuarder Viewer"), ("Edg", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser/", "Samsung Internet"), ("Firefox/", "Firefox"),
         ("FxiOS/", "Firefox"), ("CriOS/", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari"),
     )
     systems = (
@@ -3712,6 +3712,27 @@ def create_app(
         # Footage stamped by an older version already shows the label and time
         text = subtitle_cues([] if row[4] else [(0.0, row[0], row[1] - row[0])], label)
         return RawResponse(text, media_type="text/vtt; charset=utf-8", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/app/proof")
+    def prove_to_app(challenge: str = Query(..., pattern=r"^[A-Za-z0-9_-]{43}$")):
+        """
+        Proves to the Viewer app that this is its home server, before the app sends a login. It needs no
+        login itself and tells nothing secret: the public key and the hash of the public viewer page.
+        """
+        viewer_sha256 = hashlib.sha256((VIEWER_DIR / "index.html").read_bytes()).hexdigest()
+        try:
+            with connect() as db:
+                key = keys.server_key(db)
+            signature = keys.short_signature(key, keys.app_proof_text(challenge, viewer_sha256).encode())
+            public_key = keys.public_key_text(key)
+        except (ImportError, ValueError):
+            log.exception("Could not use the server's key")
+            raise HTTPException(status_code=503, detail="The home server cannot use its key.")
+        return {
+            "key": public_key,
+            "viewer_sha256": viewer_sha256,
+            "signature": base64.urlsafe_b64encode(signature).rstrip(b"=").decode(),
+        }
 
     if VIEWER_DIR.exists():
         app.mount("/", StaticFiles(directory=VIEWER_DIR, html=True), name="viewer")

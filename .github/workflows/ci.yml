@@ -73,3 +73,22 @@ jobs:
           packages: "platforms;android-34"
       - run: chmod +x gradlew
       - run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+  viewer-app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: viewer-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-34"
+      # The Viewer has no Gradle wrapper of its own and uses the Guard's
+      - run: chmod +x ../guard/gradlew
+      - run: ../guard/gradlew -p . --no-daemon testDebugUnitTest assembleDebug

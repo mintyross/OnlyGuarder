@@ -1,0 +1,442 @@
+package dev.onlyguarder.viewer
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PersistableBundle
+import android.os.SystemClock
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.webkit.URLUtil
+import android.webkit.WebChromeClient
+import android.webkit.WebStorage
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+/** The only window of the app: the viewer page, the app's own panels above it, and a line for messages below it. */
+class MainActivity : Activity(), PageHost {
+    private val store by lazy { HomeStore(this) }
+    private val server by lazy { HomeServer(store, "OnlyGuarderViewer/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})") }
+    private val workers = Executors.newFixedThreadPool(6)
+    private lateinit var frame: FrameLayout
+    private lateinit var page: ViewerPage
+    private lateinit var panel: ScrollView
+    private lateinit var line: LinearLayout
+    private var problem: HomeProblem? = null
+    private var fullScreen: View? = null
+    private var closeFullScreen: WebChromeClient.CustomViewCallback? = null
+    private var waitingDownload: String? = null
+    private var installAfterPermission = false
+    private var runningDownloads = 0
+
+    // Lifecycle
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        page = ViewerPage(this, server, workers, this)
+        panel = ScrollView(this).apply {
+            setBackgroundColor(getColor(R.color.background))
+            isFillViewport = true
+            isClickable = true
+        }
+        line = LinearLayout(this).apply {
+            setBackgroundColor(getColor(R.color.surface))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(6), dp(8), dp(6))
+            minimumHeight = dp(48)
+            visibility = View.GONE
+        }
+        val above = FrameLayout(this).apply { addView(page); addView(panel) }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(above, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(line, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        frame = FrameLayout(this).apply { fitsSystemWindows = true; addView(column) }
+        setContentView(frame)
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networks)
+        Updates.planDailyCheck(this)
+        if (store.addresses.isEmpty() || store.key == null) showHomePanel() else openViewer(savedInstanceState?.getString("part"))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        page.onResume()
+        Updates.appIsOpen = true
+        Updates.onProblem = { text -> runOnUiThread { say(text) } }
+        val installNow = installAfterPermission && packageManager.canRequestPackageInstalls()
+        installAfterPermission = false
+        if (installNow) install() else checkForUpdate(asked = false)
+    }
+
+    override fun onStop() {
+        Updates.appIsOpen = false
+        Updates.onProblem = null
+        page.onPause()
+        if (runningDownloads == 0 && !isChangingConfigurations) workers.execute {
+            if (Updates.readyVersion(applicationContext) != null) Updates.planInstallation(applicationContext)
+        }
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        state.putString("part", page.openPart)
+    }
+
+    override fun onDestroy() {
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks)
+        workers.shutdown()
+        page.destroy()
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            fullScreen != null -> closeFullScreen?.onCustomViewHidden()
+            panel.visibility == View.VISIBLE && page.openPart != null && problem == null -> hidePanel()
+            panel.visibility == View.VISIBLE -> finish()
+            page.canGoBack() && page.openPart != "/dashboard" -> page.goBack()
+            else -> finish()
+        }
+    }
+
+    /** Another network can have another device at the same address, so the server must prove itself again. */
+    private val networks = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            server.networkChanged()
+            runOnUiThread { if (problem is NoAnswer) openViewer(page.openPart) }
+        }
+
+        override fun onLost(network: Network) = server.networkChanged()
+    }
+
+    // The viewer page
+
+    private fun openViewer(part: String? = null) {
+        problem = null
+        showPanel { text("Connecting to your home…", muted = true) }
+        page.open(part)
+    }
+
+    override fun pageShown() {
+        if (problem == null && store.key != null) hidePanel()
+    }
+
+    override fun pageProblem(problem: HomeProblem) {
+        if (store.key == null) return
+        this.problem = problem
+        showPanel {
+            title(if (problem is WrongServer) "This is not your home" else "No connection")
+            text(problem.message.orEmpty())
+            button("Try again") { openViewer(page.openPart) }
+            button("Change the address", quiet = true) { showHomePanel() }
+        }
+    }
+
+    override fun pageCrashed() = recreate()
+
+    override fun openedSetupPage() = say("Open this page on a computer: ${server.currentAddress()}/admin")
+
+    override fun openOutside(uri: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: ActivityNotFoundException) {
+            say("No authenticator app is installed on this phone.")
+        }
+    }
+
+    override fun copy(text: String) {
+        val clip = ClipData.newPlainText("OnlyGuarder", text)
+        // Keeps codes out of the preview that Android shows after copying
+        if (Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    }
+
+    override fun print() {
+        getSystemService(PrintManager::class.java).print("OnlyGuarder", page.createPrintDocumentAdapter("OnlyGuarder"), PrintAttributes.Builder().build())
+    }
+
+    override fun openFullScreen(view: View, close: WebChromeClient.CustomViewCallback) {
+        fullScreen = view
+        closeFullScreen = close
+        frame.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        showSystemBars(false)
+    }
+
+    override fun closeFullScreen() {
+        fullScreen?.let { frame.removeView(it) }
+        fullScreen = null
+        closeFullScreen = null
+        showSystemBars(true)
+    }
+
+    private fun showSystemBars(show: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bars = window.insetsController ?: return
+            bars.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (show) bars.show(WindowInsets.Type.systemBars()) else bars.hide(WindowInsets.Type.systemBars())
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (show) 0 else
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
+
+    // Downloads
+
+    override fun download(path: String) {
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            waitingDownload = path
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
+            return
+        }
+        runningDownloads++
+        say("Preparing the download…", stays = true)
+        workers.execute {
+            val message = try {
+                "Saved in Downloads: ${load(path)}"
+            } catch (error: Exception) {
+                "The download did not work: ${error.message}"
+            }
+            runOnUiThread {
+                runningDownloads--
+                say(message)
+            }
+        }
+    }
+
+    private fun load(path: String): String {
+        val answer = server.request("GET", path)
+        answer.body.use { source ->
+            if (answer.status != 200) {
+                val detail = runCatching { JSONObject(answer.text()).getString("detail") }.getOrNull()
+                throw IllegalStateException(detail ?: "answer ${answer.status}")
+            }
+            val type = answer.header("Content-Type")?.substringBefore(';')?.trim() ?: "application/octet-stream"
+            val name = URLUtil.guessFileName(path, answer.header("Content-Disposition"), type)
+            val size = answer.header("Content-Length")?.toLongOrNull()
+            var shownAt = 0L
+            Downloads.save(applicationContext, name, type, source, size) { done ->
+                val now = SystemClock.elapsedRealtime()
+                if (now - shownAt > 500) {
+                    shownAt = now
+                    val part = if (size != null && size > 0) "${done * 100 / size} %" else "${done / 1_000_000} MB"
+                    runOnUiThread { if (runningDownloads > 0) say("Downloading $name: $part", stays = true) }
+                }
+            }
+            return name
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
+        val path = waitingDownload ?: return
+        waitingDownload = null
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) download(path)
+        else say("Without this permission, the app cannot save files in Downloads.")
+    }
+
+    // Updates
+
+    private fun checkForUpdate(asked: Boolean) {
+        val app = applicationContext
+        if (asked) say("Looking for a new version…", stays = true)
+        workers.execute {
+            val result = runCatching { if (asked || !Updates.checkedRecently(app)) Updates.find(app) else Updates.readyVersion(app) }
+            val needsTap = Updates.needsTap(app)
+            runOnUiThread {
+                val version = result.getOrNull()
+                when {
+                    isDestroyed -> Unit
+                    version != null && (asked || needsTap) -> say("Version $version is ready.", stays = true, action = "Install") { install() }
+                    asked && result.isFailure -> say("The check did not work: ${result.exceptionOrNull()?.message}")
+                    asked -> say("This is the newest version.")
+                }
+            }
+        }
+    }
+
+    private fun install() {
+        if (!packageManager.canRequestPackageInstalls()) {
+            installAfterPermission = true
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        say("Installing. The app closes for a moment.", stays = true)
+        val app = applicationContext
+        workers.execute {
+            runCatching { Updates.install(app) }.onFailure { runOnUiThread { say("The update was not installed: ${it.message}") } }
+        }
+    }
+
+    // The app's own panels
+
+    override fun openSettings() = showHomePanel()
+
+    private fun showHomePanel() {
+        val known = store.key != null
+        lateinit var first: EditText
+        lateinit var second: EditText
+        lateinit var status: TextView
+        lateinit var save: Button
+        showPanel {
+            title(if (known) "App settings" else "Connect to your home")
+            if (!known) text("Do this at home, on your own Wi-Fi. The app then remembers your server and accepts no other one.")
+            first = field("Address of your home server", "192.168.1.50:8000", store.addresses.getOrNull(0))
+            second = field("Second address, for example through Tailscale (optional)", "", store.addresses.getOrNull(1))
+            status = text("")
+            save = button(if (known) "Save" else "Connect") { learn(first, second, status, save) }
+            if (known) {
+                button("Close", quiet = true) { if (problem == null) hidePanel() else openViewer(page.openPart) }
+                text("OnlyGuarder Viewer ${BuildConfig.VERSION_NAME}", muted = true)
+                button("Look for a new version", quiet = true) { checkForUpdate(asked = true) }
+                button("Forget this home", quiet = true) { askToForget() }
+            }
+        }
+    }
+
+    private fun learn(first: EditText, second: EditText, status: TextView, save: Button) {
+        val typed = listOf(first, second).map { it.text.toString().trim() }.filter { it.isNotEmpty() }
+        val addresses = typed.map { text ->
+            HomeAddress.parse(text) ?: run {
+                status.text = "This is not a usable address: $text. Outside your home network, only addresses with https:// are allowed."
+                return
+            }
+        }.distinct()
+        if (addresses.isEmpty()) {
+            status.text = "Type the address that you open on your computer to see the cameras."
+            return
+        }
+        save.isEnabled = false
+        status.text = "Connecting…"
+        workers.execute {
+            val error = runCatching { server.learn(addresses) }.exceptionOrNull()
+            runOnUiThread {
+                save.isEnabled = true
+                if (error == null) openViewer(page.openPart) else status.text = error.message
+            }
+        }
+    }
+
+    private fun askToForget() {
+        AlertDialog.Builder(this).setTitle("Forget this home?")
+            .setMessage("The app forgets the address, the server and your login. Your recordings stay on the server.")
+            .setPositiveButton("Forget") { _, _ ->
+                workers.execute {
+                    server.forgetHome()
+                    runOnUiThread {
+                        WebStorage.getInstance().deleteAllData()
+                        page.loadUrl("about:blank")
+                        problem = null
+                        showHomePanel()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun hidePanel() {
+        panel.visibility = View.GONE
+        panel.removeAllViews()
+    }
+
+    private fun showPanel(fill: Panel.() -> Unit) {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
+        panel.removeAllViews()
+        panel.addView(column)
+        panel.visibility = View.VISIBLE
+        Panel(column).fill()
+    }
+
+    private inner class Panel(private val column: LinearLayout) {
+        fun title(words: String) = text(words).apply {
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+
+        fun text(words: String, muted: Boolean = false) = TextView(this@MainActivity).apply {
+            text = words
+            textSize = 16f
+            setTextColor(getColor(if (muted) R.color.muted else R.color.text))
+            setPadding(0, dp(8), 0, dp(8))
+            column.addView(this)
+        }
+
+        fun field(label: String, example: String, value: String?) = EditText(this@MainActivity).apply {
+            id = View.generateViewId()
+            text(label, muted = true).labelFor = id
+            hint = example
+            setText(value.orEmpty())
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            column.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+
+        fun button(words: String, quiet: Boolean = false, action: () -> Unit) =
+            Button(this@MainActivity, null, if (quiet) android.R.attr.borderlessButtonStyle else android.R.attr.buttonStyle).apply {
+                text = words
+                isAllCaps = false
+                setTextColor(getColor(if (quiet) R.color.accent else R.color.text))
+                if (!quiet) backgroundTintList = getColorStateList(R.color.accent)
+                setOnClickListener { action() }
+                column.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+    }
+
+    // The line for messages
+
+    private val hideLine = Runnable { line.visibility = View.GONE }
+
+    private fun say(words: String, stays: Boolean = false, action: String? = null, run: () -> Unit = {}) {
+        if (isDestroyed) return
+        line.removeCallbacks(hideLine)
+        line.removeAllViews()
+        line.addView(TextView(this).apply {
+            text = words
+            textSize = 14f
+            setTextColor(getColor(R.color.text))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        if (action != null) line.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text = action
+            isAllCaps = false
+            setTextColor(getColor(R.color.accent))
+            setOnClickListener { run() }
+        })
+        line.visibility = View.VISIBLE
+        if (!stays) line.postDelayed(hideLine, 8_000)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}

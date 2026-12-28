@@ -1,6 +1,6 @@
 # Plan for step 3: the Viewer app for phones, and pairing
 
-Status: written on 2026-12-29 against commit `50f2053` and **approved by the owner the same day**. Part A is published as Guard 0.1.9. Part B is done and showed that the viewer works inside an app, see `experiments/viewer-app-test/RESULT.md`. This version replaces the two from 2026-12-28. It details step 3 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
+Status: written on 2026-12-29 against commit `50f2053` and **approved by the owner the same day**. Part A is published as Guard 0.1.9. Part B is done and showed that the viewer works inside an app, see `experiments/viewer-app-test/RESULT.md`. Part C is built and tested but not published. This version replaces the two from 2026-12-28. It details step 3 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
 
 ## The plan in short
 
@@ -101,7 +101,7 @@ With two apps in one project, this can hide Guard updates or download the Viewer
 
 **Older Guards still have the fault.** All Guard phones should therefore have 0.1.9 before the first Viewer release. As a second protection, Viewer releases are never marked as latest, and the Guard's workflow marks its own as latest. After the first Viewer release, a check confirms that GitHub still names the Guard. The Viewer tag starts with `app-`, because the Guard's workflow starts for every tag that begins with `v` and has two dots.
 
-**The Viewer updates itself.** It looks for a new version when it is opened and once a day, and downloads it. From Android 12 on, an app may install its own update without a question if certain conditions are met. The app uses this. Where Android or the phone maker still asks, you tap once. The very first installation is always by hand.
+**The Viewer updates itself.** It looks for a new version when it is opened and once a day, and downloads it. From Android 12 on, an app may install its own update without a question if certain conditions are met. The app uses this. Where Android or the phone maker still asks, you tap once. **The Poco refuses installations without a question**, and Google Play Protect can ask about a new file on any phone. The app then keeps the old version and offers the update when it is opened. The very first installation is always by hand.
 
 A new app version is needed only for the app's own parts. Changes of the screens arrive with the server's Update button.
 
@@ -211,7 +211,7 @@ Alerts, the offline alarm, its test and pause, remote video, remote login, the s
 
 ## 14. Not proven yet
 
-**For this step:** jumping in videos inside the app, installation without a question on the Poco, the scanner, the rate limit on the free plan, and whether requests for unknown addresses can be answered without starting the introducer's program.
+**For this step:** an update of the Viewer that a person confirms on the Poco, the scanner, the rate limit on the free plan, and whether requests for unknown addresses can be answered without starting the introducer's program.
 
 **For step 4:** the test app received its alert in *forced* deep sleep once, and earlier after an hour of rest on mobile data. A whole night is untested, and so are other phones. The test app talks to Google Play services directly, without Google's official library, which would need a Google project of its own. Google could change this way without notice. Step 4 must decide whether to accept this and how you would notice a failure, because Telegram backs up ordinary alerts but not the offline alarm.
 

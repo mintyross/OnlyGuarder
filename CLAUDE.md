@@ -9,11 +9,12 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 ## Folder map
 
 - `guard/`: the Android app that records and uploads (Kotlin, minSdk 24, targetSdk 34). The UI is built in code with Jetpack Compose and Views, with no XML layouts.
+- `viewer-app/`: the Android app that shows the viewer on phones (Kotlin, minSdk 26, no libraries). It answers all requests of the viewer page itself. `viewer-app/device-test/` tries it on a phone.
 - `server/`: FastAPI and SQLite on the home server. `server/app/main.py` holds the API, `server/app/admin.html` the admin panel, `server/install.sh` and `server/update.sh` the installer and updater, `server/tests/` the tests.
 - `viewer/index.html`: the viewer, one vanilla JavaScript page.
 - `introducer/`: the Cloudflare Worker that the home server connects to. `introducer/setup.js` puts it into the owner's Cloudflare account, and `introducer/test/` holds the tests. A change in `introducer/src` needs a new run of the setup.
 - `docs/SETUP.md`: the beginner setup guide. `docs/HANDOFF.md`: handoff log.
-- `.github/workflows/`: `ci.yml` runs the server tests only; `guard-release.yml` builds and publishes the Guard release.
+- `.github/workflows/`: `ci.yml` runs the tests of the server and the introducer and builds both apps; `guard-release.yml` publishes the Guard for tags `vX.Y.Z`, and `viewer-release.yml` the Viewer app for tags `app-vX.Y.Z`.
 - `README.md` and `LICENSE`: the public front page. Do not change the README without the owner's confirmation.
 
 ## Commands

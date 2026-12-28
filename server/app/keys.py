@@ -59,6 +59,14 @@ def public_key_text(key: "EllipticCurvePrivateKey") -> str:
     return base64.urlsafe_b64encode(point).rstrip(b"=").decode()
 
 
+def app_proof_text(challenge: str, viewer_sha256: str) -> str:
+    """
+    What the server signs for the Viewer app. The app chose the challenge, so an old answer is worthless,
+    and the hash of the viewer page lets the app refuse a page that was changed on the way.
+    """
+    return f"onlyguarder-viewer-app-v1\n{challenge}\n{viewer_sha256}"
+
+
 def short_signature(key: "EllipticCurvePrivateKey", message: bytes) -> bytes:
     """ECDSA with SHA-256 as r and s, 64 bytes, because browsers and Cloudflare cannot read the longer DER form."""
     from cryptography.hazmat.primitives import hashes
