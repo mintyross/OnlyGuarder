@@ -165,7 +165,7 @@ def test_every_admin_route_checks_the_rule(app, admin):
 
 def test_rule_is_on_in_a_normal_start(tmp_path, monkeypatch):
     started = {}
-    monkeypatch.setattr(serve.uvicorn, "run", lambda app, host, port, ws: started.update(app=app))
+    monkeypatch.setattr(serve.uvicorn, "run", lambda app, host, port, **options: started.update(app=app))
     serve.main(["--data-dir", str(tmp_path)])
     app = started["app"]
     client = TestClient(app)

@@ -1,7 +1,8 @@
-## 2026-12-29, the server stops within ten seconds, Viewer 0.3.0 published (this commit, after 5c14efa)
+## 2026-12-29, the server stops within ten seconds, Viewer 0.3.0 published (9e9c2f9 and this commit, after 5c14efa)
 
 Done, server (`serve.py`): one stalled upload or download no longer keeps the server from stopping. Before, systemd ended it after 90 seconds, and the server was away for that time in the update to 5c14efa.
 Done, tests: a helper in `test_phone_alerts.py` was taken for a test and caused a warning.
+Found: CI failed for 9e9c2f9, because a stand-in in `test_second_factor.py` did not accept the new option. This commit repairs the test. *Update* on 9e9c2f9 would stop at the tests and change nothing.
 Done, release: `app-v0.3.0` (5c14efa) is published with its APK, and `v0.1.10` is still the latest release.
 Verified: CI passed for 5c14efa. The owner pressed *Update*, and the home server runs 5c14efa. The slow stop was repeated on this computer with a stalled upload and a stalled download, and the limit ended both.
 Not verified: which request was open on the home server, and the shorter stop there. The next update still stops the old version, so only the one after it is quick.
