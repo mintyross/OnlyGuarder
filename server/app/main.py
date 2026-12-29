@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
-from app import alerts, cloud_limits, keys, offline_alarm, outside, pairing
+from app import alerts, cloud_limits, guide, keys, offline_alarm, outside, pairing
 
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -1032,6 +1032,9 @@ def create_app(
             "alarm_tested_at": "REAL",
             "alarm_confirmed_at": "REAL",
             "alarm_warned_at": "REAL",
+            "guide_alert_at": "REAL",
+            "guide_alarm_at": "REAL",
+            "try_confirmed_at": "REAL",
         },
     }
     for table, columns in migrations.items():
@@ -1039,6 +1042,9 @@ def create_app(
         for column, definition in columns.items():
             if column not in existing:
                 setup.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        if table == "paired_devices" and "guide_alert_at" not in existing:
+            # Phones from before the setup guide are not tested again, and an alert that they confirmed is enough
+            setup.execute("UPDATE paired_devices SET guide_alert_at = 0, guide_alarm_at = 0, try_confirmed_at = push_confirmed_at")
     setup.commit()
     setup.close()
 
@@ -1670,31 +1676,42 @@ def create_app(
         can_test=lambda: not cloud_use.must_save(outside_connection.right_time()),
         warn=lambda title, message: record_notification("alerts", "", None, title, message, push=True),
     )
+    setup_guide = guide.SetupGuide(connect, outside_connection, phone_alerts, home_alarm)
     app.state.phone_alerts = phone_alerts
     app.state.home_alarm = home_alarm
     phone_alerts.start()
     app.state.outside_connection = outside_connection
     outside_connection.start_if_set_up()
 
-    # Software update, run by a root service that the web service starts through one sudo rule
+    # Software update, run by a root service that the web service starts through one sudo rule. The updater works in
+    # a folder of its own that this server can only read, because nothing that runs as root may trust files from here
 
-    update_dir = data_dir / "update"
-    update_status_file = update_dir / "status.json"
-    update_log_file = update_dir / "update.log"
-    installed_commit_file = update_dir / "installed_commit"
+    start_dir = data_dir / "update"
+    # update.sh finds it by the same rule
+    updater_dir = data_dir.absolute().with_name(data_dir.absolute().name + "-update")
+
+    def from_updater(name: str) -> Path:
+        """An updater from before this folder existed wrote everything beside the server's own note."""
+        path = updater_dir / name
+        return path if path.exists() else start_dir / name
 
     def read_update_status() -> dict:
-        try:
-            return json.loads(update_status_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {"state": "idle", "message": "No update has run yet."}
+        """The newer one of what this server noted at the start and what the updater wrote."""
+        found = []
+        for folder in (start_dir, updater_dir):
+            try:
+                status = json.loads((folder / "status.json").read_text(encoding="utf-8"))
+                found.append((float(status["updated_at"]), status))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return max(found, key=lambda each: each[0])[1] if found else {"state": "idle", "message": "No update has run yet."}
 
     def write_update_status(state: str, message: str) -> dict:
-        update_dir.mkdir(parents=True, exist_ok=True)
+        start_dir.mkdir(parents=True, exist_ok=True)
         status = {"state": state, "message": message, "updated_at": time.time()}
-        partial = update_status_file.with_name(update_status_file.name + ".part")
+        partial = start_dir / "status.json.part"
         partial.write_text(json.dumps(status), encoding="utf-8")
-        partial.replace(update_status_file)
+        partial.replace(start_dir / "status.json")
         return status
 
     def start_updater() -> None:
@@ -2260,6 +2277,11 @@ def create_app(
         # An introducer from before the alerts still works, but phones cannot answer through it
         is_old = outside_connection.connection is not None and not outside_connection.passes_messages()
         return {**outside_connection.describe(), "is_old": is_old}
+
+    # An admin without a second factor sees only the first step
+    @app.get("/admin/guide")
+    def get_guide(admin: dict = Depends(require_admin_account)):
+        return setup_guide.describe(admin)
 
     @app.get("/admin/cloud-limits", dependencies=[Depends(require_admin)])
     def get_cloud_limits():
@@ -2874,10 +2896,11 @@ def create_app(
     @app.get("/admin/update", dependencies=[Depends(require_admin_account)])
     def get_update(logs: bool = False):
         status = read_update_status()
-        installed = installed_commit_file.read_text(encoding="utf-8").strip() if installed_commit_file.exists() else None
+        commit_file, log_file = from_updater("installed_commit"), from_updater("update.log")
+        installed = commit_file.read_text(encoding="utf-8").strip() if commit_file.exists() else None
         result = {**status, "installed_commit": installed}
         if logs:
-            text = update_log_file.read_text(encoding="utf-8", errors="replace") if update_log_file.exists() else ""
+            text = log_file.read_text(encoding="utf-8", errors="replace") if log_file.exists() else ""
             result["log"] = "\n".join(text.splitlines()[-300:])
         return result
 

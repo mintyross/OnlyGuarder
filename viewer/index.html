@@ -290,10 +290,21 @@
   .health-chart { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
   .health-chart h4, .health-storage h4 { margin: 0 0 8px; font-size: .85rem; font-weight: 500; color: var(--muted); }
   .health-chart svg { display: block; width: 100%; height: 130px; border-radius: 4px; }
+  .health-chart svg.allowance { height: 150px; touch-action: pan-y; }
   .health-chart .axis { stroke: var(--line); stroke-width: 1; }
   .health-chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
   .health-chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .health-chart .wash { fill: var(--accent); opacity: .12; }
+  .health-chart .bar { fill: var(--accent); }
+  .health-chart .bar.unfinished { opacity: .55; }
+  .health-chart .picked { fill: var(--secondary); }
+  .health-chart .limit { stroke-width: 1; stroke-dasharray: 4 3; }
+  .health-chart .limit.warn { stroke: #f0a830; }
+  .health-chart .limit.full { stroke: #e05a55; }
+  .health-chart .limit-text { fill: var(--text); paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
+  .allowance-table { font-size: .86rem; color: var(--muted); }
+  .allowance-table summary { cursor: pointer; }
+  .allowance-table td { font-variant-numeric: tabular-nums; }
   .health-chart .cross { stroke: var(--muted); stroke-width: 1; }
   .health-chart .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
   .health-tip { position: absolute; top: 8px; right: 12px; font-size: .82rem; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -314,6 +325,21 @@
     .loading-bar::after { animation: none; width: 100%; }
     .gauge .value, .meter .fill, .compare .bar, .motion-row .strip .fill { transition: none; }
   }
+
+  /* Setup guide: one line for each step, and only the next one is unfolded */
+  .guide-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .guide-step { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  .guide-step.next { border-color: var(--accent); }
+  .guide-step summary { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 14px; cursor: pointer; list-style: none; }
+  .guide-step summary::-webkit-details-marker { display: none; }
+  .guide-mark { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 auto; border-radius: 50%; border: 1px solid var(--line); font-size: .85rem; font-weight: 600; }
+  .guide-step.next .guide-mark { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .guide-step.done .guide-mark { background: var(--live); border-color: var(--live); color: #fff; }
+  .guide-mark svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+  .guide-title { font-weight: 600; min-width: 0; }
+  .guide-status { margin-left: auto; font-size: .85rem; color: var(--muted); white-space: nowrap; }
+  .guide-body { display: grid; gap: 12px; padding: 0 14px 14px 54px; }
+  .guide-body p { margin: 0; }
 
   /* Settings: navigation, rows, switches, dialogs and responsive lists */
   .settings-back { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 8px; color: var(--text); }
@@ -510,7 +536,7 @@
 </div>
 
 <script>
-const SETTINGS_SECTIONS = { storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", security: "My security", outside: "Outside connection", cloud: "Cloud limits", server: "Server" };
+const SETTINGS_SECTIONS = { guide: "Setup guide", storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", security: "My security", outside: "Outside connection", cloud: "Cloud limits", server: "Server" };
 const LAYOUT_POLL_MS = 3000;
 const DASHBOARD_POLL_MS = 5000;
 const SNAPSHOT_POLL_MS = 2000;
@@ -2118,6 +2144,13 @@ function renderDashboard() {
   cards.style.setProperty("--dash-cols", dashColumns);
   lower.style.setProperty("--dash-cols", dashColumns);
   view.append(cards, lower);
+  // Without a second factor, the line above the page already says what to do
+  if (canChange()) {
+    const hint = el("div", "watch-only");
+    hint.hidden = true;
+    view.prepend(hint);
+    showGuideHint(hint, renderToken).catch(() => {});
+  }
 
   const camCard = button("", "dash-card", () => { location.hash = "#/cameras?offline=1"; });
   const gauge = svgEl("svg", { class: "gauge", viewBox: "0 0 74 74" });
@@ -3203,9 +3236,93 @@ function updateWatchOnlyNote() {
     : button("Set up", "btn-primary small", () => startSecondFactorSetup(() => renderPage())));
 }
 
+// The setup guide. The words for every state that server/app/guide.py knows
+
+const GUIDE_TITLES = {
+  factor: "Second factor", outside: "Outside connection", phone: "Your phone", alerts: "Alerts on the phone",
+  test: "Test alert", alarm: "Offline alarm", backup: "A second way for alerts",
+};
+
+function guideText(step, phone) {
+  const name = phone ? `"${phone.name}"` : "the phone";
+  return {
+    factor: {
+      off: "A code from an authenticator app protects your account when someone learns your password. Without it, an admin can watch but change nothing.",
+      on: "Your login asks for a code from your authenticator app.",
+    },
+    outside: {
+      off: "A small program in your own free Cloudflare account passes alerts on between your home and your phones. You set it up once from a computer.",
+      connecting: "The server is connecting…",
+      connected: "Your home is connected to the introducer.",
+      broken: "The connection is down at the moment, and the server keeps trying. The page Outside connection shows the reason.",
+      old: "Your introducer is older than this server. Run the setup again, and it keeps the same address.",
+    },
+    phone: {
+      none: "Install the Viewer app on your phone, connect the phone to your Wi-Fi at home, and pair it here.",
+      paired: `Your newest phone is ${name}, and the next steps are about it.`,
+    },
+    alerts: {
+      none: "This follows after your phone is paired.",
+      off: `Open the Viewer app on ${name}, go to App settings and tap Turn on alerts. Then answer the questions of Android.`,
+      waiting: `Waiting until ${name} confirms its first silent test. This takes a few seconds. If it stays like this, open the app there once.`,
+      stopped: `Google no longer accepts the address of ${name}. Open the Viewer app there to renew it.`,
+      silent: `${name} has not confirmed an alert lately. It may be off or without internet, or alerts no longer reach it. Open the Viewer app there.`,
+      on: `Alerts work on ${name}.`,
+    },
+    test: {
+      none: "This follows after alerts are turned on.",
+      "not sent": "Your home sends a test that you can see on the phone.",
+      sent: `Your home has sent a test alert to ${name}. This step is done as soon as the phone has shown it.`,
+      arrived: `A test alert was shown on ${name}.`,
+    },
+    alarm: {
+      none: "This follows after alerts are turned on. It tells you when the power, the internet or the server at home fails.",
+      "old app": `The app on ${name} does not know the offline alarm yet. Update it and open it once.`,
+      "not connected": "This needs the outside connection, which is down at the moment.",
+      "old introducer": "This needs a newer introducer. Run the setup of the outside connection again.",
+      "no phones": "No phone can get the offline alarm yet.",
+      starting: "The introducer is starting to watch your home…",
+      failed: "The introducer accepted no alarm. Turn alerts off and on again on the phone.",
+      paused: "The offline alarm is paused, so nobody is told when your home goes silent.",
+      "not tested": `It is watching your home, but its test has not reached ${name} yet.`,
+      missed: `${name} has not confirmed the last daily test of the offline alarm.`,
+      watching: `It is watching your home, and a test has reached ${name}.`,
+    },
+    backup: {
+      off: "Telegram or ntfy brings an alert when no phone confirms it. This is recommended, not required.",
+      on: "Telegram or ntfy brings an alert when no phone confirms it.",
+    },
+  }[step.id][step.state] || "";
+}
+
+// On the dashboard, while a step that is needed is open. A step that is only starting is no reason for a hint
+async function showGuideHint(holder, token) {
+  const guide = await api("GET", "/admin/guide");
+  const step = guide.steps.find((each) => each.id === guide.next);
+  if (token !== renderToken || !step || step.id === "backup" || ["connecting", "starting"].includes(step.state)) return;
+  if (localStorage.getItem("guideHidden") === step.id) return;
+  const row = el("div", "row");
+  row.append(
+    button("Open the guide", "btn-primary small", () => { location.hash = "#/settings/guide"; }),
+    button("Not now", "secondary small", () => {
+      holder.remove();
+      // A different step that opens later is shown again
+      try { localStorage.setItem("guideHidden", step.id); } catch (error) { /* storage is optional */ }
+    }),
+  );
+  holder.append(el("span", "", `Your setup has an open step: ${GUIDE_TITLES[step.id]}.`), row);
+  holder.hidden = false;
+}
+
 // Settings: every admin tool in one place
 
 const SETTINGS_SECTION_INFO = {
+  guide: {
+    label: "Setup guide",
+    summary: "Every step to the tested alarm",
+    description: "What is set up, whether it works, and what comes next.",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8"/></svg>',
+  },
   storage: {
     label: "Storage and alerts",
     summary: "Quota, usage, ntfy and Telegram alerts",
@@ -3238,7 +3355,7 @@ const SETTINGS_SECTION_INFO = {
   },
   cloud: {
     label: "Cloud limits",
-    summary: "Today's use of the free allowance",
+    summary: "Today and the last 30 days",
     description: "See how much of Cloudflare's free daily allowance your introducer has used.",
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   },
@@ -3958,6 +4075,115 @@ function healthChart(title, column) {
   };
 }
 
+// The use of one free allowance on each UTC day. The scale follows the highest day, because normal use is only a few percent
+function allowanceChart(title, key) {
+  const node = el("div", "health-chart");
+  const tip = el("div", "health-tip", "");
+  const svg = svgEl("svg", { role: "img", tabindex: 0, class: "allowance" });
+  node.append(el("h4", "", title), tip, svg);
+  const left = 44, top = 10, height = 150, bottom = 128;
+  let cloud = null;
+  let picked = null;    // the index of the chosen day
+
+  const slotWidth = () => (svg.clientWidth - 8 - left) / cloud.days.length;
+  const draw = () => {
+    const width = svg.clientWidth;
+    if (!width || !cloud) return;
+    const { days, limit } = cloud;
+    const right = width - 8;
+    const slot = slotWidth();
+    const amounts = days.map((day) => day.used && day.used[key]);
+    const known = amounts.filter((amount) => amount !== null);
+    const highest = Math.max(0, ...known);
+    const marks = [[cloud.warn_at_percent, "warn"], [100, "full"]]
+      .map(([percent, kind]) => ({ percent, kind, at: (limit * percent) / 100 }))
+      .filter((mark) => highest >= mark.at * 0.8);
+    const scale = roundScale(Math.max(highest, ...marks.map((mark) => mark.at)));
+    const y = (amount) => bottom - (amount / scale) * (bottom - top);
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.replaceChildren();
+    const label = (text, attrs) => {
+      const item = svgEl("text", attrs);
+      item.textContent = text;
+      svg.append(item);
+    };
+    for (const at of [0, scale / 2, scale]) {
+      svg.append(svgEl("line", { class: "axis", x1: left, x2: right, y1: y(at), y2: y(at) }));
+      label(shortNumber(at), { x: left - 6, y: y(at) + 4, "text-anchor": "end" });
+    }
+    label(utcDayText(days[0].day), { x: left, y: height - 4 });
+    label("Today", { x: right, y: height - 4, "text-anchor": "end" });
+    if (picked !== null) svg.append(svgEl("rect", { class: "picked", x: left + picked * slot, y: top, width: slot, height: bottom - top }));
+    amounts.forEach((amount, index) => {
+      if (amount === null) return;
+      const wide = Math.max(1, Math.min(24, slot - 2));
+      // A used day stays visible next to a very high one
+      const tall = amount ? Math.max(2, bottom - y(amount)) : 1;
+      const round = Math.min(4, wide / 2, tall);
+      const x = left + index * slot + (slot - wide) / 2;
+      svg.append(svgEl("path", {
+        class: index === days.length - 1 ? "bar unfinished" : "bar",
+        d: `M${x},${bottom}v${round - tall}q0,${-round} ${round},${-round}h${wide - 2 * round}q${round},0 ${round},${round}v${tall - round}z`,
+      }));
+    });
+    for (const mark of marks) {
+      svg.append(svgEl("line", { class: `limit ${mark.kind}`, x1: left, x2: right, y1: y(mark.at), y2: y(mark.at) }));
+      label(`${mark.percent}%`, { class: "limit-text", x: left + 4, y: y(mark.at) - 4 });
+    }
+    if (!known.length) label("No reports yet", { x: (left + right) / 2, y: 74, "text-anchor": "middle" });
+    tip.textContent = picked !== null
+      ? `${dayText(days[picked].day, picked === days.length - 1)} · ${useText(amounts[picked], limit)}`
+      : known.length ? `Highest ${useText(highest, limit)}` : "";
+    svg.setAttribute("aria-label", `${title}, last ${days.length} days. ${tip.textContent}`);
+  };
+  const pick = (event) => {
+    if (!cloud) return;
+    const index = Math.floor((event.clientX - svg.getBoundingClientRect().left - left) / slotWidth());
+    picked = Math.max(0, Math.min(cloud.days.length - 1, index));
+    draw();
+  };
+  const release = () => { picked = null; draw(); };
+  svg.addEventListener("pointermove", pick);
+  svg.addEventListener("pointerdown", pick);
+  // A finger leaves at once, but the day it has tapped stays until something else is tapped
+  svg.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") release(); });
+  svg.addEventListener("blur", release);
+  svg.addEventListener("keydown", (event) => {
+    if (!cloud || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const last = cloud.days.length - 1;
+    picked = picked === null ? last : Math.max(0, Math.min(last, picked + (event.key === "ArrowLeft" ? -1 : 1)));
+    draw();
+  });
+  new ResizeObserver(draw).observe(svg);
+  return { node, set(now) { cloud = now; draw(); } };
+}
+
+// The next number that is easy to read on an axis
+function roundScale(highest) {
+  const power = 10 ** Math.floor(Math.log10(Math.max(10, highest)));
+  return [1, 1.2, 1.5, 2, 3, 4, 5, 6, 8, 10].map((step) => step * power).find((step) => step >= highest);
+}
+
+function shortNumber(value) {
+  return value.toLocaleString([], { notation: "compact", maximumFractionDigits: 1 });
+}
+
+function utcDayText(day) {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString([], { day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+function dayText(day, isToday) {
+  return isToday ? `${utcDayText(day)}, so far` : utcDayText(day);
+}
+
+function useText(amount, limit) {
+  if (amount === null) return "no report";
+  const percent = (100 * amount) / limit;
+  return `${amount.toLocaleString()} (${percent.toLocaleString([], { maximumFractionDigits: percent < 10 ? 1 : 0 })}%)`;
+}
+
 function serverHealthPanel() {
   const node = settingsGroup("Server health");
   node.classList.add("health");
@@ -4161,8 +4387,8 @@ function renderSettings(section) {
   titleEl.textContent = title;
   titleEl.title = title;
   syncSettingsBack();
-  // Only My security is open to viewers, and to admins who still need their second factor
-  const sections = Object.entries(SETTINGS_SECTION_INFO).filter(([id]) => canChange() || id === "security");
+  // Only My security is open to viewers. Admins who still need their second factor also see the guide to it
+  const sections = Object.entries(SETTINGS_SECTION_INFO).filter(([id]) => canChange() || id === "security" || (id === "guide" && isAdmin()));
   if (!sections.some(([id]) => id === section)) {
     const text = !isAdmin()
       ? "Only admin users can open this page."
@@ -5181,6 +5407,89 @@ function renderSettings(section) {
     box.append(pairedGroup);
   }
 
+  // ------ Setup guide ------
+
+  async function settingsGuide(box, say, token) {
+    box.textContent = "";
+    box.append(settingsHeading(SETTINGS_SECTION_INFO.guide));
+    const summary = el("p", "settings-help", "Loading…");
+    summary.setAttribute("role", "status");
+    const list = el("ol", "guide-list");
+    box.append(summary, list);
+
+    const send = async (path, words) => {
+      try {
+        await api("POST", path);
+        say(words, true);
+      } catch (error) {
+        say(error.message);
+      }
+      await load();
+    };
+    const go = (section) => () => { location.hash = `#/settings/${section}`; };
+    const actions = (id, state, phone) => ({
+      factor: state === "off" ? ["Set up", () => startSecondFactorSetup(() => renderPage())] : null,
+      outside: state === "off" ? ["Set up", outsideSetupDialog] : state === "old" ? ["Run the setup again", outsideSetupDialog] : ["Open", go("outside")],
+      phone: [state === "none" ? "Pair a device" : "Pair another device", () => pairDeviceDialog(async (text) => { if (text) say(text, true); await load(); })],
+      alerts: window.OnlyGuarderApp && phone ? ["App settings", () => OnlyGuarderApp.openSettings()] : null,
+      test: ["sent", "not sent", "arrived"].includes(state)
+        ? [state === "not sent" ? "Send a test alert" : "Send again", () => send(`/me/paired-devices/${phone.id}/test-alert`, `A test alert is on its way to "${phone.name}".`)] : null,
+      alarm: ["watching", "missed", "not tested"].includes(state)
+        ? [state === "not tested" ? "Test the offline alarm" : "Send again", () => send("/admin/offline-alarm/test", "The test is on its way through the introducer.")]
+        : ["paused", "failed"].includes(state) ? ["Open", go("outside")] : null,
+      backup: ["Open Storage and alerts", go("storage")],
+    }[id]);
+
+    let shown = "";
+    const show = (guide) => {
+      // Nodes stay while nothing changes, so an open dialog can give the focus back
+      if (JSON.stringify(guide) === shown) return;
+      shown = JSON.stringify(guide);
+      const open = guide.steps.filter((step) => !step.done && step.id !== "backup").length;
+      const text = open ? `${open} ${open === 1 ? "step is" : "steps are"} open.`
+        : guide.next ? "Everything needed works. One step is recommended." : "Everything is set up and works.";
+      if (summary.textContent !== text) summary.textContent = text;
+      list.replaceChildren(...guide.steps.map((step, index) => {
+        const isNext = step.id === guide.next;
+        const item = el("li");
+        const details = el("details", `guide-step${step.done ? " done" : isNext ? " next" : ""}`);
+        details.open = isNext;
+        const head = el("summary");
+        const mark = el("span", "guide-mark");
+        mark.setAttribute("aria-hidden", "true");
+        if (step.done) mark.append(healthIcon("ok"));
+        else mark.textContent = String(index + 1);
+        const status = step.done ? "Done" : step.id === "backup" ? "Recommended" : isNext ? "Next" : "Open";
+        head.append(mark, el("span", "guide-title", GUIDE_TITLES[step.id]), el("span", "guide-status", status));
+        const body = el("div", "guide-body");
+        body.append(el("p", "settings-help", guideText(step, guide.phone)));
+        const action = actions(step.id, step.state, guide.phone);
+        if (action) {
+          const row = el("div", "row");
+          row.append(button(action[0], isNext ? "primary" : "secondary", action[1]));
+          body.append(row);
+        }
+        details.append(head, body);
+        item.append(details);
+        return item;
+      }));
+    };
+    const load = async () => {
+      const guide = await api("GET", "/admin/guide");
+      if (token === renderToken) show(guide);
+    };
+    const failed = (error) => {
+      if (token !== renderToken) return;
+      shown = "";
+      summary.textContent = error.message;
+    };
+    const timer = setInterval(() => {
+      if (token !== renderToken || !list.isConnected) clearInterval(timer);
+      else if (!document.hidden) load().catch(failed);
+    }, 3000);
+    await load().catch(failed);
+  }
+
   // ------ Outside connection ------
 
   async function settingsOutside(box, say, token) {
@@ -5400,8 +5709,23 @@ function renderSettings(section) {
     const bars = el("div");
     const note = el("p", "settings-help", "Loading…");
     today.append(bars, note);
+    const past = settingsGroup("Last 30 days");
+    const rowsChart = allowanceChart("Written rows", "rows_written");
+    const requestsChart = allowanceChart("Requests", "requests");
+    const charts = el("div", "health-charts");
+    charts.append(rowsChart.node, requestsChart.node);
+    const table = el("details", "allowance-table");
+    const tableRows = el("tbody");
+    const grid = el("table");
+    const headRow = el("tr");
+    for (const name of ["Day (UTC)", "Written rows", "Requests"]) headRow.append(el("th", "", name));
+    const thead = el("thead");
+    thead.append(headRow);
+    grid.append(thead, tableRows);
+    table.append(el("summary", "", "Show the days as a table"), grid);
+    past.append(charts, el("p", "settings-help", "One bar for each day in UTC. A day without a bar had no report."), table);
     const about = settingsGroup("About these numbers");
-    box.append(today, about);
+    box.append(today, past, about);
 
     const usageBar = (label, used, limit, warnAt) => {
       const percent = (used / limit) * 100;
@@ -5426,6 +5750,19 @@ function renderSettings(section) {
           usageBar("Requests", cloud.today.requests, cloud.limit, cloud.warn_at_percent),
         );
       }
+      rowsChart.set(cloud);
+      requestsChart.set(cloud);
+      const reported = cloud.days.filter((day) => day.used).reverse();
+      table.hidden = !reported.length;
+      tableRows.replaceChildren(...reported.map((day) => {
+        const row = el("tr");
+        row.append(
+          el("td", "", dayText(day.day, day === cloud.days[cloud.days.length - 1])),
+          el("td", "", useText(day.used.rows_written, cloud.limit)),
+          el("td", "", useText(day.used.requests, cloud.limit)),
+        );
+        return row;
+      }));
       note.textContent = [
         cloud.state === "off" ? "The outside connection is not set up." : "",
         cloud.today || cloud.state === "off" ? "" : "There is no report for today yet.",
@@ -5436,9 +5773,6 @@ function renderSettings(section) {
         el("p", "settings-help", `The free allowance starts again at midnight UTC, here ${timeText(cloud.starts_again_at)}. You get one warning a day at ${cloud.warn_at_percent}%.`),
         el("p", "settings-help", "Requests from strangers that are refused early are not counted here, so Cloudflare's own page can show more."),
       );
-      if (cloud.yesterday) {
-        about.append(el("p", "settings-help", `Yesterday (UTC): ${cloud.yesterday.rows_written.toLocaleString()} written rows and ${cloud.yesterday.requests.toLocaleString()} requests.`));
-      }
     };
 
     const failed = (error) => { if (token === renderToken) note.textContent = error.message; };
@@ -5557,7 +5891,7 @@ function renderSettings(section) {
   }
 
   if (token === renderToken) {
-    const draw = { storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, security: settingsSecurity, outside: settingsOutside, cloud: settingsCloud, server: settingsServer }[section];
+    const draw = { guide: settingsGuide, storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, security: settingsSecurity, outside: settingsOutside, cloud: settingsCloud, server: settingsServer }[section];
     draw(box, say, token).catch((error) => { if (token === renderToken) report(error); });
   }
 }

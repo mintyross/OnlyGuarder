@@ -80,7 +80,7 @@ You should see a folder named `OnlyGuarder` appear, and the `cd` command should 
 sudo ./server/install.sh --port 8000
 ```
 
-The first run can take a while, because it downloads the Python packages. It shows a numbered step from 1 to 7, and it may print dots while it waits. This is normal.
+The first run can take a while, because it downloads the Python packages. It shows a numbered step from 1 to 8, and it may print dots while it waits. This is normal.
 
 When it finishes, it prints three things:
 
@@ -132,6 +132,8 @@ Admins also need a 6-digit code from an authenticator app. Any standard app work
 > Do not keep the recovery codes only on the phone with the authenticator app. You need them when that phone is lost.
 
 From now on, the code is asked for on each new device, and then every 30 days. Viewers can do the same setup if they wish.
+
+From here on, **Settings**, **Setup guide** shows what is done and what comes next, up to the tested offline alarm. It looks again every few seconds, so a tick appears while you hold the phone. A step that stops working later loses its tick, and a line on the dashboard then says so. What it says about a phone is about the one you paired last.
 
 **My security** is also where you change your password and see the devices that use your account. Sensitive changes ask for your password and a code again when the last check is older than ten minutes. A login lasts four hours and can be extended, but after 24 hours you have to log in again.
 
@@ -194,7 +196,7 @@ You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a cop
 
 When the connection is down for ten minutes, you get one alert. If your home internet is down, Telegram cannot be reached either, and you find the alert in the viewer. The **offline alarm** (part 5.4) tells you also then. **Disconnect** makes the server forget the introducer. To remove it completely, also delete it in your Cloudflare account.
 
-**Settings**, **Cloud limits** shows how much of Cloudflare's free daily allowance the introducer has used. You get one warning a day when 70% is used. The allowance starts again at midnight UTC.
+**Settings**, **Cloud limits** shows how much of Cloudflare's free daily allowance the introducer has used. You get one warning a day when 70% is used. The allowance starts again at midnight UTC. Two charts show the last 30 days. Tap a bar to see its day and its number. A day without a bar had no report.
 
 ---
 
@@ -346,7 +348,7 @@ The phone must be paired, belong to an **admin**, and have the Google Play servi
 
 1. Open the app, then **App settings**, and tap **Turn on alerts**. Allow the notifications when Android asks.
 2. Your home sends a first test through Google. The app says *Alerts are on* only after this test has arrived.
-3. Open **Settings**, **My security** in the viewer and tap **Send a test alert** next to the phone. A notification should appear within seconds.
+3. Right after that, your home sends a **test alert** that you can see, and then a **test of the offline alarm** (part 5.4). Both come by themselves, once for each newly paired phone. **Settings**, **Setup guide** shows a tick for each one that arrived, and there you can send them again.
 
 > [!NOTE]
 > If the app says that your home does not answer, press **Update server** and then run the setup of the introducer again (steps 2 and 3 of part 1.8).
@@ -375,7 +377,7 @@ The alarm is sealed at home in advance, so neither the introducer nor Google can
 
 ## 🔁 Updating later
 
-The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. The page shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
+The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. A folder of its own, `/var/lib/onlyguarder-update`, holds the downloaded version and the log. The page shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
 
 The button works after the install script has been run once with this version. It is a one-time step, because the script sets up the permission the button needs:
 
@@ -385,7 +387,7 @@ git pull --ff-only
 sudo ./server/install.sh --port 8000
 ```
 
-The same script can also be run by hand at any time. It copies the new server and viewer, updates the Python packages and restarts the service. Your footage and settings stay in `/var/lib/onlyguarder`.
+The same script can also be run by hand at any time. It copies the new server, viewer and introducer, updates the Python packages and restarts the service. Your footage and settings stay in `/var/lib/onlyguarder`.
 
 For the phones, install the newest APK over the old one. Your pairing stays in place.
 

@@ -41,7 +41,7 @@ if [ ! -f /etc/debian_version ]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [ ! -f "$REPO_ROOT/server/app/main.py" ] || [ ! -d "$REPO_ROOT/viewer" ]; then
+if [ ! -f "$REPO_ROOT/server/app/main.py" ] || [ ! -d "$REPO_ROOT/viewer" ] || [ ! -d "$REPO_ROOT/introducer" ]; then
     echo "Run this script from a clone of the OnlyGuarder repository." >&2
     exit 1
 fi
@@ -49,6 +49,8 @@ echo "Debian detected, repository found at $REPO_ROOT"
 
 INSTALL_DIR=/opt/onlyguarder
 DATA_DIR=/var/lib/onlyguarder
+# The updater runs as root and works here, so the service user must not be able to change it
+UPDATE_DIR=/var/lib/onlyguarder-update
 SERVICE_USER=onlyguarder
 SERVICE=onlyguarder
 UPDATE_SERVICE=onlyguarder-update
@@ -66,18 +68,20 @@ else
     echo "User $SERVICE_USER already exists"
 fi
 install -d -m 750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR"
-# The server writes the update status here, and the updater (root) writes the rest
+# The server notes here that it has started the updater
 install -d -m 750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR/update"
+install -d -m 755 -o root -g root "$UPDATE_DIR"
 echo "Footage and settings will be kept in $DATA_DIR"
 
 step 4 "Copying the server to $INSTALL_DIR"
 install -d -m 755 "$INSTALL_DIR"
-rm -rf "$INSTALL_DIR/server" "$INSTALL_DIR/viewer"
+rm -rf "$INSTALL_DIR/server" "$INSTALL_DIR/viewer" "$INSTALL_DIR/introducer"
 tar -C "$REPO_ROOT" \
     --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' --exclude='tests' --exclude='data' \
-    -cf - server viewer | tar -C "$INSTALL_DIR" -xf -
+    --exclude='node_modules' --exclude='.wrangler' --exclude='introducer/test' \
+    -cf - server viewer introducer | tar -C "$INSTALL_DIR" -xf -
 chmod 755 "$INSTALL_DIR/server/update.sh"
-echo "Copied the server and the viewer"
+echo "Copied the server, the viewer and the introducer"
 
 step 5 "Installing Python packages (this can take a few minutes the first time)"
 if [ ! -x "$INSTALL_DIR/venv/bin/python" ]; then
@@ -112,8 +116,7 @@ echo "The service starts at every boot"
 step 7 "Setting up the Update button in the admin panel"
 # The commit this copy was made from, so the admin panel can show the installed version
 if git -C "$REPO_ROOT" rev-parse --verify HEAD >/dev/null 2>&1; then
-    git -C "$REPO_ROOT" rev-parse HEAD > "$DATA_DIR/update/installed_commit"
-    chown "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR/update/installed_commit"
+    git -C "$REPO_ROOT" rev-parse HEAD > "$UPDATE_DIR/installed_commit"
 fi
 REPO_URL="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)"
 if [ -z "$REPO_URL" ]; then

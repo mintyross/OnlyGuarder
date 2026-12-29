@@ -1,6 +1,6 @@
 # Plan for step 6: the button, the setup guide and the 30-day chart
 
-Status: written on 2026-12-29 against commit `55f41e9`. **Waits for the owner's approval. Nothing is built.** It details step 6 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. It replaces sections 1 to 8 of `INTRODUCER_BUTTON_PLAN.md`, which stays as the record of the trial. Section 2 lists what changed.
+Status: written on 2026-12-29 against commit `55f41e9`. **Approved by the owner on 2026-12-29 with all five recommendations of section 9. Release 1 (parts A to C) is built, release 2 is not.** Changed the same day after the owner asked for as few steps as possible. It details step 6 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. It replaces sections 1 to 8 of `INTRODUCER_BUTTON_PLAN.md`, which stays as the record of the trial. Section 2 lists what changed.
 
 ## The plan in short
 
@@ -10,7 +10,17 @@ Status: written on 2026-12-29 against commit `55f41e9`. **Waits for the owner's 
 
 **The chart** shows how much of Cloudflare's free allowance was used on each of the last 30 days.
 
-**They come in two releases.** The chart and the guide need only *Update*. The button follows, because it needs one command on the server and a proof that the separation works.
+**They come in two releases,** and each needs only *Update*. The button comes second, because it needs a proof that the separation works.
+
+### What is left to do by hand
+
+| When | Steps |
+| --- | --- |
+| Every update | Press *Update*. **Only if the introducer changed**, the same page goes on and asks for one approval at Cloudflare |
+| A new phone | Scan one code, press *Add this device*, answer Android's questions. The app turns on the alerts, and home tests them and the offline alarm by itself |
+| A new home | Run the installer, make the admin account with its second factor, create a Cloudflare account, approve once, then the phone as above |
+
+No step needs a computer with Node.js any more, and after the installer no step needs a terminal. The approval at Cloudflare stays, see section 9.
 
 ## 1. What you will see
 
@@ -29,7 +39,8 @@ The button pays off with every new version of the introducer. Steps 3, 4 and 5 e
 
 | Older plan | This plan | Why |
 | --- | --- | --- |
-| The installer runs once more with `sudo` | A small script of its own runs once with `sudo` | The installer copies the server from the clone in the home folder. An old clone would put an old server back |
+| The installer runs once more with `sudo` | The updater registers the service | It already runs as root, so this gives it no new power and saves a step. The installer would copy the server from the clone in the home folder, and an old clone would put an old server back |
+| The introducer is updated separately | *Update* goes on with the introducer when it changed | One press for both |
 | The tools go into the private temporary folder | They go into `/var/tmp` inside it | On Debian 13, `/tmp` is in memory, and the tools need about 500 MB |
 | The page asks for a `workers.dev` name | The page sends a new Cloudflare account to Cloudflare's own page for the name | Without a terminal, Wrangler asks nothing and stops with an error. Our own question would need our own use of the login |
 | Nothing about several Cloudflare accounts | The page shows their names and asks which one | Without a terminal, Wrangler stops when a login covers more than one account |
@@ -101,7 +112,7 @@ The steps are shared with `setup.js`, so there is one program with two ways to t
 
 ### Noticing an old introducer
 
-The upload writes a short checksum of the introducer's code into the introducer, and the introducer reports it with every connection. The server compares it with the checksum of its own copy. Line endings do not count, because a Windows copy has different ones. When they differ, the page offers *Update introducer*. **It never updates by itself**, because every upload needs your approval at Cloudflare.
+The upload writes a short checksum of the introducer's code into the introducer, and the introducer reports it with every connection. The server compares it with the checksum of its own copy. Line endings do not count, because a Windows copy has different ones. When they differ, the page offers *Update introducer*. **After a server update, the page goes on with this by itself**, and you only approve at Cloudflare. If the page was closed, all admins get one alert that an approval is waiting. Until then, the old introducer keeps working with the new server, as today.
 
 ## 4. The setup guide
 
@@ -110,12 +121,14 @@ The upload writes a short checksum of the introducer's code into the introducer,
 | 1. Second factor | It is switched on | Opens the present setup |
 | 2. Outside connection | The server is connected and the introducer is not too old | *Set up*, or *Update introducer* |
 | 3. Your phone | A phone of this admin is paired | *Pair a device*, or *Pair this phone* in the app |
-| 4. Alerts on the phone | The phone has confirmed its first test | Opens *App settings* in the app. On a computer, it says where to tap |
-| 5. Test alert | A visible test was confirmed | *Send a test alert* |
-| 6. Offline alarm | It is watching, and a test was confirmed | *Test the offline alarm* |
+| 4. Alerts on the phone | The phone has confirmed its first test | None. The app starts this right after the pairing, and only Android's questions are left |
+| 5. Test alert | A visible test was confirmed | None. Home sends it as soon as step 4 is done. *Send again* if it did not arrive |
+| 6. Offline alarm | It is watching, and a test was confirmed | None. Home sends the test after step 5. *Send again* if it did not arrive |
 | 7. A second way | Telegram or ntfy is set up. Marked as recommended, not required | Opens *Storage and alerts* |
 
 **The guide has no rights of its own.** Its buttons open the dialogs that exist today, with the same checks. One new address, `/admin/guide`, reads the states and changes nothing.
+
+**The tests of steps 5 and 6 start once for each newly paired phone of an admin.** Phones that are paired already are not tested again. In release 1, step 4 still needs one tap on *Turn on alerts*, which the app offers after the pairing. Release 2 brings the new app that does it alone.
 
 Only the first open step is unfolded. The page looks again every few seconds, so a tick appears while you hold the phone. A step that breaks later loses its tick.
 
@@ -137,17 +150,11 @@ As today, requests from strangers that are refused early are missing, and Cloudf
 
 ## 6. Installation and updates
 
-**Release 1 needs only *Update*.** It also teaches the updater two things. It copies `introducer/` from then on, and restores the old copy when an update fails. And it works in a folder of its own that only root can change, because the code of the introducer is taken from there.
+**Both releases need only *Update*.** Release 1 teaches the updater three things. It copies `introducer/` from then on, and restores the old copy when an update fails. It works in a folder of its own that only root can change, because the code of the introducer is taken from there. And it runs `introducer-service.sh` from the new version, if there is one.
 
 The updater that runs is always the old one, so the copy of `introducer/` arrives with the update after that. This is why the button comes in a second release.
 
-**Release 2 needs *Update* and then one command on the server:**
-
-```bash
-sudo bash /opt/onlyguarder/server/introducer-service.sh
-```
-
-It registers the service and the one `sudo` rule, checks both, and says what it did. It does not restart the server, and running it again is safe. The installer calls the same script, so new homes need no extra step. Until the command has run, the page shows it, together with the way from a computer.
+**Release 2 brings that script.** It registers the service and the one `sudo` rule, and checks both before they are used. If a check fails, the button stays off, the page shows the way from a computer, and the rest of the update goes on. The installer calls the same script, so new homes have the button from the start.
 
 Recording, uploads and the start of the server never depend on any of this. The database gets no new table.
 
@@ -157,9 +164,11 @@ Recording, uploads and the start of the server never depend on any of this. The 
 
 **The program,** with the present stand-in for Wrangler: a wrong checksum, an expired and a refused login code, several accounts, an account without a name, a wrong account, an error in the upload, a stop in every step, and a logout in every case.
 
+**From *Update* to the introducer:** unchanged, changed, a closed page, a refused approval, and a check of the password that has become too old meanwhile.
+
 **The server:** wrong steps, codes, links, names and addresses are refused. So are a second setup, a setup during an update, a request from another device and a request without a recent check.
 
-**The guide:** every state of every step, a step that breaks later, a viewer account, and an admin without a second factor.
+**The guide:** the tests start once for a new phone and not again, every state of every step, a step that breaks later, a viewer account, and an admin without a second factor.
 
 **The chart:** no data, one day, missing days, a month boundary, a day over 100%, midnight UTC, and a narrow phone.
 
@@ -177,15 +186,19 @@ Automatic tests upload nothing to Cloudflare.
 | **Release 1** | Server and viewer | *Update* |
 | D | The service and its script, with the separation tested in CI. **If it does not hold, the button is not built** | None |
 | E | The program that runs in the service, shared with `setup.js`, and the build checksum | None |
-| F | The page, `/outside/progress`, the alert to all admins, and the link in the Viewer app | None |
-| **Release 2** | Server, viewer and a new Viewer app | *Update*, the command from section 6, the app update |
-| G | The real run: *Update introducer* on your own introducer. Its address must stay the same, the alerts and the offline alarm must work, and nothing may be left on the server | One approval at Cloudflare and one test of each alarm |
+| F | The page, `/outside/progress`, the way from *Update* to the introducer, the alerts to all admins, and in the Viewer app the link to Cloudflare and the alerts right after the pairing | None |
+| **Release 2** | Server, viewer and a new Viewer app, which phones install by themselves if they are allowed to | *Update* |
+| G | The real run: the same page goes on with your own introducer. Its address must stay the same, the alerts and the offline alarm must work, and nothing may be left on the server | One approval at Cloudflare and one test of each alarm |
 
 If part G fails, `node introducer/setup.js` repairs the introducer from the computer, as today.
 
-## 9. Decisions for the owner
+## 9. Decisions of the owner
 
-**One command with `sudo` on the server.** Recommended: yes. The updater could register the service by itself, because it already runs as root. But a new right on your server should come from you at its keyboard, and not from a download.
+All five were answered with yes on 2026-12-29. For the first one, the owner may still decide otherwise until release 2.
+
+**One approval at Cloudflare each time the introducer changes.** Recommended: yes. It could be saved by keeping the login on the home server. Only root and the separate service could read it. But that login can change every Worker in the Cloudflare account, and it would lie at home all the time, also if the server is stolen. It would save one tap each time the introducer changes. How long Cloudflare keeps such a login alive is also not known. This can be added later without building anything again.
+
+**The updater registers the new service.** Recommended: yes. An earlier version of this plan asked for one command with `sudo` instead. The updater already runs as root, so the command would not make the server safer.
 
 **The introducer stays in the present Cloudflare account.** Recommended: yes, if nothing else of value is in that account. The approval covers every Worker there, so an account of its own would protect the others. Moving would give the introducer a new address, and **every phone and computer would have to be paired again**.
 
@@ -209,4 +222,4 @@ How Wrangler behaves without a terminal was read in the code of version 4.177.0 
 
 ## Summary
 
-Release 1 brings the setup guide and the chart with a normal update. Release 2 brings the button, after CI has shown that the service cannot reach the footage. Your part is two updates, one command on the server, one app update and one approval at Cloudflare. Four decisions are open, each with a recommendation.
+Release 1 brings the setup guide and the chart with a normal update. Release 2 brings the button, after CI has shown that the service cannot reach the footage. Your part is to press *Update* twice and to approve once at Cloudflare. The five decisions of section 9 are made as recommended.

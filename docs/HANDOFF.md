@@ -1,3 +1,21 @@
+## 2026-12-29, release 1 of step 6: the updater's own folder, the 30-day chart and the setup guide (this commit, after 643ba04)
+
+Decided by the owner (2026-12-29): yes to all five decisions in section 9 of `docs/SETUP_STEP_6_PLAN.md`. The one approval at Cloudflare for each new introducer was an *I think yes*, so ask again before release 2 if it matters there.
+Done, updater (part A): it works in `/var/lib/onlyguarder-update`, which only root can change, copies `introducer/` too and restores it after a failure, and runs `server/introducer-service.sh` from the new version if there is one. The server shows the newer one of its own note and the updater's status.
+Found and repaired: a failure right after a good restart, for example a full disk, made the updater delete the new server although the old one was gone already.
+Done, chart (part B): two charts of 30 days in *Cloud limits*, with a table.
+Done, guide (part C): *Settings*, *Setup guide* (`guide.py`), and a line on the dashboard while a needed step is open. It speaks of the phone that the admin paired last. A newly paired phone gets a visible test alert and then a test of the offline alarm, once. Phones that are paired already are not tested again.
+Done, introducer test: CI failed for 643ba04 although only documents had changed. The test of the repeated alarm measured between two arrivals, but the introducer counts from sending. It now counts from the beginning of the silence. The introducer did not change, **so its setup needs no new run**.
+Verified: the 187 tests of the changed parts on the Linux of the home server, in temporary folders that are removed again. There also the way from the old updater to this version, then to a next one, and back after a failure. The pages were looked at in a browser with invented data, wide and 360 wide.
+Not verified: *Update* on the home server, a real new phone that gets its two tests, and the pages inside the Viewer app.
+Left alone: the old download of the updater in `/var/lib/onlyguarder/update/source`. It is no longer used and can be deleted.
+Pending, owner: *Update* on the server, soon, because of the updater. The introducer and the app need nothing.
+Pending, other: the phone tests of part F of step 4, and the longer trials noted in Notion.
+Next step: after *Update*, part D of the plan: the separate service and its proof in CI.
+Open question: may the README say that phones need the app?
+
+---
+
 ## 2026-12-29, the offline alarm works at home, Viewer 0.4.0 published, plan for step 6 (this commit, after 55f41e9)
 
 Done, release: CI passed for 55f41e9 in all four jobs. `app-v0.4.0` (55f41e9) is published with its APK, and `v0.1.10` is still the latest release.

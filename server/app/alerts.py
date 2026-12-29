@@ -240,11 +240,14 @@ class Alerts:
         self.each_minute: Callable[[float], object] = lambda now: None
         self.phones_changed: Callable[[], object] = lambda: None
         self.on_shown: Callable[[int, str], object] = lambda row_id, id: None
+        # Set by guide.py: tests every phone that was paired a moment ago
+        self.test_new_phones: Callable[[], object] = lambda: None
         self.jobs: "queue.Queue[Callable[[], object]]" = queue.Queue()
         # The alerts that nobody has confirmed yet, each with the time for the backup and whether phones were asked
         self.waiting: dict[str, list] = {}
         self.changed = threading.Condition()
-        self.sent_ids: "OrderedDict[tuple[int, str], None]" = OrderedDict()
+        # With each id, whether it was a visible test from push
+        self.sent_ids: "OrderedDict[tuple[int, str], bool]" = OrderedDict()
         self.last_try: dict[int, float] = {}
         # The last time without a way back for confirmations. A restart is one too
         self.outage_at = time.time()
@@ -282,8 +285,11 @@ class Alerts:
         if now - self.last_try.get(row_id, -TRY_PAUSE_S) < TRY_PAUSE_S:
             raise Refused("A test alert was sent a moment ago. Wait ten seconds.")
         self.last_try[row_id] = now
-        self.do(lambda: self.push(phones[0], "try", "Test alert", "Alerts from your home reach this phone.", ALERT_KEPT_S))
+        self.do(lambda: self.send_try(phones[0]))
         return True
+
+    def send_try(self, phone: Phone) -> str:
+        return self.push(phone, "try", "Test alert", "Alerts from your home reach this phone.", ALERT_KEPT_S)
 
     # The two threads
 
@@ -312,7 +318,10 @@ class Alerts:
         try:
             self.check_phones(now)
         finally:
-            self.each_minute(now)
+            try:
+                self.each_minute(now)
+            finally:
+                self.test_new_phones()
 
     def run_backup(self) -> None:
         while True:
@@ -378,7 +387,7 @@ class Alerts:
         self, phone: Phone, kind: str, title: str, text: str, kept_s: int, id: str, confirm: bool, lasts_s: int = REQUEST_LASTS_S
     ) -> Request:
         with self.changed:
-            self.sent_ids[(phone.id, id)] = None
+            self.sent_ids[(phone.id, id)] = False
             while len(self.sent_ids) > IDS_KEPT:
                 self.sent_ids.popitem(last=False)
         with self.open_db() as db:
@@ -398,8 +407,12 @@ class Alerts:
         self, phone: Phone, kind: str, title: str, text: str, kept_s: int, id: Optional[str] = None, confirm: bool = True
     ) -> str:
         """Returns accepted, gone when Google no longer knows the address, later for a passing problem, or failed."""
+        id = id or secrets.token_urlsafe(9)
         try:
-            request = self.prepare(phone, kind, title, text, kept_s, id or secrets.token_urlsafe(9), confirm)
+            request = self.prepare(phone, kind, title, text, kept_s, id, confirm)
+            if kind == "try":
+                with self.changed:
+                    self.sent_ids[(phone.id, id)] = True
             headers = {
                 "Authorization": request.authorization,
                 "Content-Encoding": "aes128gcm",
@@ -545,14 +558,18 @@ class Alerts:
     def shown(self, row_id: int, ids: object) -> None:
         with self.changed:
             known = [id for id in ids if isinstance(id, str) and (row_id, id) in self.sent_ids] if isinstance(ids, list) else []
+            was_try = [self.sent_ids.pop((row_id, id), False) for id in known]
             for id in known:
-                self.sent_ids.pop((row_id, id), None)
                 self.waiting.pop(id, None)
         if known:
+            now = time.time()
             with self.open_db() as db:
-                db.execute("UPDATE paired_devices SET push_confirmed_at = ?, push_warned_at = NULL WHERE id = ?", (time.time(), row_id))
+                db.execute("UPDATE paired_devices SET push_confirmed_at = ?, push_warned_at = NULL WHERE id = ?", (now, row_id))
+                if any(was_try):
+                    db.execute("UPDATE paired_devices SET try_confirmed_at = ? WHERE id = ?", (now, row_id))
             for id in known:
                 self.on_shown(row_id, id)
+            self.do(self.test_new_phones)
 
     def answer(self, device_id: str, name: str, body: dict) -> None:
         with self.open_db() as db:

@@ -62,11 +62,11 @@ def at(monkeypatch, app):
     return lambda now: monkeypatch.setattr(app.state.outside_connection, "right_time", lambda: now)
 
 
-def test_the_page_shows_today_yesterday_and_the_last_report(app, report, at):
+def test_the_page_shows_today_and_the_last_report(app, report, at):
     client = log_in(app)
     at(NOON)
     empty = client.get("/admin/cloud-limits").json()
-    assert (empty["state"], empty["today"], empty["yesterday"], empty["reported_at"]) == ("off", None, None, None)
+    assert (empty["state"], empty["today"], empty["reported_at"]) == ("off", None, None)
 
     report(usage(), NOON)
     report(usage(messages=721, rows_written=2163), NOON + 60)
@@ -79,7 +79,34 @@ def test_the_page_shows_today_yesterday_and_the_last_report(app, report, at):
     # After midnight UTC the old numbers are not shown as today's
     at(midnight)
     shown = client.get("/admin/cloud-limits").json()
-    assert shown["today"] is None and shown["yesterday"]["rows_written"] == 2163
+    assert shown["today"] is None and shown["days"][-2]["used"]["rows_written"] == 2163
+
+
+def test_the_last_30_days(app, report, at):
+    client = log_in(app)
+    at(NOON)
+    days = client.get("/admin/cloud-limits").json()["days"]
+    assert len(days) == 30 and all(day["used"] is None for day in days)
+    # Over the end of a month, in the order of the calendar
+    assert (days[0]["day"], days[1]["day"], days[2]["day"], days[-1]["day"]) == ("2026-11-29", "2026-11-30", "2026-12-01", DAY)
+
+    report(usage(), NOON)
+    after_a_gap = datetime.datetime(2026, 12, 31, 23, 59, 59, tzinfo=datetime.timezone.utc).timestamp()
+    report(usage(day="2026-12-31", messages=0, connections=0, checks=0, rows_written=150_000), after_a_gap)
+
+    def shown(now):
+        at(now)
+        return {day["day"]: day["used"] for day in client.get("/admin/cloud-limits").json()["days"]}
+
+    december = shown(after_a_gap)
+    assert list(december)[-1] == "2026-12-31" and december["2026-12-29"] is december["2026-12-30"] is None
+    assert december[DAY] == {"rows_written": 2162, "requests": 1441}
+    # A day over the limit keeps its number, and zero is a report
+    assert december["2026-12-31"] == {"rows_written": 150_000, "requests": 0}
+    # One second later it is a new day, and old days leave at the other end
+    january = shown(after_a_gap + 1)
+    assert list(january)[-1] == "2027-01-01" and january["2027-01-01"] is None and january["2026-12-31"] is not None
+    assert DAY in shown(NOON + 29 * 86400) and DAY not in shown(NOON + 30 * 86400)
 
 
 def test_only_admins_see_it(app):

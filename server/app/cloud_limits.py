@@ -19,6 +19,7 @@ WARN_AT_PERCENT = 70
 # From here on, everything that can wait does, so that signs of life go on until midnight
 STOP_AT_PERCENT = 90
 LARGEST_AMOUNT = 10**12
+DAYS_SHOWN = 30
 
 REPORTED_AT_SETTING = "cloud_reported_at"
 # The day whose warning was already sent, so a restart does not repeat it
@@ -111,13 +112,15 @@ class CloudLimits:
         tomorrow = datetime.datetime.combine(
             today + datetime.timedelta(days=1), datetime.time(), datetime.timezone.utc
         )
+        days = [(today - datetime.timedelta(days=ago)).isoformat() for ago in reversed(range(DAYS_SHOWN))]
         with self.open_db() as db:
             reported_at = keys.read_setting(db, REPORTED_AT_SETTING)
             return {
                 "limit": FREE_PER_DAY,
                 "warn_at_percent": WARN_AT_PERCENT,
                 "today": used(db, today.isoformat()),
-                "yesterday": used(db, (today - datetime.timedelta(days=1)).isoformat()),
+                # The oldest day first and today last. A day without a report has no numbers, which is not zero
+                "days": [{"day": day, "used": used(db, day)} for day in days],
                 "reported_at": float(reported_at) if reported_at else None,
                 "starts_again_at": tomorrow.timestamp(),
             }

@@ -93,6 +93,39 @@ def test_installed_commit_is_shown(tmp_path, admin):
     assert admin.get("/admin/update").json()["installed_commit"] == "abc1234"
 
 
+def updater_folder(data_dir):
+    folder = data_dir.with_name(data_dir.name + "-update")
+    folder.mkdir()
+    return folder
+
+
+def test_the_page_shows_what_the_updater_wrote_in_its_own_folder(tmp_path, admin):
+    admin.post("/admin/update")
+    old, folder = tmp_path / "update", updater_folder(tmp_path)
+    (old / "installed_commit").write_text("abc1234\n")
+    (old / "update.log").write_text("old line\n")
+    # Until the updater has written there, the files of an older updater count
+    assert admin.get("/admin/update?logs=true").json()["log"] == "old line"
+    (folder / "installed_commit").write_text("def5678\n")
+    (folder / "update.log").write_text("new line\n")
+    (folder / "status.json").write_text(json.dumps({"state": "success", "message": "Updated", "updated_at": time.time() + 1}))
+    shown = admin.get("/admin/update?logs=true").json()
+    assert (shown["state"], shown["installed_commit"], shown["log"]) == ("success", "def5678", "new line")
+
+
+def test_the_newest_status_counts(tmp_path, admin, starts):
+    folder = updater_folder(tmp_path)
+    (folder / "status.json").write_text(json.dumps({"state": "success", "message": "Last week", "updated_at": time.time() - 600_000}))
+    assert admin.get("/admin/update").json()["message"] == "Last week"
+    # Only this server's own note is newer, and it must stop a second click
+    admin.post("/admin/update")
+    assert admin.get("/admin/update").json()["state"] == "running"
+    assert admin.post("/admin/update").status_code == 409 and len(starts) == 1
+    for damaged in ("", "[]", '{"state":"success"}', '{"state":"success","updated_at":"soon"}'):
+        (folder / "status.json").write_text(damaged)
+        assert admin.get("/admin/update").json()["state"] == "running"
+
+
 def test_viewer_cannot_start_an_update(tmp_path, starts):
     app = create_app(
         data_dir=tmp_path,
@@ -107,6 +140,13 @@ def test_viewer_cannot_start_an_update(tmp_path, starts):
     assert viewer.post("/admin/update").status_code == 403
     assert viewer.get("/admin/update").status_code == 403
     assert starts == []
+
+
+def test_the_installer_and_the_updater_use_the_same_folder():
+    install = (SCRIPT.parent / "install.sh").read_text(encoding="utf-8")
+    assert "DATA_DIR=/var/lib/onlyguarder\n" in install and "UPDATE_DIR=/var/lib/onlyguarder-update\n" in install
+    assert 'install -d -m 755 -o root -g root "$UPDATE_DIR"' in install
+    assert 'UPDATE_DIR="${DATA_DIR%/}-update"' in SCRIPT.read_text(encoding="utf-8")
 
 
 def test_sudo_rule_is_written_by_the_install_script_only_for_that_command():
@@ -132,6 +172,10 @@ def write_version(root, marker, passing=True):
     (root / "server" / "app").mkdir(parents=True, exist_ok=True)
     (root / "server" / "tests").mkdir(parents=True, exist_ok=True)
     (root / "viewer").mkdir(parents=True, exist_ok=True)
+    (root / "introducer" / "src").mkdir(parents=True, exist_ok=True)
+    (root / "introducer" / "test").mkdir(parents=True, exist_ok=True)
+    (root / "introducer" / "src" / "index.js").write_text(marker)
+    (root / "introducer" / "test" / "index.test.js").write_text("")
     (root / "server" / "app" / "__init__.py").write_text("")
     (root / "server" / "app" / "main.py").write_text(marker)
     (root / "server" / "requirements.txt").write_text("")
@@ -155,10 +199,11 @@ def repo(tmp_path):
     install = tmp_path / "install"
     shutil.copytree(origin / "server", install / "server", ignore=shutil.ignore_patterns("tests"))
     shutil.copytree(origin / "viewer", install / "viewer")
-    data = tmp_path / "data"
-    (data / "update").mkdir(parents=True)
-    (data / "update" / "installed_commit").write_text(first + "\n")
-    return {"origin": origin, "install": install, "data": data, "first": first, "tmp": tmp_path}
+    data, update = tmp_path / "data", tmp_path / "data-update"
+    data.mkdir()
+    update.mkdir()
+    (update / "installed_commit").write_text(first + "\n")
+    return {"origin": origin, "install": install, "data": data, "update": update, "first": first, "tmp": tmp_path}
 
 
 def push_version(repo, marker, passing=True):
@@ -205,7 +250,7 @@ def health(tmp_path):
     process.wait(timeout=5)
 
 
-def run_updater(repo, tmp_path, health_url, tries="2"):
+def run_updater(repo, tmp_path, health_url, tries="2", pip="true"):
     stub, calls = stub_systemctl(tmp_path)
     env = {
         **os.environ,
@@ -213,13 +258,13 @@ def run_updater(repo, tmp_path, health_url, tries="2"):
         "ONLYGUARDER_INSTALL_DIR": str(repo["install"]),
         "ONLYGUARDER_DATA_DIR": str(repo["data"]),
         "ONLYGUARDER_PYTHON": sys.executable,
-        "ONLYGUARDER_PIP": "true",
+        "ONLYGUARDER_PIP": pip,
         "ONLYGUARDER_SYSTEMCTL": str(stub),
         "ONLYGUARDER_HEALTH_URL": health_url,
         "ONLYGUARDER_HEALTH_TRIES": tries,
     }
     result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=300)
-    status = json.loads((repo["data"] / "update" / "status.json").read_text())
+    status = json.loads((repo["update"] / "status.json").read_text())
     restarts = calls.read_text().splitlines() if calls.exists() else []
     return result, status, restarts
 
@@ -231,13 +276,78 @@ def test_newer_version_is_installed_when_tests_and_health_pass(repo, health):
     assert status["state"] == "success"
     assert (repo["install"] / "server" / "app" / "main.py").read_text() == "NEW"
     assert (repo["install"] / "viewer" / "index.html").read_text() == "<p>NEW</p>"
-    assert (repo["data"] / "update" / "installed_commit").read_text().strip() == new
+    assert (repo["update"] / "installed_commit").read_text().strip() == new
+    assert (repo["install"] / "introducer" / "src" / "index.js").read_text() == "NEW"
+    assert not (repo["install"] / "introducer" / "test").exists()
     assert not (repo["install"] / "previous").exists()
     assert restarts == ["restart onlyguarder"]
+    # The folder that the server can write to is neither used nor trusted
+    assert list(repo["data"].iterdir()) == []
+
+
+def test_links_of_the_server_do_not_lead_the_updater_anywhere(repo, health):
+    """The updater is root, and whoever controls the server can put anything into the data folder."""
+    trap = repo["tmp"] / "trap"
+    trap.mkdir()
+    (trap / "status.json").write_text("untouched")
+    (trap / "installed_commit").write_text(push_version(repo, "NEW") + "\n")
+    (repo["data"] / "update").symlink_to(trap, target_is_directory=True)
+    result, status, _ = run_updater(repo, repo["tmp"], health)
+    assert result.returncode == 0 and status["state"] == "success"
+    assert (repo["install"] / "server" / "app" / "main.py").read_text() == "NEW"
+    assert (trap / "status.json").read_text() == "untouched"
+    assert sorted(path.name for path in trap.iterdir()) == ["installed_commit", "status.json"]
+
+
+def add_introducer_script(repo, text):
+    (repo["origin"] / "server" / "introducer-service.sh").write_text(text)
+    return push_version(repo, "NEW")
+
+
+def test_the_script_for_the_introducer_runs_from_the_new_version(repo, health):
+    add_introducer_script(repo, 'echo "$ONLYGUARDER_INSTALL_DIR $ONLYGUARDER_DATA_DIR $ONLYGUARDER_PORT" > "$ONLYGUARDER_INSTALL_DIR/ran"\n')
+    result, status, _ = run_updater(repo, repo["tmp"], health)
+    assert result.returncode == 0 and status["state"] == "success"
+    assert (repo["install"] / "ran").read_text().split() == [str(repo["install"]), str(repo["data"]), "8000"]
+
+
+def test_a_failing_script_for_the_introducer_stops_nothing(repo, health):
+    new = add_introducer_script(repo, "echo broken\nexit 3\n")
+    result, status, restarts = run_updater(repo, repo["tmp"], health)
+    assert result.returncode == 0 and status["state"] == "success"
+    assert (repo["update"] / "installed_commit").read_text().strip() == new
+    assert restarts == ["restart onlyguarder"]
+    assert "could not be prepared" in (repo["update"] / "update.log").read_text()
+
+
+def test_a_failure_after_the_restart_keeps_the_new_version(repo, health):
+    """The previous version is gone by then, so restoring it would leave no server at all."""
+    push_version(repo, "NEW")
+    (repo["update"] / "installed_commit").unlink()
+    (repo["update"] / "installed_commit").mkdir()
+    result, status, _ = run_updater(repo, repo["tmp"], health)
+    assert result.returncode != 0 and status["state"] == "error"
+    assert "The new version is running" in status["message"]
+    assert (repo["install"] / "server" / "app" / "main.py").read_text() == "NEW"
+
+
+@pytest.mark.parametrize("had_introducer", [True, False])
+def test_every_folder_is_restored(repo, health, had_introducer):
+    if had_introducer:
+        shutil.copytree(repo["origin"] / "introducer", repo["install"] / "introducer")
+    push_version(repo, "NEW")
+    result, status, _ = run_updater(repo, repo["tmp"], health, pip="false")
+    assert result.returncode != 0
+    assert "The previous version was restored" in status["message"]
+    assert (repo["install"] / "server" / "app" / "main.py").read_text() == "OLD"
+    assert (repo["install"] / "viewer" / "index.html").read_text() == "<p>OLD</p>"
+    assert (repo["install"] / "introducer").exists() == had_introducer
+    if had_introducer:
+        assert (repo["install"] / "introducer" / "src" / "index.js").read_text() == "OLD"
 
 
 def test_same_version_changes_nothing(repo, health):
-    (repo["data"] / "update" / "installed_commit").write_text(run_git(repo["origin"], "rev-parse", "HEAD") + "\n")
+    (repo["update"] / "installed_commit").write_text(run_git(repo["origin"], "rev-parse", "HEAD") + "\n")
     result, status, restarts = run_updater(repo, repo["tmp"], health)
     assert result.returncode == 0
     assert status["state"] == "success"
@@ -273,13 +383,13 @@ def test_server_that_does_not_answer_is_rolled_back(repo, tmp_path):
 def test_status_file_is_valid_json_after_every_run(repo, health):
     push_version(repo, "NEW")
     run_updater(repo, repo["tmp"], health)
-    json.loads((repo["data"] / "update" / "status.json").read_text())
+    json.loads((repo["update"] / "status.json").read_text())
 
 
 def test_log_keeps_the_last_run_only(repo, health):
-    (repo["data"] / "update" / "update.log").write_text("old run line\n")
+    (repo["update"] / "update.log").write_text("old run line\n")
     push_version(repo, "NEW")
     run_updater(repo, repo["tmp"], health)
-    log = (repo["data"] / "update" / "update.log").read_text()
+    log = (repo["update"] / "update.log").read_text()
     assert "old run line" not in log
     assert "Running the server tests" in log

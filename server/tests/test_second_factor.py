@@ -147,7 +147,7 @@ def test_admin_without_a_second_factor_can_watch_but_not_change(app, admin):
 
 def test_every_admin_route_checks_the_rule(app, admin):
     """A new admin route without the check would show up here."""
-    open_routes = {"/admin", "/admin/status", "/admin/setup", "/admin/login", "/admin/logout", "/admin/update"}
+    open_routes = {"/admin", "/admin/status", "/admin/setup", "/admin/login", "/admin/logout", "/admin/update", "/admin/guide"}
     checked = 0
     for path, methods in app.openapi()["paths"].items():
         for method in methods:

@@ -79,7 +79,12 @@ CREATE TABLE IF NOT EXISTS paired_devices (
     alarm_app INTEGER,
     alarm_tested_at REAL,
     alarm_confirmed_at REAL,
-    alarm_warned_at REAL
+    alarm_warned_at REAL,
+    -- For the setup guide, see guide.py: when home sent the two visible tests by itself, which it does once for each
+    -- phone, or 0 for a phone from before that. And when the phone last confirmed a visible test alert
+    guide_alert_at REAL,
+    guide_alarm_at REAL,
+    try_confirmed_at REAL
 );
 """
 

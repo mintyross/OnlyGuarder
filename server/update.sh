@@ -17,24 +17,29 @@ HEALTH_URL="${ONLYGUARDER_HEALTH_URL:-http://127.0.0.1:$PORT/admin/status}"
 HEALTH_TRIES="${ONLYGUARDER_HEALTH_TRIES:-30}"
 BRANCH=main
 
-UPDATE_DIR="$DATA_DIR/update"
+# Only root can change this folder, and the server only reads it. app/main.py finds it by the same rule
+UPDATE_DIR="${DATA_DIR%/}-update"
 SOURCE_DIR="$UPDATE_DIR/source"
 STATUS_FILE="$UPDATE_DIR/status.json"
 LOG_FILE="$UPDATE_DIR/update.log"
 COMMIT_FILE="$UPDATE_DIR/installed_commit"
 PREVIOUS_DIR="$INSTALL_DIR/previous"
+FOLDERS=(server viewer introducer)
+INTRODUCER_SETUP="$INSTALL_DIR/server/introducer-service.sh"
 
 mkdir -p "$UPDATE_DIR"
+chmod 755 "$UPDATE_DIR"
 # The log holds only the last run
 : > "$LOG_FILE"
 exec >> "$LOG_FILE" 2>&1
 
 CURRENT_STEP="starting the update"
-COPIED=0
+# How far the installation is: unchanged, moving the old version away, replacing it with the new one, or installed
+STAGE=unchanged
 
 write_status() {
     local state="$1" message="$2"
-    printf '{"state":"%s","message":"%s","updated_at":%s}\n' "$state" "$message" "$(date +%s)" > "$STATUS_FILE.part"
+    printf '{"state":"%s","message":"%s","updated_at":%s}\n' "$state" "$message" "$(date +%s.%N)" > "$STATUS_FILE.part"
     mv -f "$STATUS_FILE.part" "$STATUS_FILE"
 }
 
@@ -57,20 +62,25 @@ wait_for_server() {
 }
 
 restore_previous() {
-    rm -rf "$INSTALL_DIR/server" "$INSTALL_DIR/viewer"
-    if [ -d "$PREVIOUS_DIR/server" ]; then
-        mv "$PREVIOUS_DIR/server" "$INSTALL_DIR/server"
-    fi
-    if [ -d "$PREVIOUS_DIR/viewer" ]; then
-        mv "$PREVIOUS_DIR/viewer" "$INSTALL_DIR/viewer"
-    fi
+    local folder
+    for folder in "${FOLDERS[@]}"; do
+        if [ -d "$PREVIOUS_DIR/$folder" ]; then
+            rm -rf "${INSTALL_DIR:?}/$folder"
+            mv "$PREVIOUS_DIR/$folder" "$INSTALL_DIR/$folder"
+        elif [ "$STAGE" = replacing ]; then
+            # The previous version did not have this folder. While moving, it may only not have been moved yet
+            rm -rf "${INSTALL_DIR:?}/$folder"
+        fi
+    done
     rm -rf "$PREVIOUS_DIR"
 }
 
 on_error() {
     local line="$1"
     echo "Stopped at line $line during: $CURRENT_STEP"
-    if [ "$COPIED" -eq 1 ]; then
+    if [ "$STAGE" = installed ]; then
+        write_status error "The new version is running, but the update stopped during: $CURRENT_STEP. Check the log."
+    elif [ "$STAGE" != unchanged ]; then
         echo "Restoring the previous version"
         restore_previous || true
         "$SYSTEMCTL" restart "$SERVICE" || true
@@ -119,17 +129,17 @@ step "Running the server tests on the new version"
 step "Copying the new version into $INSTALL_DIR"
 rm -rf "$PREVIOUS_DIR"
 mkdir -p "$PREVIOUS_DIR"
-if [ -d "$INSTALL_DIR/server" ]; then
-    mv "$INSTALL_DIR/server" "$PREVIOUS_DIR/server"
-fi
-if [ -d "$INSTALL_DIR/viewer" ]; then
-    mv "$INSTALL_DIR/viewer" "$PREVIOUS_DIR/viewer"
-fi
-COPIED=1
-mkdir -p "$INSTALL_DIR"
+STAGE=moving
+for folder in "${FOLDERS[@]}"; do
+    if [ -d "$INSTALL_DIR/$folder" ]; then
+        mv "$INSTALL_DIR/$folder" "$PREVIOUS_DIR/$folder"
+    fi
+done
+STAGE=replacing
 tar -C "$SOURCE_DIR" \
     --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' --exclude='tests' --exclude='data' \
-    -cf - server viewer | tar -C "$INSTALL_DIR" -xf -
+    --exclude='node_modules' --exclude='.wrangler' --exclude='introducer/test' \
+    -cf - "${FOLDERS[@]}" | tar -C "$INSTALL_DIR" -xf -
 
 step "Installing Python packages for the new version"
 "$PIP" install --quiet -r "$INSTALL_DIR/server/requirements.txt"
@@ -140,7 +150,18 @@ if ! wait_for_server; then
     false
 fi
 
+STAGE=installed
 rm -rf "$PREVIOUS_DIR"
 printf '%s\n' "$NEW_COMMIT" > "$COMMIT_FILE"
+
+# Prepares the setup of the introducer from the viewer. The server works without it, so a failure stops nothing
+if [ -f "$INTRODUCER_SETUP" ]; then
+    step "Preparing the setup of the outside connection"
+    if ! ONLYGUARDER_INSTALL_DIR="$INSTALL_DIR" ONLYGUARDER_DATA_DIR="$DATA_DIR" ONLYGUARDER_SERVICE="$SERVICE" \
+        ONLYGUARDER_PORT="$PORT" timeout 120 bash "$INTRODUCER_SETUP"; then
+        echo "The setup of the outside connection could not be prepared. The setup from a computer still works."
+    fi
+fi
+
 write_status success "Updated to ${NEW_COMMIT:0:7}. The server is running the new version."
 echo "Update finished"

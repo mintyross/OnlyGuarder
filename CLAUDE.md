@@ -10,19 +10,20 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 
 - `guard/`: the Android app that records and uploads (Kotlin, minSdk 24, targetSdk 34). The UI is built in code with Jetpack Compose and Views, with no XML layouts.
 - `viewer-app/`: the Android app that shows the viewer on phones (Kotlin, minSdk 26, ZXing for QR codes as the only library). It answers all requests of the viewer page itself, pairs the phone with the home (`Pairing.kt`, `PairedHome.kt`), and gets alerts (`Alerts.kt`) and the offline alarm (`Silence.kt`). `HomeLine.kt` holds its only connection to the introducer. `viewer-app/device-test/` tries it on a phone.
-- `server/`: FastAPI and SQLite on the home server. `server/app/main.py` holds the API, `server/app/admin.html` the admin panel, `server/install.sh` and `server/update.sh` the installer and updater, `server/tests/` the tests.
+- `server/`: FastAPI and SQLite on the home server. `server/app/main.py` holds the API, `server/app/admin.html` the admin panel, `server/install.sh` and `server/update.sh` the installer and updater (it runs as root and works only in `/var/lib/onlyguarder-update`, never in the data folder), `server/tests/` the tests.
 - `viewer/index.html`: the viewer, one vanilla JavaScript page.
 - `introducer/`: the Cloudflare Worker that the home server connects to. `introducer/setup.js` puts it into the owner's Cloudflare account, and `introducer/test/` holds the tests. `introducer/page/` is the web page that pairs computers. A change in `introducer/src` or `introducer/page` needs a new run of the setup.
 - The rules of pairing exist three times: `server/app/pairing.py`, `introducer/page/pairing.js` and `Pairing.kt`. All three are tested with `server/tests/pairing_example.json`.
 - The offline alarm: `server/app/offline_alarm.py` seals it in advance, and `introducer/src/alarms.js`, which describes the messages, sends it when home is silent.
 - The messages of the alerts exist twice: `server/app/alerts.py`, which describes them, and `AlertMessages.kt`. Both are tested with `server/tests/alert_example.json`.
+- The setup guide in the viewer: `server/app/guide.py` reads the state of every step and sends a newly paired phone its two tests. The words are in `viewer/index.html`.
 - `docs/SETUP.md`: the beginner setup guide. `docs/HANDOFF.md`: handoff log.
 - `.github/workflows/`: `ci.yml` runs the tests of the server and the introducer and builds both apps; `guard-release.yml` publishes the Guard for tags `vX.Y.Z`, and `viewer-release.yml` the Viewer app for tags `app-vX.Y.Z`.
 - `README.md` and `LICENSE`: the public front page. Do not change the README without the owner's confirmation.
 
 ## Commands
 
-- Server tests: `cd server && .venv/bin/python -m pytest -q -p no:cacheprovider`. The count was 499 passing on 2026-12-29 on Windows, where 9 are skipped and the 5 in `test_update.py` that need Linux fail. CI runs them all.
+- Server tests: `cd server && .venv/bin/python -m pytest -q -p no:cacheprovider`. There were 557 tests on 2026-12-29. On Windows, 9 are skipped and the 11 in `test_update.py` that need Linux fail. CI runs them all.
 - Viewer and admin panel syntax: extract the script and run it through `node --check`.
 - Introducer tests: `cd introducer && npm test`. The count was 55 passing on 2026-12-29.
 - Viewer app tests: in `viewer-app`, `../guard/gradlew -p . testDebugUnitTest`. The count was 55 passing on 2026-12-29.

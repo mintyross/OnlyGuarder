@@ -99,10 +99,11 @@ test("without a confirmation it is repeated, and with one it is not", async (t) 
       connection.send('{"type":"alarm_shown"}');
     }
     assert.equal(await until(() => google.arrived.length === 2, 2600), !confirms);
-    if (!confirms) assert.ok(google.arrived[1].at - google.arrived[0].at >= 1900);
     const back = await server(introducer);
     const { since, until: ended, rounds, confirmed } = await back.next("silence");
     assert.deepEqual([rounds, confirmed], [confirms ? 1 : 2, confirms]);
+    // Counted from the silence, because the way to Google can take longer for the first alarm than for the second
+    if (!confirms) assert.ok(google.arrived[1].at - since >= 2600, `${google.arrived[1].at - since} ms`);
     assert.ok(ended - since >= 600 && ended <= Date.now());
   }
 });

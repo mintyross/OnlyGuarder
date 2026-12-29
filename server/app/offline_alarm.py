@@ -318,15 +318,21 @@ class OfflineAlarm:
         if now - self.last_try < TRY_PAUSE_S:
             raise alerts.Refused("A test was sent a moment ago. Wait ten seconds.")
         self.last_try = now
-        self.tries = {phone.id: {"at": time.time(), "result": None, "confirmed_at": None} for phone in phones}
+        self.tries = {}
+        self.note_tries(phones)
+        self.phone_alerts.do(lambda: self.send_tries(phones))
 
-        def send_all() -> None:
-            for phone in phones:
-                text = "The offline alarm of your home reaches this phone."
-                if not self.test(phone, "try", "Test of the offline alarm", text, alerts.ALERT_KEPT_S):
-                    self.tries[phone.id]["result"] = "later"
+    def note_tries(self, phones: list[alerts.Phone]) -> None:
+        for phone in phones:
+            self.tries[phone.id] = {"at": time.time(), "result": None, "confirmed_at": None}
 
-        self.phone_alerts.do(send_all)
+    def send_tries(self, phones: list[alerts.Phone]) -> None:
+        """A visible test on each of these phones."""
+        self.note_tries(phones)
+        for phone in phones:
+            text = "The offline alarm of your home reaches this phone."
+            if not self.test(phone, "try", "Test of the offline alarm", text, alerts.ALERT_KEPT_S):
+                self.tries[phone.id]["result"] = "later"
 
     def save_wait(self, minutes: int) -> None:
         with self.open_db() as db:
