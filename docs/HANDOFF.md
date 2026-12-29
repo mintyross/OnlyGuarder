@@ -1,3 +1,21 @@
+## 2026-12-29, Viewer 0.2.1 and 0.2.2, trial of pairing passed, new way of working (this commit, after 25efe97)
+
+Done, Viewer app: 0.2.1 (5f2a44d) keeps an old connection away from the next one. 0.2.2 (25efe97) asks at once when an update is tapped, shows progress and names every refusal. Both are published with their APK; `v0.1.10` is still the latest release.
+Done, server and viewer (1cbfa8d): moving a camera into a room that viewers see needs the recent check and leaves a notification.
+Done, way of working: the section *Way of working* in `CLAUDE.md`, and CI no longer runs for tags.
+Decided by the owner (2026-12-29): one go-ahead covers building and publishing. This replaces the decision that the agent asks before every Viewer app tag.
+Verified, part G on the Poco with the real home: pairing, quick reopening (16 times, always one connection), a pulled internet cable, removal, and *Code already used* on a second device.
+Verified: CI passed for 25efe97. The update was tried with a test build on the Poco and on an emulator.
+Not verified: the update to 0.2.2 on a phone, the final look of the progress bar on a real phone, and the signature of both APKs by a separate comparison (the Poco accepted 0.2.1 over 0.2.0).
+Found: after a longer break the server waits up to five minutes before it connects again (`PAUSES_S` in `server/app/outside.py`), so phones show a silent home for longer than needed.
+Found: the update from 0.2.1 to 0.2.2 still goes the old, slow way. The new way works from the update after it.
+Pending, step 3 of Stage 3: closing the viewer for phone browsers. This also shuts out iPhones, at home too. Steps 4 to 7 follow.
+Pending, other: the open points of the entry below. `dev.onlyguarder.pushtest` is still on the Poco.
+Next step: close phone browsers, once the owner says that everybody who watches on a phone has the Viewer app.
+Open question: does everybody who watches on a phone have the Viewer app?
+
+---
+
 ## 2026-12-29, fixes for pairing and admin requests, repaired Guard, Guard 0.1.10 published (commit b5b2a96)
 
 Done, server and viewer (c567890): the fixes proposed in the entry below, among them that only admins pair devices, at home, for an account they choose. Also device names that ran as code in the viewer, ntfy titles in other scripts, pictures that stayed after footage was deleted, and viewers who missed their own messages.

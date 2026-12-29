@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # A release tag names a commit of main that was tested here already, so tags do not run the tests again
   push:
+    branches:
+      - "**"
   pull_request:
 
 jobs:

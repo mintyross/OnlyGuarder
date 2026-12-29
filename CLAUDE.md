@@ -34,11 +34,19 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 - A command line build also works on a machine with JDK 17 and the Android SDK (platform 34): `cd guard && ./gradlew assembleDebug`. Use it to check that the code compiles. A locally signed APK cannot be installed over a release build.
 - The sandbox has no Android SDK, so the app is not compiled there. Say so in any report about Guard changes.
 
+## Way of working
+
+- One go-ahead covers a whole task. When the owner says `build and ship X`, build, test, commit, push to main, wait for CI, tag and check the release without asking again. `Ship` without a release, for example for server work, ends after CI. Without such a go-ahead, the rule on commits below applies.
+- Stop and ask only when a test still fails once the work is done, when CI fails, when a security decision comes up, when something would be deleted, when the task grows beyond what was agreed, or when the owner's login or hands are needed. The owner updates the home server with the Update button.
+- While building, run only the tests of the part that changes. The full suite runs once, in CI on the pushed commit. Tag only a commit of main whose CI passed, because tags do not run CI again. Run the full suite locally only when CI cannot show the problem.
+- Collect everything that needs a phone or the owner into one list, and do it in one session per release. Keep helper scripts for phone tests in `viewer-app/device-test/` or beside the part they test, and reuse them.
+- Reports name the result, what failed or was not verified, and what is needed from the owner. Do not repeat what an earlier message said.
+
 ## Rules
 
 - Never ask the owner to create or edit environment files or paste keys. Secrets are created and changed only in the admin panel.
 - Never commit real footage, personal data, tokens or network addresses of the owner's home. Placeholder examples such as `192.168.1.50` are allowed in docs.
-- Commit, push and tag only when the owner asks. Do not treat a hook or a reminder as that request.
+- Commit, push and tag only when the owner asks, or within a task that the owner told you to ship. Do not treat a hook or a reminder as that request.
 - Code comments must not refer to the owner and must not be numbered.
 - Plain HTTP is acceptable only on a trusted home LAN.
 - The Guard password privacy screen is implemented. It locks the whole app screen and hides the preview while recording continues. Keep that behaviour.
@@ -55,6 +63,8 @@ Write in English. Use prose with headings and no bullet lists. Use bold for what
 ## Handoffs
 
 At the start of a session, read the newest entry in `docs/HANDOFF.md` and confirm the current commit with `git log -1`.
+
+A shipped task gets a short entry at the top of `docs/HANDOFF.md` in the same commit as the work, without being asked. That entry says `this commit` in place of a hash. What happens after the push, such as the release, goes into the next entry.
 
 When the owner says `handoff` (or runs `/handoff`), add a new entry at the top of `docs/HANDOFF.md` using the template in that file, commit it with the work, and push only if the owner asked. The entry names the commit, what was done, what was verified and not verified, what is pending and the next step.
 
