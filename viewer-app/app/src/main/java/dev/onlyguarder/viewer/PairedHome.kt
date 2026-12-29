@@ -3,12 +3,7 @@ package dev.onlyguarder.viewer
 import android.os.Build
 import org.json.JSONObject
 import java.io.IOException
-import java.text.DateFormat
-import java.util.Date
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
-import kotlin.concurrent.withLock
 
 /** Why a pairing did not work. The message is meant for the person. */
 class PairingProblem(message: String) : IOException(message)
@@ -18,12 +13,7 @@ class PairingProblem(message: String) : IOException(message)
  * is called on other threads whenever [status] has changed.
  */
 class PairedHome(private val store: HomeStore, private val appName: String, private val onChange: () -> Unit) {
-    private val lock = ReentrantLock()
-    private val woken = lock.newCondition()
-    private var runner: Thread? = null
-
-    @Volatile
-    private var line: IntroducerLine? = null
+    private var connection: HomeConnection? = null
 
     @Volatile
     private var pairingLine: IntroducerLine? = null
@@ -42,87 +32,33 @@ class PairedHome(private val store: HomeStore, private val appName: String, priv
 
     // The connection of a paired phone
 
-    fun start() = lock.withLock {
-        if (runner != null || !isPaired) return@withLock
+    @Synchronized
+    fun start() {
+        if (connection != null || !isPaired) return
         status = CONNECTING
-        runner = thread(name = "paired-home", isDaemon = true) { run() }
-    }
-
-    fun stop() {
-        lock.withLock {
-            runner = null
-            woken.signalAll()
-        }
-        line?.let { runCatching { it.close() } }
-    }
-
-    /** Another network has new ways, so the old connection is given up at once. */
-    fun networkChanged() {
-        line?.let { runCatching { it.close() } }
-        lock.withLock { woken.signalAll() }
-    }
-
-    private fun isWanted() = lock.withLock { runner === Thread.currentThread() }
-
-    private fun run() {
-        val key = store.pairedKey?.let(PhoneKey::load)
-        val introducer = store.introducer
-        val id = store.pairedId
-        if (key == null || introducer == null || id == null) {
-            status = "The key of this phone is gone. Pair the phone again."
-            return
-        }
-        var failures = 0
-        var clockDifference = 0L
-        var newerThan = 0L
-        while (isWanted()) {
-            var again = false
-            try {
-                // Every signature must have a later time than the last one
-                val time = maxOf(System.currentTimeMillis() + clockDifference, newerThan + 1)
-                val current = IntroducerLine(introducer, Pairing.devicePath(key, introducer, id, time), appName, isEncrypted(introducer))
-                line = current
-                while (isWanted()) {
-                    val message = current.next() ?: break
-                    when (message.optString("type")) {
-                        "home" -> {
-                            failures = 0
-                            status = describe(message)
-                        }
-                        "refused" -> when (message.optString("error")) {
-                            "time" -> if (clockDifference == 0L) {
-                                clockDifference = message.getLong("now") - System.currentTimeMillis()
-                                again = true
-                            }
-                            "used" -> if (message.getLong("newer_than") > newerThan) {
-                                newerThan = message.getLong("newer_than")
-                                again = true
-                            }
-                            "unknown" -> { status = REMOVED; return }
-                        }
-                    }
-                }
-                if (current.closedWith == CLOSED_REMOVED) { status = REMOVED; return }
-            } catch (_: Exception) {
-                // Without internet, or a damaged answer. Both are tried again
-            } finally {
-                line?.close()
-                line = null
+        val next = HomeConnection { status = it }
+        connection = next
+        thread(name = "paired-home", isDaemon = true) {
+            val key = store.pairedKey?.let(PhoneKey::load)
+            val introducer = store.introducer
+            val id = store.pairedId
+            if (key == null || introducer == null || id == null) {
+                next.say("The key of this phone is gone. Pair the phone again.")
+            } else {
+                next.run { time -> IntroducerLine(introducer, Pairing.devicePath(key, introducer, id, time), appName, isEncrypted(introducer)) }
             }
-            if (!isWanted()) return
-            if (again) continue
-            status = "Paired, but there is no connection from outside at the moment."
-            lock.withLock { if (runner === Thread.currentThread()) woken.await(PAUSES_S[minOf(failures++, PAUSES_S.size - 1)], TimeUnit.SECONDS) }
         }
     }
 
-    private fun describe(message: JSONObject): String {
-        if (!message.getBoolean("silent")) return "Paired and connected to your home."
-        if (message.isNull("since")) return "Your home is silent."
-        val since = message.getLong("since")
-        val isRecent = System.currentTimeMillis() - since < 20 * 3_600_000L
-        val format = if (isRecent) DateFormat.getTimeInstance(DateFormat.SHORT) else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-        return "Your home has been silent since ${format.format(Date(since))}."
+    @Synchronized
+    fun stop() {
+        connection?.stop()
+        connection = null
+    }
+
+    @Synchronized
+    fun networkChanged() {
+        connection?.networkChanged()
     }
 
     // Pairing
@@ -210,9 +146,6 @@ class PairedHome(private val store: HomeStore, private val appName: String, priv
     private fun isEncrypted(introducer: String) = !(BuildConfig.DEBUG && introducer.startsWith("127.0.0.1:"))
 
     private companion object {
-        const val CLOSED_REMOVED = 4004
         const val CONNECTING = "Paired. Connecting…"
-        const val REMOVED = "This phone was removed. To use it again, pair it again at home."
-        val PAUSES_S = longArrayOf(2, 5, 15, 60, 300)
     }
 }
