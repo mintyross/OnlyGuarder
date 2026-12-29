@@ -1,4 +1,4 @@
-## 2026-12-30, part E: the program that sets up the introducer inside the service (this commit, on the branch `part-e-service-program`)
+## 2026-12-29, part E: the program that sets up the introducer inside the service (this commit, on the branch `part-e-service-program`)
 
 Before: part D went to main as ddb6921, and all CI jobs passed there.
 **The branch must not go to main before part F.** `introducer/service.py` exists on it, so an *Update* would register the service although the viewer has no button.
