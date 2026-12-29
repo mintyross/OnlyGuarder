@@ -38,6 +38,8 @@ ANSWER_WAIT_S = 20
 OPEN_WAIT_S = 15
 # The pauses between failed tries. A connection that lasted long enough starts again with the first one
 PAUSES_S = (5, 10, 20, 40, 80, 160, 300)
+# A try that does not reach Cloudflare uses nothing of the daily allowance, so home is back soon after its internet
+LONGEST_OFFLINE_PAUSE_S = 30
 STABLE_S = 60
 ALERT_AFTER_S = 10 * 60
 # How quickly a changed address is noticed while the connection waits for a message
@@ -132,6 +134,11 @@ def explain(error: Exception) -> str:
     if isinstance(error, (OSError, InvalidHandshake)):
         return "The introducer cannot be reached. The internet connection at home may be down."
     return f"Unexpected error ({type(error).__name__})."
+
+
+def never_arrived(error: Exception) -> bool:
+    """Whether the try ended before the introducer or Cloudflare answered, as without internet at home."""
+    return isinstance(error, OSError)
 
 
 def was_replaced(error: Exception) -> bool:
@@ -256,7 +263,7 @@ class OutsideConnection:
         """Connects again and again, and returns only when the address was changed."""
         self.status = Status(host, "connecting", time.time())
         down_since = time.monotonic()
-        failures = 0
+        failures = offline_tries = 0
         while not (self.changed.is_set() or self.stopped):
             try:
                 self.connect_once(host)
@@ -275,9 +282,14 @@ class OutsideConnection:
                 log.warning("No outside connection: %s", reason)
             since = before.since if before.state == "broken" else time.time()
             self.status = Status(host, "broken", since, reason)
-            # The other server would be pushed out again at once, and then push back
-            pause = PAUSES_S[-1] if was_replaced(failure) else PAUSES_S[min(failures, len(PAUSES_S) - 1)]
-            failures += 1
+            if never_arrived(failure):
+                pause = min(PAUSES_S[min(offline_tries, len(PAUSES_S) - 1)], LONGEST_OFFLINE_PAUSE_S)
+                offline_tries += 1
+            else:
+                # The other server would be pushed out again at once, and then push back
+                pause = PAUSES_S[-1] if was_replaced(failure) else PAUSES_S[min(failures, len(PAUSES_S) - 1)]
+                failures += 1
+                offline_tries = 0
             self.wait_after_failure(pause, down_since)
 
     def wait_after_failure(self, pause_s: float, down_since: float) -> None:

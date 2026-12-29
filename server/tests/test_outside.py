@@ -521,9 +521,14 @@ def test_pauses_grow_and_start_again_after_a_lasting_connection(monkeypatch):
             raise error
         return attempt
 
-    lost = OSError()
+    refused = outside.NoAnswer()
     replaced = ConnectionClosedError(Close(4000, "replaced"), None)
-    attempts = [lasts(None, lost)] * 8 + [lasts(5, lost), lasts(3600, lost), lasts(None, lost), lasts(3600, replaced)]
+    offline = [ssl.SSLError(), TimeoutError(), socket.gaierror(), ConnectionRefusedError()]
+    attempts = [lasts(None, refused)] * 8 + [lasts(5, refused), lasts(3600, refused), lasts(None, refused), lasts(3600, replaced)]
+    expected = [5, 10, 20, 40, 80, 160, 300, 300, 300, 5, 10, 300]
+    # Without internet at home the pauses stay short, and they do not make a later refusal wait longer
+    attempts += [lasts(3600, refused)] + [lasts(None, error) for error in offline * 2] + [lasts(None, refused), lasts(None, OSError())]
+    expected += [5, 5, 10, 20, 30, 30, 30, 30, 30, 10, 5]
     monkeypatch.setattr(connection, "connect_once", lambda host: attempts.pop(0)(host))
 
     def wait(pause, down_since):
@@ -532,7 +537,7 @@ def test_pauses_grow_and_start_again_after_a_lasting_connection(monkeypatch):
 
     monkeypatch.setattr(connection, "wait_after_failure", wait)
     connection.keep_connected("host")
-    assert pauses == [5, 10, 20, 40, 80, 160, 300, 300, 300, 5, 10, 300]
+    assert pauses == expected
 
 
 # The alert
