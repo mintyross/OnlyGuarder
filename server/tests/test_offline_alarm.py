@@ -368,8 +368,11 @@ def test_the_database_survives_an_older_version(phone, app, tmp_path):
     silence(phone.introducer)
     with closing(sqlite3.connect(app.state.database)) as db, db:
         db.execute("DROP TABLE home_outages")
-        for column in ("alarm_app", "alarm_tested_at", "alarm_confirmed_at", "alarm_warned_at"):
-            db.execute(f"ALTER TABLE paired_devices DROP COLUMN {column}")
+        # Built anew, because older versions of SQLite cannot drop a column next to a comment
+        columns = ", ".join(row[1] for row in db.execute("PRAGMA table_info(paired_devices)") if not row[1].startswith("alarm_"))
+        db.execute(f"CREATE TABLE older AS SELECT {columns} FROM paired_devices")
+        db.execute("DROP TABLE paired_devices")
+        db.execute("ALTER TABLE older RENAME TO paired_devices")
     again = create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False)
     again.state.database = app.state.database
     shown = log_in(again).get(PATH).json()

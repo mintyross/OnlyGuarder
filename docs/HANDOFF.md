@@ -1,3 +1,14 @@
+## 2026-12-29, a test of the offline alarm repaired for CI (this commit, after 1a320cc)
+
+Found: CI failed for 1a320cc in one new test, which removed columns to imitate an older database. The older SQLite on Linux cannot do that next to a comment. The program never removes columns. *Update* on 1a320cc would stop at the tests and change nothing.
+Done: the test builds the older table anew.
+Verified: the whole server suite on the home server's Linux, in a temporary folder that is removed again: 528 passed, 9 skipped because Node.js is missing there.
+Verified on the emulator: in deep sleep and without Google, the app found the silent home by itself after 26 minutes (`alerts.py` with `asleep`).
+Found: the 10 failures of the suite on the home server, noted on 2026-12-29, come from a copy with Windows line endings. `git -c core.autocrlf=false archive` makes a copy that passes.
+Next step: as in the entry below. The Viewer app is released after CI has passed for this commit.
+
+---
+
 ## 2026-12-29, the alarm when home goes silent, step 5 of Stage 3 (this commit, after a1b3d19)
 
 Done, plan: `docs/OFFLINE_ALARM_STEP_5_PLAN.md`, approved by the owner with all four recommendations.

@@ -148,7 +148,7 @@ The existing warning after ten minutes without a connection adds that phones may
 | E | Viewer: settings and `docs/SETUP.md` | None |
 | F | Release | *Update*, one run of `node introducer/setup.js`, the app update, and the ten minutes from section 9 |
 
-**Result of part A, 2026-12-29, on an emulator with Android 17 in forced deep sleep for 32 minutes:** the job of an app with the exemption did not run at all. An alarm set for ten minutes went off after 17 minutes. The app with the exemption then had internet, and the one without it had none. The app therefore uses both: the job, which survives a restart of the phone, and the alarm.
+**Result of part A, 2026-12-29, on an emulator with Android 17 in forced deep sleep for 32 minutes:** the job of an app with the exemption did not run at all. An alarm set for ten minutes went off after 17 minutes. The app with the exemption then had internet, and the one without it had none. The app therefore uses both: the job, which survives a restart of the phone, and the alarm. The finished app found a silent home this way after 26 minutes in deep sleep, with Google cut off.
 
 There is no trial of a week, by the owner's decision of 2026-12-29.
 
