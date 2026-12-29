@@ -1,3 +1,14 @@
+## 2026-12-29, tests that stop their connections, so that Update goes through (this commit, after 1930706)
+
+Reported by the owner: *Update* to 1930706 stopped at the tests, in `test_a_false_certificate_is_refused_and_explained`. Nothing was changed, and the home server still runs 55f41e9. CI had passed for 1930706 in all four jobs.
+Found: some tests start a second server on a database with a saved address and never stopped its connection. It kept trying in the background, and could land in the test with the false certificate, which leads all connections to itself. Two older tests did this, and a new one in `test_guide.py` made it more likely. The program is right and did not change.
+Done: `conftest.py` stops every connection at the end of its test.
+Verified on the Linux of the home server, in temporary folders that are removed again: a leftover connection gives the same failure without the repair and none with it. The whole suite passed twice at the same time (547 passed, 9 skipped, and `test_packages.py` alone, because the copy lacked `.github` at first).
+Pending, owner: *Update* after CI has passed for this commit. The rest is as in the entry below.
+Next step: after *Update*, part D of the plan.
+
+---
+
 ## 2026-12-29, release 1 of step 6: the updater's own folder, the 30-day chart and the setup guide (this commit, after 643ba04)
 
 Decided by the owner (2026-12-29): yes to all five decisions in section 9 of `docs/SETUP_STEP_6_PLAN.md`. The one approval at Cloudflare for each new introducer was an *I think yes*, so ask again before release 2 if it matters there.

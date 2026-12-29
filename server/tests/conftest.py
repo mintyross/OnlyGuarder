@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from app import alerts, main
+from app import alerts, main, outside
 
 main.PBKDF2_ITERATIONS = 1_000
 # This one was already made with the real strength when the module was loaded
@@ -24,6 +24,23 @@ def no_google(monkeypatch):
         raise AssertionError("a test wanted to reach Google")
 
     monkeypatch.setattr(alerts, "post", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_connection_outlives_its_test(monkeypatch):
+    """A server with a saved address keeps trying to connect, and would do so in the middle of later tests."""
+    started = []
+    address_changed = outside.OutsideConnection.address_changed
+
+    def note(connection):
+        started.append(connection)
+        address_changed(connection)
+
+    monkeypatch.setattr(outside.OutsideConnection, "address_changed", note)
+    yield
+    for connection in started:
+        connection.stop()
+        assert connection.thread is None or not connection.thread.is_alive()
 
 
 def pytest_runtest_setup(item):
