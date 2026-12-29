@@ -43,7 +43,8 @@ jobs:
           cache: npm
           cache-dependency-path: introducer/package-lock.json
       - run: npm ci
-      - run: npm test
+      # Like npm test, and names a failed test where it can be read without a login
+      - run: npm run test:ci
       # Builds the upload and checks the settings, but sends nothing to Cloudflare
       - run: npm run check
       # The server's connection and the setup tool against the real introducer. A skip must fail here

@@ -4,7 +4,11 @@ import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { connect, devicePath, newDevice, newKey, proof, startIntroducer } from "./helpers.js";
 
-// In test/fast.js the three minutes of the alarm take 0.6 seconds, and ten minutes take two
+// In test/fast.js the three minutes of the alarm take 1.8 seconds, and ten minutes take six
+const SILENT_MS = 1800;
+const REPEATED_MS = 6000;
+// The clocks of the test and of the introducer are rounded
+const ROUNDING_MS = 50;
 const home = newKey();
 const LEAST_S = 180;
 const text = (bytes) => randomBytes(bytes).toString("base64url");
@@ -61,7 +65,8 @@ async function server(introducer) {
 
 const come = (introducer, device) => connect(introducer, {}, devicePath(introducer, device));
 
-async function until(check, ms = 3000) {
+// The time is long, because it ends at once when the check succeeds
+async function until(check, ms = 20_000) {
   for (const ends = Date.now() + ms; Date.now() < ends; await wait(20)) if (check()) return true;
   return false;
 }
@@ -73,13 +78,14 @@ test("the sealed alarm is sent once home is silent, and not before", async (t) =
   await atHome.list(phone);
   const alarm = sealed();
   assert.equal(await atHome.watch([[phone, alarm]]), 1);
-  for (let turn = 0; turn < 10; turn += 1) { await wait(100); await atHome.alive(); }
-  const last = Date.now();
+  for (let turn = 0; turn < 10; turn += 1) { await wait(300); await atHome.alive(); }
   assert.deepEqual(google.arrived, []);
+  const last = Date.now();
+  await atHome.alive();
 
   assert.ok(await until(() => google.arrived.length));
   const [{ address, headers, body, at }] = google.arrived;
-  assert.ok(at - last >= 550, `${at - last} ms`);
+  assert.ok(at - last >= SILENT_MS - ROUNDING_MS, `${at - last} ms`);
   assert.deepEqual([address, body], [alarm.address, alarm.body]);
   assert.deepEqual([headers.authorization, headers.ttl, headers.urgency, headers["content-encoding"]], [alarm.authorization, "86400", "high", "aes128gcm"]);
 });
@@ -98,13 +104,13 @@ test("without a confirmation it is repeated, and with one it is not", async (t) 
       assert.deepEqual([news.type, news.silent, news.alarm], ["home", true, true]);
       connection.send('{"type":"alarm_shown"}');
     }
-    assert.equal(await until(() => google.arrived.length === 2, 2600), !confirms);
+    assert.equal(await until(() => google.arrived.length === 2, confirms ? REPEATED_MS + 1000 : undefined), !confirms);
     const back = await server(introducer);
     const { since, until: ended, rounds, confirmed } = await back.next("silence");
     assert.deepEqual([rounds, confirmed], [confirms ? 1 : 2, confirms]);
     // Counted from the silence, because the way to Google can take longer for the first alarm than for the second
-    if (!confirms) assert.ok(google.arrived[1].at - since >= 2600, `${google.arrived[1].at - since} ms`);
-    assert.ok(ended - since >= 600 && ended <= Date.now());
+    if (!confirms) assert.ok(google.arrived[1].at - since >= SILENT_MS + REPEATED_MS - ROUNDING_MS, `${google.arrived[1].at - since} ms`);
+    assert.ok(ended - since >= SILENT_MS && ended <= Date.now());
   }
 });
 
@@ -131,19 +137,19 @@ test("a pause holds the alarm back, and its end lets it go", async (t) => {
   const atHome = await server(introducer);
   await atHome.list(phone);
   const began = Date.now();
-  // Two seconds
-  await atHome.watch([[phone, sealed()]], { pauseS: 600 });
+  // Four seconds
+  await atHome.watch([[phone, sealed()]], { pauseS: 400 });
   const connection = await come(introducer, phone);
   await connection.next();
   const news = await connection.next();
   assert.deepEqual([news.silent, news.alarm], [true, undefined]);
   assert.ok(await until(() => google.arrived.length));
-  assert.ok(google.arrived[0].at - began >= 1950);
+  assert.ok(google.arrived[0].at - began >= 4000 - ROUNDING_MS);
   assert.equal((await connection.next()).alarm, true);
 });
 
 test("a longer waiting time is respected, and a shorter one is not possible", async (t) => {
-  for (const [waitS, least] of [[360, 1150], [1, 550]]) {
+  for (const [waitS, least] of [[360, 2 * SILENT_MS - ROUNDING_MS], [1, SILENT_MS - ROUNDING_MS]]) {
     const { google, introducer } = await start(t);
     const phone = newDevice();
     const atHome = await server(introducer);
@@ -187,7 +193,7 @@ test("an alarm that is too old is not sent", async (t) => {
   const atHome = await server(introducer);
   await atHome.list(phone);
   await atHome.watch([[phone, sealed()]], { keptS: 0.2 });
-  await wait(1200);
+  await wait(SILENT_MS + 1200);
   assert.deepEqual(google.arrived, []);
   // Home hears of the silence, and that nobody was told
   const { rounds } = await (await server(introducer)).next("silence");
@@ -202,7 +208,8 @@ test("a problem at Google is tried again, and a dead address is not", async (t) 
   await atHome.list(phone);
   await atHome.watch([[phone, sealed()]]);
   assert.ok(await until(() => google.arrived.length === 3));
-  assert.ok(google.arrived[2].at - google.arrived[0].at < 1000);
+  // Long before the next round
+  assert.ok(google.arrived[2].at - google.arrived[0].at < REPEATED_MS - 1000);
 
   const next = await server(introducer);
   assert.equal((await next.next("silence")).rounds, 1);
@@ -210,7 +217,7 @@ test("a problem at Google is tried again, and a dead address is not", async (t) 
   google.answers = [410];
   assert.equal(await next.watch([[phone, sealed()]]), 1);
   assert.ok(await until(() => google.arrived.length === 1));
-  await wait(2400);
+  await wait(REPEATED_MS + 1000);
   assert.equal(google.arrived.length, 1);
   assert.equal(await (await server(introducer)).watch([]), 0);
 });
@@ -242,7 +249,7 @@ test("the alarm survives a restart of the introducer and nobody can confirm it t
   await connection.next();
   connection.send('{"type":"alarm_shown"}');
   await introducer.unsafeEvictDurableObject("introducer", "Introducer", { name: "home", webSockets: "hibernate" });
-  assert.ok(await until(() => google.arrived.length === 2, 4000));
+  assert.ok(await until(() => google.arrived.length === 2));
 });
 
 test("a device that gets no alarm cannot confirm it", async (t) => {
@@ -253,7 +260,7 @@ test("a device that gets no alarm cannot confirm it", async (t) => {
   await atHome.watch([[phone, sealed()]]);
   assert.ok(await until(() => google.arrived.length === 1));
   (await come(introducer, computer)).send('{"type":"alarm_shown"}');
-  assert.ok(await until(() => google.arrived.length === 2, 4000));
+  assert.ok(await until(() => google.arrived.length === 2));
 });
 
 test("a home that says goodbye causes no alarm", async (t) => {

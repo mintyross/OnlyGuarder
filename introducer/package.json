@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "setup": "node setup.js",
-    "test": "node --test --test-timeout=15000 test/*.test.js",
+    "test": "node --test --test-timeout=60000 test/*.test.js",
+    "test:ci": "node --test --test-timeout=60000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/annotate.js --test-reporter-destination=stdout test/*.test.js",
     "check": "wrangler deploy --dry-run"
   },
   "devDependencies": {

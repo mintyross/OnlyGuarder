@@ -389,7 +389,7 @@ def test_a_silent_home_sets_off_the_alarm_and_comes_back(start, quick, run_intro
 
         # Home that says goodbye is not silent
         assert client.delete("/admin/outside").json()["alarm_stays"] is False
-        time.sleep(2)
+        time.sleep(4)
         assert len(sent()) == 2
 
 

@@ -131,18 +131,16 @@ test("a device cannot speak for home", async (t) => {
 
   // Home is silent from here on, although the device claims the opposite
   const number = newNumber();
-  let silentHome = false;
-  atHome.closed.then((code) => { silentHome = code; });
   for (let turn = 0; turn < 10; turn += 1) {
     connection.send('{"type":"alive"}');
     connection.send(JSON.stringify({ type: "devices", devices: [asListed(phone), asListed(stranger)] }));
     connection.send(JSON.stringify({ type: "open_pairing", number, seconds: 60 }));
-    await wait(100);
+    await wait(250);
   }
   const news = await connection.next();
   assert.deepEqual([news.type, news.silent], ["home", true]);
-  assert.ok(Date.now() - news.since >= 600);
-  assert.equal(silentHome, 4001);
+  assert.ok(Date.now() - news.since >= 1800);
+  assert.equal(await atHome.closed, 4001);
   assert.deepEqual(await refusal(await come(introducer, stranger)), { error: "unknown" });
   assert.deepEqual(await refusal(await join(introducer, number)), { error: "code unknown" });
 

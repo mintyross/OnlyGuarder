@@ -103,17 +103,17 @@ test("a silent connection is closed, and one with signs of life is not", async (
   let ended = false;
   connection.closed.then(() => { ended = true; });
   // More than twice the time that counts as silence
-  let usage;
+  let usage, last;
   for (let turn = 0; turn < 15; turn += 1) {
+    last = Date.now();
     usage = await alive(connection);
-    await wait(100);
+    await wait(250);
   }
   assert.equal(ended, false);
   assert.ok(usage.checks >= 5, `${usage.checks} checks`);
 
-  const silentSince = Date.now();
   assert.equal(await connection.closed, 4001);
-  assert.ok(Date.now() - silentSince >= 400);
+  assert.ok(Date.now() - last >= 1750, `${Date.now() - last} ms`);
 
   // Checks continue without a connection, and home can come back
   await wait(300);

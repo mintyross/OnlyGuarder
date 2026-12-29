@@ -1,3 +1,15 @@
+## 2026-12-29, CI names its failed tests, and the timed tests of the introducer have more room (this commit, after 884104d)
+
+Before: CI failed for 884104d in the job `introducer`, in `npm test`. The jobs server, guard and viewer-app passed. Which test failed is not known, because the log needs a login. The code of the introducer was the same as in 1930706, where CI had passed, so a test that depends on the speed of the computer is the likely cause, but this is not proven.
+Done, CI: a failed test of the introducer or of the server becomes an annotation of GitHub with its name and reason, which can be read without a login (`introducer/test/annotate.js`, `npm run test:ci`, and `pytest_terminal_summary` in `conftest.py`).
+Done, tests: in `introducer/test/fast.js` silence takes 1.8 seconds instead of 0.6, and the times of the alarm are 100 times shorter instead of 300. The tests in `alarms.test.js`, `connection.test.js`, `devices.test.js` and `test_outside_engine.py` follow this, and a wait for something that must happen may take 20 seconds. The program did not change, so the introducer needs no new setup.
+Verified: the introducer tests passed six times at the same time on Windows (55 each). Five faults made on purpose in copies were all found: an alarm that comes too early, a connection that is closed too early, a confirmation that is ignored, an alarm that is not repeated, and a goodbye that is ignored. `test_outside_engine.py` 9 passed, `test_packages.py` 6 passed on Windows and on Linux. A failure made on purpose was named in both test suites, but only locally.
+Note: `test_packages.py` fails on Windows while the introducer tests run beside it, because they make and delete folders in the same temporary folder. CI runs them in separate jobs.
+Pending, owner: *Update* on the home server, which runs only the server tests, and then a look at *Setup guide*. The rest is as in the entries below.
+Next step: after *Update*, part D of the plan.
+
+---
+
 ## 2026-12-29, tests that stop their connections, so that Update goes through (this commit, after 1930706)
 
 Reported by the owner: *Update* to 1930706 stopped at the tests, in `test_a_false_certificate_is_refused_and_explained`. Nothing was changed, and the home server still runs 55f41e9. CI had passed for 1930706 in all four jobs.

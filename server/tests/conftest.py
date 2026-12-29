@@ -43,6 +43,20 @@ def no_connection_outlives_its_test(monkeypatch):
         assert connection.thread is None or not connection.thread.is_alive()
 
 
+def pytest_terminal_summary(terminalreporter):
+    """Names every failed test as an annotation of GitHub, because the log there can be read only after a login."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for report in terminalreporter.stats.get("failed", []) + terminalreporter.stats.get("error", []):
+        crash = getattr(report.longrepr, "reprcrash", None)
+        reason = (crash.message if crash else str(report.longrepr))[:1000]
+        for char, code in (("%", "%25"), ("\r", "%0D"), ("\n", "%0A")):
+            reason = reason.replace(char, code)
+        file, _, name = report.nodeid.partition("::")
+        title = name.replace("%", "%25").replace(":", "%3A").replace(",", "%2C")
+        terminalreporter.write_line(f"::error file=server/{file},title={title}::{reason}")
+
+
 def pytest_runtest_setup(item):
     """
     The updater runs the tests before it installs new packages, so a test marked with needs_package is
