@@ -4623,7 +4623,7 @@ function renderSettings(section) {
       "Only one camera can be the general view of a room. Disabled until a room is chosen.",
       Boolean(current.general_view),
       async (next) => {
-        await api("PUT", `${path}/setup`, {
+        await apiWithCheck("PUT", `${path}/setup`, {
           label: current.label || "",
           room_id: current.room_id,
           general_view: next,
@@ -4649,7 +4649,7 @@ function renderSettings(section) {
       const generalView = roomId === null ? false : Boolean(current.general_view);
       await settingsWithBusy(room, async () => {
         try {
-          await api("PUT", `${path}/setup`, { label: current.label || "", room_id: roomId, general_view: generalView });
+          await apiWithCheck("PUT", `${path}/setup`, { label: current.label || "", room_id: roomId, general_view: generalView });
           current.room_id = roomId;
           current.room_name = roomId === null ? null : rooms.find((r) => r.id === roomId).name;
           current.general_view = generalView;
@@ -4658,6 +4658,7 @@ function renderSettings(section) {
           say("Saved.", true);
         } catch (error) {
           room.value = current.room_id === null ? "" : String(current.room_id);
+          syncGeneral();
           say(error.message);
         }
       });
@@ -4687,7 +4688,7 @@ function renderSettings(section) {
               return;
             }
             try {
-              await api("PUT", `${path}/setup`, {
+              await apiWithCheck("PUT", `${path}/setup`, {
                 label,
                 room_id: current.room_id,
                 general_view: general.input.checked,

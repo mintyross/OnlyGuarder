@@ -103,6 +103,64 @@ def test_ordinary_changes_need_no_check_and_leave_no_message(home):
     assert titles(home) == []
 
 
+def rooms_with_a_viewer(client):
+    """A kitchen that one viewer sees, a garden whose group is empty, and an attic whose group has only an admin."""
+    kitchen, garden, attic = (client.post("/admin/rooms", json={"name": name}).json()["id"] for name in ("Kitchen", "Garden", "Attic"))
+    viewer = client.post("/admin/users", json={"username": "anna", "password": ADMIN}).json()["id"]
+    [(admin,)] = query(client, "SELECT id FROM users WHERE username = 'admin'")
+    for name, room, users in (("Family", kitchen, [viewer]), ("Nobody", garden, []), ("Admins", attic, [admin])):
+        group = client.post("/admin/groups", json={"name": name}).json()["id"]
+        client.put(f"/admin/groups/{group}", json={"name": name, "room_ids": [room], "user_ids": users})
+    query(client, "DELETE FROM notifications")
+    client.pushed.clear()
+    return kitchen, garden, attic
+
+
+def test_a_camera_is_shown_to_viewers_only_after_a_check_and_with_a_message(home):
+    kitchen, garden, attic = rooms_with_a_viewer(home)
+    setup = "/admin/guards/guard-1/setup"
+    query(home, "UPDATE sessions SET verified_at = 1")
+    # Nobody new sees the camera in these rooms
+    for room in (garden, attic, None):
+        assert home.put(setup, json={"label": "Gate", "room_id": room}).status_code == 200
+    assert home.put(setup, json={"label": "Renamed", "room_id": kitchen, "general_view": True}).status_code == 428
+    assert query(home, "SELECT label, room_id, general_view FROM devices") == [("Gate", None, 0)]
+    assert titles(home) == []
+    home.post("/me/check", json={"password": ADMIN})
+    assert home.put(setup, json={"label": "Renamed", "room_id": kitchen}).status_code == 200
+    # The message uses the name that the admins know
+    text = "Gate is now in the room Kitchen. Accounts that can see it: anna. Done by admin."
+    assert query(home, "SELECT kind, guard_id, title, message FROM notifications") == [("security", "", "Camera moved: Gate", text)]
+    assert home.pushed == [("Camera moved: Gate", text)]
+    query(home, "UPDATE sessions SET verified_at = 1")
+    # It stays in the room, and then leaves it
+    assert home.put(setup, json={"label": "Gate", "room_id": kitchen, "general_view": True}).status_code == 200
+    assert home.put(setup, json={"label": "Gate", "room_id": None}).status_code == 200
+    assert len(titles(home)) == 1
+
+
+def test_an_unknown_camera_or_room_is_named_before_the_check(home):
+    kitchen, _, _ = rooms_with_a_viewer(home)
+    query(home, "UPDATE sessions SET verified_at = 1")
+    assert home.put("/admin/guards/guard-9/setup", json={"room_id": kitchen}).status_code == 404
+    assert home.put("/admin/guards/guard-1/setup", json={"room_id": 999}).status_code == 422
+
+
+def test_a_phone_that_moves_itself_to_viewers_is_reported(home):
+    kitchen, garden, _ = rooms_with_a_viewer(home)
+
+    def move(**body):
+        return home.put("/guards/guard-1/setup", json=body, headers={"X-Guard-Token": "token-1"}).status_code
+
+    assert move(label="Sink", room_id=garden) == 200
+    assert titles(home) == []
+    assert move(label="Sink", room_id=kitchen) == 200
+    assert move(label="Tap", room_id=kitchen) == move(label="Tap") == 200
+    [(guard, title, message)] = query(home, "SELECT guard_id, title, message FROM notifications")
+    assert (guard, title) == ("", "Camera moved: Sink")
+    assert message.endswith("Accounts that can see it: anna. The room was chosen on the phone itself.")
+
+
 def test_home_and_away_need_no_check_but_are_recorded(home):
     query(home, "UPDATE sessions SET verified_at = 1")
     for mode in ("away", "home", "home", "away"):

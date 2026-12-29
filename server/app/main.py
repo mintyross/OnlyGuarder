@@ -2335,8 +2335,22 @@ def create_app(
             )
         return {"removed": room_id}
 
+    def viewers_of_room(db: sqlite3.Connection, room_id: Optional[int]) -> list[str]:
+        """The accounts that see this room through a group. Admins see every room and are left out."""
+        rows = db.execute(
+            "SELECT DISTINCT u.username FROM viewer_group_rooms gr "
+            "JOIN viewer_group_members gm ON gm.group_id = gr.group_id JOIN users u ON u.id = gm.user_id "
+            "WHERE gr.room_id = ? AND u.is_admin = 0 ORDER BY u.username COLLATE NOCASE",
+            (room_id,),
+        ).fetchall()
+        return [row[0] for row in rows]
+
+    def describe_move(db: sqlite3.Connection, name: str, room_id: int, viewers: list[str]) -> tuple[str, str]:
+        room = db.execute("SELECT name FROM rooms WHERE id = ?", (room_id,)).fetchone()[0]
+        return f"Camera moved: {name}", f"{name} is now in the room {room}. Accounts that can see it: {', '.join(viewers)}."
+
     @app.put("/admin/guards/{guard_id}/setup", dependencies=[Depends(require_admin)])
-    def camera_setup(guard_id: str, body: CameraSetup):
+    def camera_setup(guard_id: str, body: CameraSetup, admin: dict = Depends(require_admin)):
         validate_guard_id(guard_id)
         label = body.label.strip()
         if body.general_view and body.room_id is None:
@@ -2345,18 +2359,26 @@ def create_app(
             if body.room_id is not None:
                 if db.execute("SELECT 1 FROM rooms WHERE id = ?", (body.room_id,)).fetchone() is None:
                     raise HTTPException(status_code=422, detail="unknown room")
-            cursor = db.execute(
+            current = db.execute("SELECT label, room_id FROM devices WHERE guard_id = ?", (guard_id,)).fetchone()
+            if current is None:
+                raise HTTPException(status_code=404, detail="unknown guard")
+            # A move into a room that viewers see shows them this camera and all its footage
+            viewers = viewers_of_room(db, body.room_id) if current[1] != body.room_id else []
+            if viewers:
+                require_recent_check(admin)
+            db.execute(
                 "UPDATE devices SET label = ?, room_id = ?, general_view = ? WHERE guard_id = ?",
                 (label, body.room_id, int(body.general_view), guard_id),
             )
-            if cursor.rowcount == 0:
-                raise HTTPException(status_code=404, detail="unknown guard")
+            move = describe_move(db, current[0] or label or guard_id, body.room_id, viewers) if viewers else None
             if body.general_view:
                 # Only one general view per room, so the room card always has one camera to show
                 db.execute(
                     "UPDATE devices SET general_view = 0 WHERE room_id = ? AND guard_id != ?",
                     (body.room_id, guard_id),
                 )
+        if move:
+            record_change(admin, *move)
         return {
             "guard_id": guard_id,
             "label": label,
@@ -3034,6 +3056,11 @@ def create_app(
                 "WHERE guard_id = ?",
                 (label, room_id, int(room_changed), guard_id),
             )
+            viewers = viewers_of_room(db, room_id) if room_changed else []
+            move = describe_move(db, current[0] or label or guard_id, room_id, viewers) if viewers else None
+        if move:
+            # The phone has no account that could be checked, so the admins are only told
+            record_notification("security", "", None, move[0], f"{move[1]} The room was chosen on the phone itself.")
         return {"label": label, "room_id": room_id}
 
     @app.put("/guards/{guard_id}/sensitivity")
