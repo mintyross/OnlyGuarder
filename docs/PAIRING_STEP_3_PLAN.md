@@ -1,6 +1,6 @@
 # Plan for step 3: the Viewer app for phones, and pairing
 
-Status: written on 2026-12-29 against commit `50f2053` and **approved by the owner the same day**. Part A is published as Guard 0.1.9. Part B is done and showed that the viewer works inside an app, see `experiments/viewer-app-test/RESULT.md`. Part C is published as Viewer 0.1.0 and works at home on the Poco. This version replaces the two from 2026-12-28. It details step 3 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
+Status: written on 2026-12-29 against commit `50f2053` and **approved by the owner the same day**. Part A is published as Guard 0.1.9. Part B is done and showed that the viewer works inside an app, see `experiments/viewer-app-test/RESULT.md`. Part C is published as Viewer 0.1.0 and works at home on the Poco. Part D is built and tested on a computer, and reaches Cloudflare with the setup in part G. This version replaces the two from 2026-12-28. It details step 3 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
 
 ## The plan in short
 
@@ -175,7 +175,7 @@ In *My security*, below the remembered devices, there is *Paired devices* with *
 
 Everybody can open the web page, and it says only *This device is not paired*. Everybody can also download the app, because the project is public. **The app contains no address and no secret of your home**, and it shows nothing of your home before you log in. Wrong numbers and signatures are refused without writing a row.
 
-**There is one new weakness.** To check a device, the introducer's stored part must wake up, and this uses its daily allowance. Someone who knows the address could use it up and so stop the offline alarm until midnight UTC. Three things reduce this: requests of the wrong form are refused earlier, Cloudflare's rate limit allows only a few tries a minute, and the address has a random part. Cloudflare calls its limit approximate, so it is a brake and not a wall. Whether the free plan includes it must be checked first.
+**There is one new weakness.** To check a device, the introducer's stored part must wake up, and this uses its daily allowance. Someone who knows the address could use it up and so stop the offline alarm until midnight UTC. Three things reduce this: requests of the wrong form are refused earlier, Cloudflare's rate limit allows only a few tries a minute, and the address has a random part. Cloudflare calls its limit approximate, so it is a brake and not a wall. Cloudflare's pages do not say whether the free plan includes it (checked 2026-12-29), so the setup in part G will show it. The introducer also works without it.
 
 ## 11. Order of work
 

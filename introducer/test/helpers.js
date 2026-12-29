@@ -1,10 +1,10 @@
 // Runs the introducer in Cloudflare's own engine on this computer. Nothing here reaches the internet.
 import { once } from "node:events";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { request } from "node:http";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
-import { signedText, SIGNATURE_HEADER, TIME_HEADER } from "../src/proof.js";
+import { deviceText, signedText, SIGNATURE_HEADER, TIME_HEADER } from "../src/proof.js";
 
 const UPGRADE = {
   Connection: "Upgrade",
@@ -21,15 +21,16 @@ export function newKey() {
   return { privateKey, publicKey: point.toString("base64url") };
 }
 
-export async function startIntroducer(t, publicKey, { entry = "src/index.js", folder, port } = {}) {
+export async function startIntroducer(t, publicKey, { entry = "src/index.js", folder, port, limits } = {}) {
   const introducer = new Miniflare(convertV4MiniflareOptions({
     name: "introducer",
     modulesRoot: ROOT,
     // The first one is the program itself
-    modules: [...new Set([entry, "src/index.js", "src/proof.js"])].map((path) => ({ type: "ESModule", path: `${ROOT}${path}` })),
+    modules: [...new Set([entry, "src/index.js", "src/device.js", "src/proof.js"])].map((path) => ({ type: "ESModule", path: `${ROOT}${path}` })),
     compatibilityDate: "2026-12-17",
     bindings: publicKey === undefined ? {} : { SERVER_PUBLIC_KEY: publicKey },
     durableObjects: { INTRODUCER: { className: "Introducer", useSQLite: true } },
+    ratelimits: limits,
     resourcePersistencePath: folder,
     port,
     // Otherwise it asks Cloudflare for an example of a visitor's details
@@ -46,6 +47,17 @@ export function proof(introducer, privateKey, { time = Date.now(), host = introd
   return { [TIME_HEADER]: String(time), [SIGNATURE_HEADER]: signature.toString("base64url") };
 }
 
+// A phone or computer with its own key, as the home server knows it
+export function newDevice() {
+  return { ...newKey(), id: randomBytes(16).toString("base64url") };
+}
+
+export function devicePath(introducer, { id, privateKey }, { time = Date.now(), host = introducer.host, signedId = id } = {}) {
+  const text = Buffer.from(deviceText(host, signedId, time));
+  const signature = sign("sha256", text, { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url");
+  return `/device?${new URLSearchParams({ id, time, signature })}`;
+}
+
 // Asks for a connection, or for a page, and returns the refusal
 export async function knock(introducer, headers = {}, path = "/server", upgrade = true) {
   const asked = request(`http://${introducer.host}${path}`, {
@@ -60,12 +72,12 @@ export async function knock(introducer, headers = {}, path = "/server", upgrade 
 }
 
 // Opens a connection and returns it with its messages, in order, and the promise of its end
-export async function connect(introducer, headers) {
-  const socket = new WebSocket(`ws://${introducer.host}/server`, { headers });
+export async function connect(introducer, headers, path = "/server") {
+  const socket = new WebSocket(`ws://${introducer.host}${path}`, { headers });
   const received = [];
   const waiting = [];
   socket.addEventListener("message", ({ data }) => {
-    const message = JSON.parse(data);
+    const message = data === "pong" ? data : JSON.parse(data);
     waiting.length ? waiting.shift()(message) : received.push(message);
   });
   const closed = new Promise((resolve) => socket.addEventListener("close", ({ code }) => resolve(code)));
@@ -76,6 +88,7 @@ export async function connect(introducer, headers) {
   return {
     closed,
     send: (message) => socket.send(message),
+    close: () => socket.close(),
     next: () => (received.length ? Promise.resolve(received.shift()) : new Promise((resolve) => waiting.push(resolve))),
   };
 }
