@@ -38,7 +38,8 @@
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
-            <intent-filter>
+            <!-- Android tells the apps about a restart one after another. Without a priority, that can take minutes -->
+            <intent-filter android:priority="999">
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>

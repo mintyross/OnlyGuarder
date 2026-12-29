@@ -246,7 +246,7 @@ Where the phone sits decides what it sees, so choose the spot before you pair it
 - Plug the phone in and keep it plugged in. It records all the time.
 - Turn off battery optimization for OnlyGuarder if your phone has it. Phones made by Xiaomi, Poco and some other brands stop background apps unless you allow them to run in the background.
 - Allow OnlyGuarder to start automatically after a reboot, where your phone has that setting.
-- On Android 11 or newer, open **Device** in the Guard app after pairing, and tap **Open the Android setting** under *After a restart*. Allow **Display over other apps** for OnlyGuarder. Android blocks the camera after a restart until the app is open, and with this permission the app opens itself. Restart the phone once to check that it records again. On Xiaomi and Poco phones, also allow **Display pop-up windows while running in the background** and **Show on Lock screen**, if they are listed.
+- After pairing, open **Device** in the Guard app. If *After a restart* lists settings, tap each one and allow it for OnlyGuarder. Newer Android versions block the camera after a restart until the app is open, and with these settings the app opens itself. Xiaomi, Redmi and Poco phones need three: **Autostart**, **Display over other apps** and **Display pop-up windows while running in the background**. Then restart the phone once, unlock it, and check that the app opens by itself and records again. Give it a few minutes, because Android tells the apps about a restart one after another.
 
 ### 2.4 Pair the phone
 
@@ -410,7 +410,7 @@ Turn off battery optimization for OnlyGuarder, and allow it to start automatical
 <details>
 <summary><b>The phone does not record after a restart</b></summary>
 
-Open the Guard app once. It then records again. To let the app do this itself, allow **Display over other apps**, as part 2.3 describes. Without that permission, the phone shows the notification *OnlyGuarder is not recording*, and a tap on it is enough.
+Open the Guard app once. It then records again. To let the app do this itself, allow the settings that the app lists under **Device**, *After a restart*. Without **Display over other apps**, most phones show the notification *OnlyGuarder is not recording*, and a tap on it is enough. Without **Autostart**, a Xiaomi, Redmi or Poco phone does not start the app at all and shows nothing. If the phone has a PIN, the app can start only after you unlock the phone once.
 
 </details>
 

@@ -115,6 +115,7 @@ class GuardService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
+            RecordingRestart.postponeAlarm(this@GuardService)
             applyRecordingState()
             checkCamera()
             var nextTickMs = TICK_MS
@@ -189,6 +190,7 @@ class GuardService : Service() {
             return START_NOT_STICKY
         }
 
+        if (intent != null) isStartedByApp = true
         val config = GuardConfig.load(this)
         val running = recorder
         if (running != null) {
@@ -232,6 +234,7 @@ class GuardService : Service() {
     }
 
     private fun stopRecording() {
+        isStartedByApp = false
         workerHandler.removeCallbacks(tick)
         // Waits for the recorder, so its final motion event reaches the worker before the events are saved
         recorder?.snapshots = null
@@ -534,6 +537,10 @@ class GuardService : Service() {
         private const val SAVE_TIMEOUT_MS = 3_000L
         // The server needs an end after the start. The real end follows when the movement is over.
         private const val MOVEMENT_START_REPORT_MS = 1_000L
+
+        /** True while the service runs and was not only brought back by Android, which gives it no camera. */
+        @Volatile var isStartedByApp = false
+            private set
 
         /** Starts the service, using the call that matches the Android version. */
         fun start(context: Context) {

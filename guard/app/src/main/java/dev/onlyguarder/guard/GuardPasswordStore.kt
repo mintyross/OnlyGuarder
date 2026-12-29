@@ -43,6 +43,8 @@ object GuardPasswordStore {
     }
 
     fun verifyPassword(context: Context, password: String): Boolean {
+        // Some phones throw an error for an empty password
+        if (password.isEmpty()) return false
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val encodedSalt = prefs.getString(SALT_KEY, null) ?: return false
         val encodedHash = prefs.getString(HASH_KEY, null) ?: return false

@@ -1,11 +1,13 @@
 package dev.onlyguarder.guard
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -20,6 +22,10 @@ object RecordingRestart {
     private const val CHANNEL_ID = "restart"
     private const val NOTIFICATION_ID = 2
     private const val AFTER_RESTART = "after_restart"
+    private const val SILENT_MS = 120_000L
+
+    /** Sent to [BootReceiver] when the service gave no sign of life for a while. */
+    const val ACTION_SERVICE_SILENT = "dev.onlyguarder.guard.SERVICE_SILENT"
 
     /** True when the app has to be open before it may use the camera. */
     val needsOpenApp: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
@@ -42,6 +48,19 @@ object RecordingRestart {
         } catch (e: RuntimeException) {
             Log.w(TAG, "The app could not open itself", e)
         }
+    }
+
+    /**
+     * The running service calls this again and again, which moves an alarm further away each time. After a crash,
+     * Android can stop the service for good without a word. Then the alarm goes off and recording begins again.
+     */
+    fun postponeAlarm(context: Context) {
+        val silent = PendingIntent.getBroadcast(
+            context, 0, Intent(context, BootReceiver::class.java).setAction(ACTION_SERVICE_SILENT),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+            .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + SILENT_MS, silent)
     }
 
     fun askForTap(context: Context) {

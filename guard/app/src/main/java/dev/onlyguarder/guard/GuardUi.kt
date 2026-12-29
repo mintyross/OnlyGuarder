@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -112,8 +113,8 @@ data class GuardUiState(
     val cameraPermission: String = "Not available",
     val microphonePermission: String = "Not available",
     val serviceRunning: Boolean = false,
-    // Null on phones that need no permission to record again after a restart
-    val opensAfterRestart: Boolean? = null,
+    // Null on phones that need no setting to record again after a restart
+    val missingForRestart: List<RestartSetting>? = null,
     val previewFrameWidth: Int = 16,
     val previewFrameHeight: Int = 9,
     val updateStatus: GuardUiUpdateStatus = GuardUiUpdateStatus.IDLE,
@@ -133,7 +134,7 @@ data class GuardUiCallbacks(
     val onNavigate: (GuardUiScreen) -> Unit = {},
     val onPauseResume: () -> Unit = {},
     val onStopService: () -> Unit = {},
-    val onAllowRestart: () -> Unit = {},
+    val onOpenRestartSetting: (RestartSetting) -> Unit = {},
     val onAudioChanged: (Boolean) -> Unit = {},
     val onSensitivityChanged: (String) -> Unit = {},
     val onResolutionChanged: (String) -> Unit = {},
@@ -471,15 +472,19 @@ private fun DeviceScreen(state: GuardUiState, callbacks: GuardUiCallbacks) {
                 }
             }
         }
-        if (state.opensAfterRestart != null) {
+        if (state.missingForRestart != null) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("After a restart", style = MaterialTheme.typography.titleLarge)
-                    if (state.opensAfterRestart) {
+                    if (state.missingForRestart.isEmpty()) {
                         Text("When the phone restarts, OnlyGuarder opens itself and records again.")
                     } else {
-                        Text("When the phone restarts, Android blocks the camera until OnlyGuarder is open. Allow \"Display over other apps\", so the app can open itself. Without it, you must open the app after every restart.")
-                        Button(onClick = callbacks.onAllowRestart, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Open the Android setting") }
+                        Text("When the phone restarts, it records only after OnlyGuarder was opened. To let the app open itself, allow these settings for it:")
+                        state.missingForRestart.forEach { setting ->
+                            Button(onClick = { callbacks.onOpenRestartSetting(setting) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                                Text(setting.label, textAlign = TextAlign.Center)
+                            }
+                        }
                     }
                 }
             }

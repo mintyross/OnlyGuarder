@@ -3,7 +3,6 @@ package dev.onlyguarder.guard
 import android.Manifest
 import android.app.Activity
 import android.app.DownloadManager
-import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -223,14 +222,6 @@ class MainActivity : ComponentActivity() {
 
     private fun mayRecord(): Boolean = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         .all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
-
-    private fun openRestartSetting() {
-        try {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        } catch (_: ActivityNotFoundException) {
-            showMessage("This phone has no such setting. Open the app after every restart.")
-        }
-    }
 
     override fun onResume() {
         super.onResume()
@@ -981,7 +972,7 @@ class MainActivity : ComponentActivity() {
             cameraPermission = if (cameraPermission) "Allowed" else "Not allowed",
             microphonePermission = if (microphonePermission) "Allowed" else "Not allowed",
             serviceRunning = binder != null && GuardConfig.isServiceEnabled(this),
-            opensAfterRestart = if (RecordingRestart.needsOpenApp) RecordingRestart.canOpenItself(this) else null,
+            missingForRestart = RestartSettings.missing(this),
             previewFrameWidth = previewFrame.width,
             previewFrameHeight = previewFrame.height,
             updateStatus = updateStatus,
@@ -1008,7 +999,7 @@ class MainActivity : ComponentActivity() {
         },
         onPauseResume = { onPrimaryGuardAction() },
         onStopService = { onStopServiceConfirmed() },
-        onAllowRestart = { openRestartSetting() },
+        onOpenRestartSetting = { RestartSettings.open(this, it) },
         onAudioChanged = { onAudioToggled(it) },
         onSensitivityChanged = { label -> MotionSensitivity.values().firstOrNull { it.label() == label }?.let(::onSensitivityPressed) },
         onResolutionChanged = { label -> VideoResolution.values().firstOrNull { it.label == label }?.let(::onResolutionPressed) },
@@ -1084,7 +1075,8 @@ class MainActivity : ComponentActivity() {
         lockInput = ""
         renderCompose()
         Thread {
-            val valid = GuardPasswordStore.verifyPassword(this, password)
+            // Whatever is typed on the locked screen, it must never end the app, because recording would end with it
+            val valid = runCatching { GuardPasswordStore.verifyPassword(this, password) }.getOrDefault(false)
             runOnUiThread {
                 if (valid) {
                     if (!lifecyclePaused) {
