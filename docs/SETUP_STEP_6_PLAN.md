@@ -1,6 +1,6 @@
 # Plan for step 6: the button, the setup guide and the 30-day chart
 
-Status: written on 2026-12-29 against commit `55f41e9`. **Approved by the owner on 2026-12-29 with all five recommendations of section 9. Release 1 (parts A to C) is built, release 2 is not.** Changed the same day after the owner asked for as few steps as possible. It details step 6 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. It replaces sections 1 to 8 of `INTRODUCER_BUTTON_PLAN.md`, which stays as the record of the trial. Section 2 lists what changed.
+Status: written on 2026-12-29 against commit `55f41e9`. **Approved by the owner on 2026-12-29 with all five recommendations of section 9. Release 1 (parts A to C) is built and installed. Of release 2, part D is built, and the separation held in CI.** Changed the same day after the owner asked for as few steps as possible. It details step 6 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. It replaces sections 1 to 8 of `INTRODUCER_BUTTON_PLAN.md`, which stays as the record of the trial. Section 2 lists what changed.
 
 ## The plan in short
 
@@ -96,7 +96,7 @@ It should also not reach other devices at home. systemd can block private addres
 
 ### How the server and the service talk
 
-The server may run one more exact `sudo` command, which starts this service and takes no text. It writes the one-time code into a file, and systemd hands only that file to the service.
+The server may run one more exact `sudo` command, which starts this service and takes no text. It writes the one-time code into a file, and systemd hands only that file to the service. systemd reads it as root, so the file is in a folder that only root can change. Otherwise the server could put a link to any other file in its place.
 
 The service uses `/outside/begin` and `/outside/finish`, like the setup from a computer, and one new address, `/outside/progress`. That one answers only on the server itself and only to the running setup.
 
@@ -216,7 +216,7 @@ Whoever controls the Cloudflare account can still do what `PAIRING_AND_OFFLINE_A
 
 ## 11. Not proven yet
 
-The trial of 2026-12-28 ran as a normal user from a temporary folder. The real tools have not run inside the separate service. The block of private addresses has not been tried. The page for the name of a new Cloudflare account cannot be tried with the present account, which already has one. What Cloudflare's approval page lists was not written down in the trial, so part G records it.
+The trial of 2026-12-28 ran as a normal user from a temporary folder. In CI, the real tools were installed and built the introducer inside the separate service, and private addresses were blocked. A login and an upload from there, and the block on the real network at home, have not been tried. The page for the name of a new Cloudflare account cannot be tried with the present account, which already has one. What Cloudflare's approval page lists was not written down in the trial, so part G records it.
 
 How Wrangler behaves without a terminal was read in the code of version 4.177.0 and not tried. The facts about systemd come from the manual of version 257 on the home server.
 

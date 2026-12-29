@@ -13,12 +13,13 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 - `server/`: FastAPI and SQLite on the home server. `server/app/main.py` holds the API, `server/app/admin.html` the admin panel, `server/install.sh` and `server/update.sh` the installer and updater (it runs as root and works only in `/var/lib/onlyguarder-update`, never in the data folder), `server/tests/` the tests.
 - `viewer/index.html`: the viewer, one vanilla JavaScript page.
 - `introducer/`: the Cloudflare Worker that the home server connects to. `introducer/setup.js` puts it into the owner's Cloudflare account, and `introducer/test/` holds the tests. `introducer/page/` is the web page that pairs computers. A change in `introducer/src` or `introducer/page` needs a new run of the setup.
+- The separate service for the setup of the introducer from the viewer: `server/introducer-service.sh` registers it, but only once `introducer/service.sh` exists. `server/tests/separation/prove.py` proves in CI that it cannot reach the footage. It changes the whole system, so never run it on the home server or on a computer that is kept.
 - The rules of pairing exist three times: `server/app/pairing.py`, `introducer/page/pairing.js` and `Pairing.kt`. All three are tested with `server/tests/pairing_example.json`.
 - The offline alarm: `server/app/offline_alarm.py` seals it in advance, and `introducer/src/alarms.js`, which describes the messages, sends it when home is silent.
 - The messages of the alerts exist twice: `server/app/alerts.py`, which describes them, and `AlertMessages.kt`. Both are tested with `server/tests/alert_example.json`.
 - The setup guide in the viewer: `server/app/guide.py` reads the state of every step and sends a newly paired phone its two tests. The words are in `viewer/index.html`.
 - `docs/SETUP.md`: the beginner setup guide. `docs/HANDOFF.md`: handoff log.
-- `.github/workflows/`: `ci.yml` runs the tests of the server and the introducer and builds both apps; `guard-release.yml` publishes the Guard for tags `vX.Y.Z`, and `viewer-release.yml` the Viewer app for tags `app-vX.Y.Z`.
+- `.github/workflows/`: `ci.yml` runs the tests of the server and the introducer, proves the separation and builds both apps; `guard-release.yml` publishes the Guard for tags `vX.Y.Z`, and `viewer-release.yml` the Viewer app for tags `app-vX.Y.Z`.
 - `README.md` and `LICENSE`: the public front page. Do not change the README without the owner's confirmation.
 
 ## Commands

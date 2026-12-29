@@ -1,3 +1,18 @@
+## 2026-12-29, part D: the separate service, and the proof that it cannot reach the footage (this commit, on the branch `part-d-separate-service`)
+
+Before: 195a94a passed CI in all four jobs, and the owner installed it with *Update*. The home server has the updater folder that only root can change.
+Done, service: `server/introducer-service.sh` registers `onlyguarder-introducer.service` and one sudo rule, checks both, and removes both when anything is wrong. The installer and the updater call it. **It registers nothing until `introducer/service.sh` exists,** which is part E, so an *Update* changes nothing yet. The installer now gives all installed files to root.
+Done, code file: systemd reads the one-time code as root, so the server must not be able to put a link in its place. The file is in `/var/lib/onlyguarder-introducer`, which only root can change, and the server can only write into it.
+Done, proof: `server/tests/separation/prove.py` installs a whole home with the real installer, and `probe.py` tries to break out of the service. The same tries run as root outside, where they must work. CI runs it as the job `separation` on Debian 13 with systemd 257, like the home server, and on Ubuntu with systemd 259. It must never run on a machine that is kept.
+Done, tests: in `test_outside_engine.py`, the test phone could use a pairing code before the introducer knew it, and CI failed by chance. Shown with a delay made on purpose, and repaired. The failure of 884104d was in `npm test`, so this is not its cause, which is still unknown.
+Verified in CI for 1ae49f8, all jobs passed: 141 checks held on each system. No access to the footage, the database, the code file, the server's programs, disks, root, or a private address. Nothing is left after a normal end, an error, a kill and the time limit. Cloudflare's real tool was installed without install scripts and built the introducer inside the service, with 304 MB of disk and, on Ubuntu, 557 MB of memory of the allowed 1536.
+Not verified: the service on the home server itself, where only the text of the unit was checked, without installing it. A login and an upload to Cloudflare inside the service. Other devices at home with a public IPv6 address are not blocked. Debian runs in a container in CI, where `mount --make-rshared /` is needed, because otherwise the service gets no code. The home server is not in a container, and its mounts are shared.
+For part E: the last command, `service.sh logout`, does not get the one-time code. It finds the login in `/run` and the tools in `/var/tmp`. After a change of the name server at home, the service needs a new *Update*, because the allowed name servers are written into it.
+Pending, owner: whether the branch goes to main.
+Next step: part E of the plan, the program that runs in the service.
+
+---
+
 ## 2026-12-29, CI names its failed tests, and the timed tests of the introducer have more room (this commit, after 884104d)
 
 Before: CI failed for 884104d in the job `introducer`, in `npm test`. The jobs server, guard and viewer-app passed. Which test failed is not known, because the log needs a login. The code of the introducer was the same as in 1930706, where CI had passed, so a test that depends on the speed of the computer is the likely cause, but this is not proven.
