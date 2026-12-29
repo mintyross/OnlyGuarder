@@ -60,6 +60,29 @@ jobs:
           ONLYGUARDER_REQUIRE_PACKAGES: "1"
           ONLYGUARDER_REQUIRE_INTRODUCER: "1"
 
+  # The setup of the introducer from the viewer runs programs from the internet at home. This proves with the real
+  # installer and systemd that they cannot reach the footage, here and on the Debian of a home server
+  separation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: sudo cp -rL "$(dirname "$(dirname "$(command -v node)")")" /opt/node-for-the-proof
+      - run: docker build -t home server/tests/separation
+      - name: Prove it on Debian
+        run: |
+          docker run -d --name home --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+            -v /opt/node-for-the-proof:/opt/node-for-the-proof:ro home
+          docker cp . home:/root/clone
+          docker exec home chown -R root:root /root/clone
+          docker exec home bash -c 'for i in $(seq 60); do systemctl is-system-running 2>&1 | grep -qE "running|degraded" && exit; sleep 1; done; exit 1'
+          docker exec -e ONLYGUARDER_THROWAWAY_MACHINE=yes home python3 -u /root/clone/server/tests/separation/prove.py
+      - name: Prove it on Ubuntu
+        if: always()
+        run: sudo ONLYGUARDER_THROWAWAY_MACHINE=yes python3 -u server/tests/separation/prove.py
+
   guard:
     runs-on: ubuntu-latest
     defaults:

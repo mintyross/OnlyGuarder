@@ -74,12 +74,14 @@ install -d -m 755 -o root -g root "$UPDATE_DIR"
 echo "Footage and settings will be kept in $DATA_DIR"
 
 step 4 "Copying the server to $INSTALL_DIR"
+# Root runs some of these files, so they must not stay with the user who made the clone
+umask 022
 install -d -m 755 "$INSTALL_DIR"
 rm -rf "$INSTALL_DIR/server" "$INSTALL_DIR/viewer" "$INSTALL_DIR/introducer"
 tar -C "$REPO_ROOT" \
     --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' --exclude='tests' --exclude='data' \
     --exclude='node_modules' --exclude='.wrangler' --exclude='introducer/test' \
-    -cf - server viewer introducer | tar -C "$INSTALL_DIR" -xf -
+    -cf - server viewer introducer | tar -C "$INSTALL_DIR" --no-same-owner --no-same-permissions -xf -
 chmod 755 "$INSTALL_DIR/server/update.sh"
 echo "Copied the server, the viewer and the introducer"
 
@@ -150,6 +152,11 @@ EOF
     mv "$SUDO_RULE.tmp" "$SUDO_RULE"
     systemctl daemon-reload
     echo "The Update button is set up. It only starts the updater, which runs from the repository."
+fi
+
+if ! ONLYGUARDER_INSTALL_DIR="$INSTALL_DIR" ONLYGUARDER_DATA_DIR="$DATA_DIR" ONLYGUARDER_SERVICE="$SERVICE" \
+    ONLYGUARDER_PORT="$PORT" bash "$INSTALL_DIR/server/introducer-service.sh"; then
+    echo "Everything else works, and the introducer can be set up from a computer."
 fi
 
 step 8 "Starting the server and waiting until it answers"

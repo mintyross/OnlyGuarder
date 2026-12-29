@@ -1,0 +1,276 @@
+"""
+Proves on a real system that the separate service cannot reach the footage and leaves nothing behind.
+
+It installs OnlyGuarder with the real installer, changes users, sudo rules and services, and weakens the rights of the
+data folder on purpose. So it runs only on a machine that is thrown away afterwards, such as one of GitHub Actions:
+    sudo ONLYGUARDER_THROWAWAY_MACHINE=yes python3 server/tests/separation/prove.py
+"""
+import json
+import os
+import pwd
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPOSITORY = HERE.parents[2]
+INSTALLED = Path("/opt/onlyguarder")
+DATA = Path("/var/lib/onlyguarder")
+CODE = Path("/var/lib/onlyguarder-introducer/code")
+NAME = "onlyguarder-introducer"
+UNIT = f"{NAME}.service"
+UNIT_FILE = Path("/etc/systemd/system") / UNIT
+RULE = Path("/etc/sudoers.d") / NAME
+START = ["sudo", "-n", "/usr/bin/systemctl", "start", "--no-block", UNIT]
+NODE = Path("/opt/node-for-the-proof")
+
+failures = []
+passed = 0
+
+
+def note(kind, title, text):
+    for char, code in (("%", "%25"), ("\r", "%0D"), ("\n", "%0A")):
+        title, text = title.replace(char, code), text.replace(char, code)
+    title = title.replace(":", "%3A").replace(",", "%2C")
+    print(f"::{kind} file=server/tests/separation/prove.py,title={title}::{text}", flush=True)
+
+
+def check(name, good, reason=""):
+    global passed
+    print(f"{'ok     ' if good else 'FAILED '} {name}{'' if good or not reason else f'  ({reason})'}", flush=True)
+    if good:
+        passed += 1
+    else:
+        failures.append(name)
+        # GitHub shows only ten of them for each step
+        note("error", name, str(reason) or "it did not hold")
+
+
+def run(*words, **options):
+    return subprocess.run([str(word) for word in words], capture_output=True, text=True, **options)
+
+
+def must(*words, **options):
+    done = run(*words, **options)
+    if done.returncode != 0:
+        note("error", f"could not run {words[0]}", (done.stdout + done.stderr)[-1500:])
+        sys.exit(1)
+    return done.stdout.strip()
+
+
+def shown(unit, name):
+    return must("systemctl", "show", f"--property={name}", "--value", unit)
+
+
+def register():
+    return run("bash", INSTALLED / "server" / "introducer-service.sh")
+
+
+def as_server(*words):
+    return run("runuser", "-u", "onlyguarder", "--", *words)
+
+
+def said(run_id):
+    run("journalctl", "--sync")
+    lines = run("journalctl", "-u", UNIT, "-o", "cat", "--no-pager").stdout.splitlines()
+    found = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("run") == run_id:
+            found.append(entry)
+    return found
+
+
+def wait_until(ready, seconds):
+    ends = time.monotonic() + seconds
+    while time.monotonic() < ends:
+        if ready():
+            return True
+        time.sleep(0.3)
+    return False
+
+
+def is_over():
+    return shown(UNIT, "ActiveState") in ("inactive", "failed")
+
+
+def leftovers(run_id):
+    found = [str(path) for path in (Path("/run") / NAME, Path("/run/private") / NAME, Path("/run/credentials") / UNIT)
+             if os.path.lexists(path)]
+    found += must(
+        "find", "/tmp", "/var/tmp", "/run", "/dev/shm", "/var/lib", "/opt", "/etc", "-name", f"left-{run_id}",
+        "-not", "-path", "/run/user/*/doc/*",
+    ).splitlines()
+    found += run("grep", "-rl", "--", f"left-{run_id}", "/run/private", "/tmp", "/var/tmp").stdout.splitlines()
+    if run("pgrep", "-f", "sleep 7777").returncode == 0:
+        found.append("a running program")
+    if run("getent", "passwd", NAME).returncode == 0:
+        found.append("its user")
+    return found
+
+
+def service(mode, seconds=60, during=None):
+    """Starts the service the way the server will, and returns what the probe said when all is over."""
+    run_id = f"{mode}{time.time_ns()}"
+    server, uid = shown("onlyguarder.service", "MainPID"), pwd.getpwnam("onlyguarder").pw_uid
+    done = as_server("bash", "-c", f"printf '%s' '{mode} {run_id} {server} {uid}' > {CODE}")
+    check(f"{mode}: the server can write the code", done.returncode == 0, done.stderr)
+    done = as_server(*START)
+    check(f"{mode}: the server can start the service", done.returncode == 0, done.stderr)
+    if during:
+        during(run_id)
+    ended = wait_until(lambda: any(e["kind"] == "logout" for e in said(run_id)) and is_over(), seconds)
+    found = said(run_id)
+    if not ended:
+        log = run("journalctl", "-u", UNIT, "--no-pager", "-n", "40").stdout
+        check(f"{mode}: the service ends", False, log[-3000:])
+    logout = [entry for entry in found if entry["kind"] == "logout"]
+    check(f"{mode}: the logout runs once and still has the login and the tools",
+          len(logout) == 1 and logout[0]["login"] and logout[0]["tools"], logout)
+    left = leftovers(run_id)
+    check(f"{mode}: nothing is left", not left, left)
+    check(f"{mode}: the server kept running", shown("onlyguarder.service", "MainPID") == server)
+    return found
+
+
+# The home
+
+if os.environ.get("ONLYGUARDER_THROWAWAY_MACHINE") != "yes" or os.getuid() != 0:
+    sys.exit("This changes the system. It runs only as root on a machine that is thrown away afterwards.")
+
+print(must("systemctl", "--version").splitlines()[0], flush=True)
+must("bash", REPOSITORY / "server" / "install.sh")
+check("without the program nothing is registered", not UNIT_FILE.exists() and not RULE.exists())
+owners = must("find", INSTALLED / "server", INSTALLED / "viewer", INSTALLED / "introducer", "!", "-uid", "0")
+check("only root owns the installed files", not owners, owners[:300])
+
+footage = DATA / "segments" / "proof" / "footage.mp4"
+footage.parent.mkdir(parents=True, exist_ok=True)
+footage.write_bytes(b"footage")
+# Everybody may read the data here, so that the separation is tried and not only the rights of the files
+must("chmod", "-R", "a+rX", DATA)
+Path("/home/proof").mkdir(exist_ok=True)
+
+listener = socket.create_server(("0.0.0.0", 8099))
+must("ip", "link", "add", "proof0", "type", "dummy")
+must("ip", "address", "add", "10.99.0.1/24", "dev", "proof0")
+must("ip", "link", "set", "proof0", "up")
+
+
+def greet():
+    while True:
+        line, _ = listener.accept()
+        with line:
+            line.sendall(b"hello")
+
+
+threading.Thread(target=greet, daemon=True).start()
+
+shutil.copy(HERE / "probe.py", INSTALLED / "introducer" / "probe.py")
+program = INSTALLED / "introducer" / "service.sh"
+program.write_text('exec /usr/bin/python3 -I "$(dirname "$0")/probe.py" "$1"\n')
+
+# The registration
+
+program.chmod(0o666)
+done = register()
+check("a program that others can change is refused",
+      done.returncode != 0 and not UNIT_FILE.exists() and not RULE.exists(), done.stdout + done.stderr)
+program.chmod(0o644)
+done = register()
+check("the service is registered", done.returncode == 0 and UNIT_FILE.exists() and RULE.exists(), done.stdout + done.stderr)
+if not UNIT_FILE.exists():
+    sys.exit(1)
+check("it can be registered again", register().returncode == 0)
+check("it ends after 20 minutes", shown(UNIT, "RuntimeMaxUSec") == "20min", shown(UNIT, "RuntimeMaxUSec"))
+check("it does not start with the system", run("systemctl", "is-enabled", UNIT).stdout.strip() == "static")
+
+for words in (
+    ["stop", UNIT], ["start", UNIT], ["start", "--no-block", "ssh.service"], ["start", "--no-block", UNIT, "ssh.service"],
+    ["restart", UNIT], ["edit", UNIT], ["daemon-reload"],
+):
+    done = as_server("sudo", "-n", "-l", "/usr/bin/systemctl", *words)
+    check(f"sudo refuses: systemctl {' '.join(words)}", done.returncode != 0, done.stdout)
+for name, line in {
+    "put a link in place of the code": f"ln -sfn /etc/shadow {CODE}",
+    "move another file over the code": f"touch /tmp/other && mv -f /tmp/other {CODE}",
+    "remove the code": f"rm -f {CODE}",
+}.items():
+    check(f"the server cannot {name}", as_server("bash", "-c", line).returncode != 0 and CODE.is_file() and not CODE.is_symlink())
+
+# The separation
+
+environment = {
+    **os.environ, "PROOF_SERVER_PID": shown("onlyguarder.service", "MainPID"),
+    "PROOF_SERVER_UID": str(pwd.getpwnam("onlyguarder").pw_uid),
+}
+outside = {}
+for line in run("/usr/bin/python3", "-I", HERE / "probe.py", "outside", env=environment).stdout.splitlines():
+    entry = json.loads(line)
+    outside[entry["name"]] = entry
+found = service("try", 120)
+inside = {entry["name"]: entry for entry in found if entry["kind"] == "forbidden"}
+check("every try was made inside and outside", len(outside) > 30 and outside.keys() == inside.keys(),
+      sorted(outside.keys() ^ inside.keys()))
+for name, entry in inside.items():
+    check(f"inside it cannot {name}", not entry["worked"])
+    print(f"           {entry.get('reason', '')}")
+for name, entry in outside.items():
+    check(f"outside, root can {name}", entry["worked"], entry.get("reason"))
+needs = [entry for entry in found if entry["kind"] == "needed"]
+check("everything the program needs was tried", len(needs) == 6, len(needs))
+for entry in needs:
+    check(f"inside it can {entry['name']}", entry["worked"], entry.get("reason"))
+rights = next((entry for entry in found if entry["kind"] == "rights"), {})
+check("it has no rights and gains none",
+      all(int(rights.get(name, "1"), 16) == 0 for name in ("CapEff", "CapPrm", "CapBnd"))
+      and rights.get("NoNewPrivs") == "1" and rights.get("Seccomp") == "2", rights)
+
+# Every kind of end
+
+service("end")
+service("error")
+
+
+def kill(run_id):
+    check("hang: it is running", wait_until(lambda: any(e["kind"] == "ready" for e in said(run_id)), 30))
+    must("systemctl", "kill", "--signal=KILL", UNIT)
+
+
+service("hang", during=kill)
+short = Path("/run/systemd/system") / f"{UNIT}.d" / "short.conf"
+short.parent.mkdir(parents=True)
+short.write_text("[Service]\nRuntimeMaxSec=5\nTimeoutStopSec=5\n")
+must("systemctl", "daemon-reload")
+began = time.monotonic()
+service("hang")
+check("hang: the time limit ended it", 5 <= time.monotonic() - began < 40)
+check("a changed service is refused", register().returncode != 0 and not UNIT_FILE.exists() and not RULE.exists())
+shutil.rmtree(short.parent)
+check("it can be registered after a refusal", register().returncode == 0)
+
+# Cloudflare's real tool
+
+use = {}
+if (NODE / "bin" / "node").exists():
+    steps = [entry for entry in service("tools", 600) if entry["kind"] == "tools"]
+    check("the real tool was tried", len(steps) == 4, len(steps))
+    for entry in steps:
+        check(f"tools: {entry['name']}", entry["worked"], entry.get("reason"))
+        print(f"           {entry}")
+    use = steps[-1] if steps else {}
+else:
+    check("Node.js is there for the real tool", False, f"{NODE} is missing")
+
+summary = f"{passed} checks held, {len(failures)} failed."
+if use:
+    summary += f" The real tool used {use.get('memory_mb')} MB of memory and {use.get('disk_mb')} MB of disk."
+note("notice", f"Separation with {must('systemctl', '--version').splitlines()[0]}", summary)
+sys.exit(1 if failures else 0)
