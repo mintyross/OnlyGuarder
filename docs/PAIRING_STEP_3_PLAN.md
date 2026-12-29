@@ -1,6 +1,6 @@
 # Plan for step 3: the Viewer app for phones, and pairing
 
-Status: written on 2026-12-29 against commit `50f2053` and **approved by the owner the same day**. Part A is published as Guard 0.1.9. Part B is done and showed that the viewer works inside an app, see `experiments/viewer-app-test/RESULT.md`. Part C is published as Viewer 0.1.0 and works at home on the Poco. Part D is built and tested on a computer, and reaches Cloudflare with the setup in part G. Part E is built and tested on a computer. This version replaces the two from 2026-12-28. It details step 3 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
+Status: written on 2026-12-29 against commit `50f2053` and **approved by the owner the same day**. Part A is published as Guard 0.1.9. Part B is done and showed that the viewer works inside an app, see `experiments/viewer-app-test/RESULT.md`. Part C is published as Viewer 0.1.0 and works at home on the Poco. Part D is built and tested on a computer, and reaches Cloudflare with the setup in part G. Part E is built and tested on a computer. Part F is built and tested in a browser and on an emulator, not yet on a real phone. Part G is open. This version replaces the two from 2026-12-28. It details step 3 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
 
 ## The plan in short
 
@@ -38,7 +38,7 @@ Decided on 2026-12-29: phones use only the Viewer app, the app offers what the w
 | Scanning the code opens the web page | The app scans the code itself |
 | The device asks for permission to show alerts during pairing | It asks in step 4, when alerts exist |
 
-Who may pair, how a code is protected, removal, the lost phone and the rules for accounts stay as approved. The main plan should be corrected at these four places after you approve this one.
+Who may pair, how a code is protected, removal, the lost phone and the rules for accounts stay as approved. The main plan is corrected at these four places.
 
 **iPhones have no app and are not supported.** When phone browsers are closed (section 9), an iPhone can no longer open the viewer at home either.
 
@@ -211,7 +211,9 @@ Alerts, the offline alarm, its test and pause, remote video, remote login, the s
 
 ## 14. Not proven yet
 
-**For this step:** an update of the Viewer that a person confirms on the Poco, the scanner, the rate limit on the free plan, and whether requests for unknown addresses can be answered without starting the introducer's program.
+**For this step:** an update of the Viewer that a person confirms on the Poco, the scanner on a real phone, and the rate limit on the free plan. One question is answered: a request for an unknown address does start the introducer's program once, but not its stored part. Only the files of the page are free.
+
+**The scanner needed the app's first library**, `com.google.zxing:core` 3.5.3, because Android itself cannot read QR codes. It runs on the phone, needs no Google services and sends nothing.
 
 **For step 4:** the test app received its alert in *forced* deep sleep once, and earlier after an hour of rest on mobile data. A whole night is untested, and so are other phones. The test app talks to Google Play services directly, without Google's official library, which would need a Google project of its own. Google could change this way without notice. Step 4 must decide whether to accept this and how you would notice a failure, because Telegram backs up ordinary alerts but not the offline alarm.
 

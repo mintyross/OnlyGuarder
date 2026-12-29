@@ -166,7 +166,7 @@ Tailscale lets you open the viewer from outside your home, without opening anyth
 
 ### 1.8 Outside connection (optional)
 
-The **introducer** is a small helper program in your own free Cloudflare account. Your server keeps one outgoing connection to it, so your router needs no open port. Later versions will use it to reach your phone when your home goes silent. **Today it only shows whether the connection works**, so you can skip this part. Recording and the viewer at home never need it.
+The **introducer** is a small helper program in your own free Cloudflare account. Your server keeps one outgoing connection to it, so your router needs no open port. **Today it lets you pair phones and computers** (part 5). Later versions will use it to reach your phone when your home goes silent. You can skip this part. Recording and the viewer at home never need it.
 
 You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a copy of this project.
 
@@ -190,7 +190,7 @@ You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a cop
 **Outside connection** should then show **Connected**. The first time can take a few minutes.
 
 > [!NOTE]
-> **Update server** does not update the introducer. When a new version needs it, run step 3 again. It updates the same introducer and keeps its address.
+> **Update server** does not update the introducer. When a new version needs it, run steps 2 and 3 again. It updates the same introducer and keeps its address. If the viewer says *Run the setup again*, this is what it means.
 
 When the connection is down for ten minutes, you get one alert. If your home internet is down, Telegram cannot be reached either, and you find the alert in the viewer. **Disconnect** makes the server forget the introducer. To remove it completely, also delete it in your Cloudflare account.
 
@@ -306,6 +306,37 @@ The label and the room are stamped on every live picture and shown as subtitles 
 
 ---
 
+## 📲 Part 5: The Viewer app and paired devices
+
+### 5.1 Install the Viewer app
+
+The **OnlyGuarder Viewer** shows everything that the website shows, on Android 8 or newer. It is a different app from the Guard, and both can be on the same phone.
+
+1. On the phone, open the [releases](https://github.com/mintyross/OnlyGuarder/releases) and take `OnlyGuarder-Viewer.apk` from the newest release named *OnlyGuarder Viewer*.
+2. Open the file and allow the installation.
+3. At home, on your own Wi-Fi, type the address of your server, for example `192.168.1.50:8000`, and tap **Connect**. The app remembers this server and accepts no other one.
+
+The app looks for new versions by itself. Some phones ask you to confirm an update.
+
+### 5.2 Pair a phone or a computer (optional)
+
+A paired device has its own key, and your home knows it. **Today a paired device shows whether your home is there, also when you are away.** Alerts and video from anywhere come in later versions. You still log in as before.
+
+You need the outside connection from part 1.8 and your second factor. Do this at home.
+
+1. In the viewer, open **Settings**, **My security**, and tap **Pair a device**.
+2. **For a phone**, open the app on it and tap **Scan a code**, or **Scan a pairing code** under **App settings**. If the viewer is already open in the app on this phone, tap **Pair this phone** instead. **For the computer you are using**, click **Pair this computer**. Chrome and Edge work.
+3. The new device shows *Waiting for your home*. In the viewer, check its name and press **Add this device**.
+
+> [!IMPORTANT]
+> The code is like a key to the door until it is used. If your device shows *Code already used*, somebody else was faster: press **Refuse** and make a new code.
+
+The state is under **App settings** in the app, and on the page that opened on the computer.
+
+**If you lose a device**, open **My security** on another one and choose **I lost a device**. It loses its access at once. If you pair the same phone again, remove its old entry from the list.
+
+---
+
 ## 🔁 Updating later
 
 The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. The page shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
@@ -353,6 +384,15 @@ For the phones, install the newest APK over the old one. Your pairing stays in p
 Pairing codes expire after 10 minutes, and each one works once. Create a new code in **Settings**, then **Cameras and rooms**, and try again.
 
 If the phone says **Too many wrong codes**, create a new code in the admin panel and use that one.
+
+</details>
+
+<details>
+<summary><b>The Viewer app cannot scan or pair</b></summary>
+
+- The Guard uses the camera while it records. On a phone with both apps, log in to the viewer inside the app and tap **Pair this phone**, which needs no camera.
+- *This code is too old or was replaced* means that ten minutes are over or that the window was closed. Make a new code.
+- *This code belongs to another home* protects you from a wrong server. To change the home, first tap **Forget this home** under **App settings**.
 
 </details>
 

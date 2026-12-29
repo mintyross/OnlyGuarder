@@ -28,6 +28,7 @@ interface PageHost {
     fun openOutside(uri: Uri)
     fun openedSetupPage()
     fun openSettings()
+    fun pair(link: String)
     fun copy(text: String)
     fun print()
 }
@@ -152,6 +153,9 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
 
         @JavascriptInterface
         fun openSettings() { post { host.openSettings() } }
+
+        @JavascriptInterface
+        fun pair(link: String) { post { host.pair(link) } }
 
         @JavascriptInterface
         fun copy(text: String) { post { host.copy(text) } }

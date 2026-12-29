@@ -62,6 +62,8 @@ android {
 }
 
 dependencies {
+    // Reads QR codes. Android itself cannot do this. It is the only library in the app
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     // The unit test android.jar has only stubs of org.json
     testImplementation("org.json:json:20240303")

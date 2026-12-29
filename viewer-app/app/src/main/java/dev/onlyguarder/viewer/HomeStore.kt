@@ -22,6 +22,21 @@ class HomeStore(context: Context) {
         get() = values.getString("cookies", "").orEmpty()
         set(text) = values.edit().putString("cookies", text).apply()
 
+    // The pairing: the introducer, the number it knows this phone by, and the name of the key in the key store
+
+    val introducer: String? get() = values.getString("introducer", null)
+    val pairedId: String? get() = values.getString("paired_id", null)
+    val pairedKey: String? get() = values.getString("paired_key", null)
+
+    /** Written before the old key is deleted, so an interruption cannot leave a pairing without its key. */
+    fun paired(introducer: String, id: String, key: String) {
+        values.edit().putString("introducer", introducer).putString("paired_id", id).putString("paired_key", key).commit()
+    }
+
+    fun forgetPairing() {
+        values.edit().remove("introducer").remove("paired_id").remove("paired_key").commit()
+    }
+
     /** The viewer page that the home server signed last */
     var screens: ByteArray?
         get() = if (screensFile.exists()) screensFile.readBytes() else null

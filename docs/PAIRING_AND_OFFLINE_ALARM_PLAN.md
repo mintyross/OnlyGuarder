@@ -1,6 +1,6 @@
 # Pairing, introducer and offline alarm plan
 
-Written 2026-12-28 against commit `02d16ed`. **Approved by the owner on 2026-12-28, with the five recommendations in section 11, the simpler setup and the risk overview in section 12.** Nothing in this plan is built yet.
+Written 2026-12-28 against commit `02d16ed`. **Approved by the owner on 2026-12-28, with the five recommendations in section 11, the simpler setup and the risk overview in section 12.** Steps 1 and 2 are built. Step 3 has its own plan, `PAIRING_STEP_3_PLAN.md`, and the places it changed are corrected here.
 
 Decided by the owner on 2026-12-28: WebRTC with paired devices is the official plan for remote access. Web Push replaces ntfy, including the earlier wish for ntfy in the install script. The existing ntfy setting is removed only after Web Push has proven itself on real devices.
 
@@ -33,7 +33,7 @@ On the screen you will see four new things:
 
 You start at home, in the viewer, under *My security*. The server first asks for your password and code, unless you confirmed them in the last ten minutes. It then shows a QR code and a link that work once and for ten minutes.
 
-For a phone, you scan the QR code. For the computer you are sitting at, you click the link. The device page opens, creates the device's own key and asks for permission to show notifications. The viewer then shows what has answered, for example *Android phone, Chrome*, and you press *Add this device*. There is no number to compare or type.
+For a phone, you scan the QR code with the OnlyGuarder Viewer app. For the computer you are sitting at, you click the link, and the device page opens. The app or the page creates the device's own key. Permission to show notifications is asked in step 4, when alerts exist. The viewer then shows what has answered, for example *Android phone, OnlyGuarder Viewer*, and you press *Add this device*. There is no number to compare or type.
 
 ```mermaid
 sequenceDiagram
@@ -48,7 +48,7 @@ sequenceDiagram
   D->>I: Sealed request
   I->>S: Pass it on
   S-->>D: Sealed answer, signed by the server
-  S-->>H: Android phone, Chrome, wants to be added
+  S-->>H: Android phone, OnlyGuarder Viewer, wants to be added
   H->>S: Add this device
   S-->>D: Paired
 ```
@@ -61,7 +61,7 @@ The device's private key is created in the browser and marked so that the page's
 
 Clearing the browser's data also deletes the key. The device must then be paired again, and the old entry can be removed.
 
-**First version: Chrome or Edge, on Android and on computers.** An iPhone allows web notifications only for a page added to its Home Screen, which keeps its data apart from Safari. Pairing would need extra steps there, so it is left out and nothing is promised for it.
+**Phones use only the Viewer app, and the device page pairs only computers, with Chrome or Edge.** A test on 2026-12-28 showed that Chrome does not deliver alerts reliably to a sleeping phone. iPhones have no app and are not supported.
 
 ## 3. Removing a device, and a lost phone
 
@@ -276,7 +276,7 @@ Each step is a separate change with its own tests, and each can be released alon
 | 6 | The guided screen that joins all setup steps, and the 30-day chart | One button from start to test alert |
 | 7 | Removal of the ntfy setting, after your confirmation | One alert system, with Telegram as backup |
 
-Before step 4 is built, a short test should show that alerts through Chrome reach the locked Poco. If they do not, steps 4 and 5 should wait for the Android app, whose method is already tested.
+The test of alerts through Chrome on the locked Poco was done on 2026-12-28 and failed. Steps 4 and 5 therefore use the Viewer app, which comes in step 3 with every function at home. Remote video stays in the next part.
 
 `docs/SETUP.md` is updated with each step. `README.md` mentions ntfy and would need a change in step 7, which I would ask you about first.
 

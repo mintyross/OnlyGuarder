@@ -42,7 +42,9 @@ import java.util.concurrent.Executors
 /** The only window of the app: the viewer page, the app's own panels above it, and a line for messages below it. */
 class MainActivity : Activity(), PageHost {
     private val store by lazy { HomeStore(this) }
-    private val server by lazy { HomeServer(store, "OnlyGuarderViewer/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})") }
+    private val appName = "OnlyGuarderViewer/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})"
+    private val server by lazy { HomeServer(store, appName) }
+    private val pairedHome: PairedHome by lazy { PairedHome(store, appName) { runOnUiThread { statusLine?.text = pairedHome.status } } }
     private val workers = Executors.newFixedThreadPool(6)
     private lateinit var frame: FrameLayout
     private lateinit var page: ViewerPage
@@ -54,6 +56,9 @@ class MainActivity : Activity(), PageHost {
     private var waitingDownload: String? = null
     private var installAfterPermission = false
     private var runningDownloads = 0
+    // Shows the state of the pairing while a panel with it is open
+    private var statusLine: TextView? = null
+    private var isPairing = false
 
     // Lifecycle
 
@@ -88,6 +93,7 @@ class MainActivity : Activity(), PageHost {
     override fun onStart() {
         super.onStart()
         page.onResume()
+        pairedHome.start()
         Updates.appIsOpen = true
         Updates.onProblem = { text -> runOnUiThread { say(text) } }
         val installNow = installAfterPermission && packageManager.canRequestPackageInstalls()
@@ -99,6 +105,7 @@ class MainActivity : Activity(), PageHost {
         Updates.appIsOpen = false
         Updates.onProblem = null
         page.onPause()
+        pairedHome.stop()
         if (runningDownloads == 0 && !isChangingConfigurations) workers.execute {
             if (Updates.readyVersion(applicationContext) != null) Updates.planInstallation(applicationContext)
         }
@@ -112,6 +119,7 @@ class MainActivity : Activity(), PageHost {
 
     override fun onDestroy() {
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks)
+        pairedHome.cancelPairing()
         workers.shutdown()
         page.destroy()
         super.onDestroy()
@@ -132,6 +140,7 @@ class MainActivity : Activity(), PageHost {
     private val networks = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             server.networkChanged()
+            pairedHome.networkChanged()
             runOnUiThread { if (problem is NoAnswer) openViewer(page.openPart) }
         }
 
@@ -156,6 +165,7 @@ class MainActivity : Activity(), PageHost {
         showPanel {
             title(if (problem is WrongServer) "This is not your home" else "No connection")
             text(problem.message.orEmpty())
+            if (pairedHome.isPaired && problem is NoAnswer) statusLine = text(pairedHome.status)
             button("Try again") { openViewer(page.openPart) }
             button("Change the address", quiet = true) { showHomePanel() }
         }
@@ -296,6 +306,47 @@ class MainActivity : Activity(), PageHost {
         }
     }
 
+    // Pairing
+
+    private fun scan() {
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, ScanActivity::class.java), SCAN)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        if (request == SCAN && result == RESULT_OK) data?.getStringExtra(ScanActivity.LINK)?.let(::pair)
+    }
+
+    /** The viewer stays usable during this, because Add may have to be pressed on this same phone. */
+    override fun pair(link: String) {
+        if (isPairing) return
+        isPairing = true
+        val knewHome = store.key != null
+        say("Connecting to your home…", stays = true)
+        workers.execute {
+            val problem = runCatching {
+                pairedHome.pair(link) {
+                    runOnUiThread {
+                        say("Waiting for your home. Press Add this device in the viewer.", stays = true, action = "Cancel") { pairedHome.cancelPairing() }
+                    }
+                }
+            }.exceptionOrNull()
+            runOnUiThread {
+                isPairing = false
+                if (isDestroyed) return@runOnUiThread
+                if (problem != null) {
+                    say(problem.message ?: "The pairing did not work.")
+                } else {
+                    say("This phone is paired with your home.")
+                    if (Updates.appIsOpen) pairedHome.start()
+                    // A code can also be the first contact with the home
+                    if (!knewHome && store.addresses.isNotEmpty()) openViewer() else if (panel.visibility == View.VISIBLE) showHomePanel()
+                }
+            }
+        }
+    }
+
     // The app's own panels
 
     override fun openSettings() = showHomePanel()
@@ -308,12 +359,19 @@ class MainActivity : Activity(), PageHost {
         lateinit var save: Button
         showPanel {
             title(if (known) "App settings" else "Connect to your home")
-            if (!known) text("Do this at home, on your own Wi-Fi. The app then remembers your server and accepts no other one.")
+            if (!known) {
+                text("Do this at home, on your own Wi-Fi. The app then remembers your server and accepts no other one.")
+                button("Scan a code") { scan() }
+                text("The code is in the viewer on your computer: Settings, My security, Pair a device. Without a code, type the address:", muted = true)
+            }
             first = field("Address of your home server", "192.168.1.50:8000", store.addresses.getOrNull(0))
             second = field("Second address, for example through Tailscale (optional)", "", store.addresses.getOrNull(1))
             status = text("")
             save = button(if (known) "Save" else "Connect") { learn(first, second, status, save) }
             if (known) {
+                text("Pairing", muted = true)
+                statusLine = text(pairedHome.status)
+                button(if (pairedHome.isPaired) "Pair again with a code" else "Scan a pairing code", quiet = true) { scan() }
                 button("Close", quiet = true) { if (problem == null) hidePanel() else openViewer(page.openPart) }
                 text("OnlyGuarder Viewer ${BuildConfig.VERSION_NAME}", muted = true)
                 button("Look for a new version", quiet = true) { checkForUpdate(asked = true) }
@@ -347,9 +405,13 @@ class MainActivity : Activity(), PageHost {
 
     private fun askToForget() {
         AlertDialog.Builder(this).setTitle("Forget this home?")
-            .setMessage("The app forgets the address, the server and your login. Your recordings stay on the server.")
+            .setMessage(
+                "The app forgets the address, the server and your login. Your recordings stay on the server." +
+                    if (pairedHome.isPaired) " Also remove this phone in the viewer, under My security, Paired devices." else ""
+            )
             .setPositiveButton("Forget") { _, _ ->
                 workers.execute {
+                    pairedHome.forget()
                     server.forgetHome()
                     runOnUiThread {
                         WebStorage.getInstance().deleteAllData()
@@ -374,6 +436,7 @@ class MainActivity : Activity(), PageHost {
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
         panel.removeAllViews()
+        statusLine = null
         panel.addView(column)
         panel.visibility = View.VISIBLE
         Panel(column).fill()
@@ -439,4 +502,8 @@ class MainActivity : Activity(), PageHost {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val SCAN = 2
+    }
 }
