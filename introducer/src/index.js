@@ -14,18 +14,21 @@
 //   {"type":"open_pairing","number","seconds"}    lets one device in with this number
 //   {"type":"pairing","data"}                     for the device that is being paired
 //   {"type":"close_pairing"}
-// It receives {"type":"pairing_joined"}, {"type":"pairing","data"}, {"type":"pairing_left"} and, when a paired
-// device connects, {"type":"device_seen","id","at"}.
+//   {"type":"to_device","id","data"}              for a paired device, if it is connected
+// It receives {"type":"pairing_joined"}, {"type":"pairing","data"}, {"type":"pairing_left"}, when a paired device
+// connects {"type":"device_seen","id","at"}, and what a paired device says as {"type":"from_device","id","data"}.
 //
 // Devices open a WebSocket at /device (see device.js). A new one may only send {"type":"pairing","data"}, which
-// is passed on unread. A paired one is told {"type":"home","silent","since"} at once and after every change.
+// is passed on unread. A paired one is told {"type":"home","silent","since"} at once and after every change. It may
+// send {"type":"to_home","data"}, which is passed on unread together with its id, or answered with
+// {"type":"home_missing"}, and it receives {"type":"from_home","data"}. Both sides sign what they say.
 // Everybody may send the text ping, which is answered with pong without waking the stored part.
 
 import { DurableObject } from "cloudflare:workers";
 import { deviceRequest, NUMBER, readDevice } from "./device.js";
 import { isDeviceSignature, refuseProof, TIME_HEADER } from "./proof.js";
 
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 const CHECK_EVERY_MS = 60 * 1000;
 const SILENT_AFTER_MS = 3 * 60 * 1000;
 const MAX_MESSAGE_LENGTH = 64 * 1024;
@@ -188,6 +191,12 @@ export class Introducer extends DurableObject {
           for (const device of this.open(PAIRING)) send(device, { type: "pairing", data: message.data });
         }
         return;
+      case "to_device":
+        this.count("messages");
+        if (fits(NUMBER, message.id) && typeof message.data === "string") {
+          for (const device of this.open(`${DEVICE}:${message.id}`)) send(device, { type: "from_home", data: message.data });
+        }
+        return;
       default:
         // A newer server may send messages that this version does not know yet
         this.count("messages");
@@ -303,7 +312,14 @@ export class Introducer extends DurableObject {
     }
     socket.serializeAttachment({ ...note, messages: note.messages + 1 });
     // Everything else from a device has no effect, whatever it says
-    if (!isPairing || message.type !== "pairing" || typeof message.data !== "string") return;
+    if (typeof message.data !== "string") return;
+    if (!isPairing && message.type === "to_home") {
+      const [server] = this.open(SERVER);
+      // The id comes from the connection, so no device can speak for another one
+      if (server) send(server, { type: "from_device", id: this.ctx.getTags(socket)[1].slice(DEVICE.length + 1), data: message.data });
+      else send(socket, { type: "home_missing" });
+    }
+    if (!isPairing || message.type !== "pairing") return;
     const current = this.currentPairing();
     if (current) send(current.server, { type: "pairing", data: message.data });
     else this.endPairing();

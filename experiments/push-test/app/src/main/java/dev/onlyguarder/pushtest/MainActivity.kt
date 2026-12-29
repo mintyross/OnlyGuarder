@@ -37,7 +37,8 @@ class MainActivity : Activity() {
         }
         setContentView(ScrollView(this).apply { addView(content); fitsSystemWindows = true })
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        if (Store(this).subscription == null) register()
+        // The sleep test asks for a new address in this way, because some phones refuse taps from the cable
+        if (Store(this).subscription == null || intent.getBooleanExtra("register", false)) register()
     }
 
     override fun onStart() {

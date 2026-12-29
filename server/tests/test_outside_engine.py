@@ -18,7 +18,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from app import keys, outside
+from app import alerts, keys, outside, pairing
 from app.main import create_app
 from pairing_helpers import NewDevice, log_in_with_code
 
@@ -127,7 +127,7 @@ def test_it_connects_and_comes_back_after_a_restart_of_either_side(start, quick,
     cloud = client.get("/admin/cloud-limits").json()
     assert cloud["today"]["rows_written"] >= 5 and cloud["today"]["requests"] >= 4
     assert time.time() - cloud["reported_at"] < 5
-    assert shown(client) == {"state": "connected", "host": f"127.0.0.1:{port}", "since": since, "reason": None}
+    assert shown(client) == {"state": "connected", "host": f"127.0.0.1:{port}", "since": since, "reason": None, "is_old": False}
 
     stop_introducer(process)
     eventually(lambda: shown(client)["state"] == "broken")
@@ -270,12 +270,60 @@ def test_a_device_is_paired_connects_and_is_removed(start, quick, run_introducer
         assert json.loads(line.recv(10)) == {"type": "refused", "error": "unknown"}
 
 
+def test_a_phone_turns_alerts_on_and_confirms_one(start, quick, run_introducer, tmp_path, monkeypatch):
+    from websockets.sync.client import connect
+
+    sent = []
+    monkeypatch.setattr(alerts, "encrypt", lambda text, key, secret: text)
+    monkeypatch.setattr(alerts, "post", lambda address, headers, body: sent.append(json.loads(json.loads(body)["body"])) or 201)
+    app, port, database = start(), free_port(), tmp_path / "data" / "onlyguarder.sqlite3"
+    client = log_in_with_code(app, database, "admin", ADMIN)
+    setup = begin(client)
+    run_introducer(setup["public_key"], port)
+    address = f"127.0.0.1:{port}"
+    client.post("/outside/finish", json={"ticket": setup["ticket"], "host": address})
+    eventually(lambda: client.post("/admin/pairings").status_code == 200)
+    code = client.post("/admin/pairings").json()
+    device = NewDevice(code["link"])
+    with connect(f"ws://{address}/device?pairing={device.shared.number}") as line:
+        line.send(json.dumps({"type": "pairing", "data": device.request()}))
+        line.recv(10)
+        eventually(lambda: client.get(f"/admin/pairings/{code['id']}").json()["state"] == "asked")
+        client.post(f"/admin/pairings/{code['id']}/add")
+        id = device.read("result", json.loads(line.recv(10))["data"], setup["public_key"])["id"]
+
+    with connect(f"ws://{address}{device.path(address, id)}") as line:
+        assert json.loads(line.recv(10))["type"] == "home"
+
+        def say(name, **body):
+            signed = alerts.sign(device.private_key, name, id, {"time": time.time_ns() // 1_000_000, **body})
+            line.send(json.dumps({"type": "to_home", "data": json.dumps({"name": name, **signed})}))
+
+        def hear():
+            message = json.loads(line.recv(10))
+            assert message["type"] == "from_home"
+            answer = json.loads(message["data"])
+            pairing.check_signature(setup["public_key"], answer["signature"], alerts.signed_text(answer["name"], id, answer["body"]))
+            return answer["name"], json.loads(answer["body"])
+
+        say("ask")
+        name, info = hear()
+        assert (name, info["wanted"], info["on"]) == ("info", True, False)
+        say("on", address=f"{alerts.PUSH_SERVICE}/fcm/send/{'x' * 40}", key=device.key, secret="BTBZMqHH6r4Tts7J_aSIgg")
+        assert [hear(), hear()] == [("saved", {}), ("tested", {"result": "accepted"})]
+        app.state.phone_alerts.submit("Motion: Hall", "Motion at 12:00")
+        assert len(app.state.phone_alerts.waiting) >= 1 and sent[-1]["title"] == "Motion: Hall"
+        say("shown", ids=[sent[-1]["id"]])
+        eventually(lambda: all(entry[2].title != "Motion: Hall" for entry in app.state.phone_alerts.waiting.values()))
+        assert client.get("/me/paired-devices").json()[0]["alerts"]["confirmed_at"]
+
+
 def test_an_older_introducer_says_that_the_setup_is_needed(start, quick, run_introducer, monkeypatch, tmp_path):
     client, port = log_in_with_code(start(), tmp_path / "data" / "onlyguarder.sqlite3", "admin", ADMIN), free_port()
     setup = begin(client)
     run_introducer(setup["public_key"], port)
     # As if this server came from a later time
-    monkeypatch.setattr(outside, "DEVICES_VERSION", 3)
+    monkeypatch.setattr(outside, "DEVICES_VERSION", outside.MESSAGES_VERSION + 1)
     client.post("/outside/finish", json={"ticket": setup["ticket"], "host": f"127.0.0.1:{port}"})
     eventually(lambda: "Run the setup" in client.post("/admin/pairings").json()["detail"])
     assert shown(client)["state"] == "connected"

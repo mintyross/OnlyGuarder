@@ -7,3 +7,7 @@ First build two versions with the Guard's Gradle wrapper, in the folder `viewer-
 `../guard/gradlew -p . assembleDebug -PviewerVersionName=0.0.1 -PviewerTestReleases=http://127.0.0.1:8796`, then the same with `0.0.2`.
 
 Then start `experiments/viewer-app-test/server.py` as its first lines describe, and run `node run.mjs <serial> <0.0.1.apk> <0.0.2.apk>`. The names `viewer`, `trust` or `update` at the end choose single parts. With `PERSON=1`, the update part waits for you to confirm the installation on the phone.
+
+## The alerts
+
+`alerts.py` tries the alerts with the real app, the real server and introducer code on this computer, and **the real push service of Google** in between. The phone needs the Google Play services and a free USB connection. Build `app-debug.apk`, then run `../../server/.venv/Scripts/python alerts.py <serial> <app-debug.apk>`. It takes about three minutes and deletes the data of the test build, which stays installed.

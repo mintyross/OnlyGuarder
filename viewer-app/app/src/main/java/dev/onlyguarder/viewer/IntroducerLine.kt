@@ -37,9 +37,10 @@ class IntroducerLine(host: String, path: String, appName: String, encrypted: Boo
             socket.connect(InetSocketAddress(name, port), CONNECT_MS)
             socket.soTimeout = CONNECT_MS
             stream = if (encrypted) encrypt(name, port) else socket
+            stream.soTimeout = CONNECT_MS
             input = DataInputStream(stream.getInputStream().buffered())
             greet(host, path, appName)
-            socket.soTimeout = QUIET_MS
+            stream.soTimeout = QUIET_MS
         } catch (error: Throwable) {
             socket.close()
             throw error
@@ -50,6 +51,8 @@ class IntroducerLine(host: String, path: String, appName: String, encrypted: Boo
         val secure = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(socket, name, port, true) as SSLSocket
         // Without this, Java accepts a valid certificate of any other name
         secure.sslParameters = secure.sslParameters.apply<SSLParameters> { endpointIdentificationAlgorithm = "HTTPS" }
+        // Android 8 and 9 do not look at the limit of the socket below, and would wait for a silent server forever
+        secure.soTimeout = CONNECT_MS
         secure.startHandshake()
         return secure
     }
@@ -122,8 +125,8 @@ class IntroducerLine(host: String, path: String, appName: String, encrypted: Boo
         } catch (_: SocketTimeoutException) {
             write(TEXT, PING_TEXT.toByteArray())
         }
-        socket.soTimeout = CONNECT_MS
-        return input.readUnsignedByte().also { socket.soTimeout = QUIET_MS }
+        stream.soTimeout = CONNECT_MS
+        return input.readUnsignedByte().also { stream.soTimeout = QUIET_MS }
     }
 
     @Synchronized

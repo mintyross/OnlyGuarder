@@ -15,9 +15,10 @@
   "durable_objects": {
     "bindings": [{ "name": "INTRODUCER", "class_name": "Introducer" }]
   },
-  // How often devices may knock in one minute, for one visitor and for all together (see src/device.js)
+  // How often devices may knock in one minute, for one visitor and for all together (see src/device.js). All phones
+  // at home are one visitor, and each of them knocks to confirm an alert
   "ratelimits": [
-    { "name": "TRIES_OF_ONE", "namespace_id": "7301", "simple": { "limit": 10, "period": 60 } },
+    { "name": "TRIES_OF_ONE", "namespace_id": "7301", "simple": { "limit": 20, "period": 60 } },
     { "name": "TRIES_OF_ALL", "namespace_id": "7302", "simple": { "limit": 40, "period": 60 } }
   ],
   // The free plan offers only this kind of storage

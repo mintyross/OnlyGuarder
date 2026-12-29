@@ -10,9 +10,10 @@ import kotlin.concurrent.withLock
 /**
  * Keeps a connection to the introducer from [run] until [stop]. It works only once: every time the app is opened
  * makes a new one, so one that is still ending can never close or replace the connection of the next.
- * [report] gets the texts for the person, on the thread of [run], and nothing after [stop] has returned.
+ * [report] gets the texts for the person, on the thread of [run], and nothing after [stop] has returned. [onMessage]
+ * gets the messages for the app in the same way, and {"type":"lost"} when a connection has ended.
  */
-class HomeConnection(private val report: (String) -> Unit) {
+class HomeConnection(private val onMessage: (JSONObject) -> Unit = {}, private val report: (String) -> Unit) {
     private val lock = ReentrantLock()
     private val woken = lock.newCondition()
     private var line: IntroducerLine? = null
@@ -36,6 +37,19 @@ class HomeConnection(private val report: (String) -> Unit) {
     }
 
     fun say(text: String) = lock.withLock { if (!isStopped) report(text) }
+
+    private fun tell(message: JSONObject) = lock.withLock { if (!isStopped) onMessage(message) }
+
+    private fun endAsRemoved() {
+        say(REMOVED)
+        tell(JSONObject().put("type", "refused").put("error", "unknown"))
+    }
+
+    /** Passes a text on to the home, from every thread. Returns false without a connection. */
+    fun send(data: String): Boolean {
+        val current = lock.withLock { line } ?: return false
+        return runCatching { current.send(JSONObject().put("type", "to_home").put("data", data)) }.isSuccess
+    }
 
     private fun isWanted() = lock.withLock { !isStopped }
 
@@ -64,7 +78,9 @@ class HomeConnection(private val report: (String) -> Unit) {
                             "home" -> {
                                 failures = 0
                                 say(describe(message))
+                                tell(message)
                             }
+                            "from_home", "home_missing" -> tell(message)
                             "refused" -> when (message.optString("error")) {
                                 "time" -> if (clockDifference == 0L) {
                                     clockDifference = message.getLong("now") - System.currentTimeMillis()
@@ -74,16 +90,17 @@ class HomeConnection(private val report: (String) -> Unit) {
                                     newerThan = message.getLong("newer_than")
                                     again = true
                                 }
-                                "unknown" -> { say(REMOVED); return }
+                                "unknown" -> { endAsRemoved(); return }
                             }
                         }
                     }
-                    if (current.closedWith == CLOSED_REMOVED) { say(REMOVED); return }
+                    if (current.closedWith == CLOSED_REMOVED) { endAsRemoved(); return }
                 }
             } catch (_: Exception) {
                 // Without internet, or a damaged answer. Both are tried again
             } finally {
                 lock.withLock { line = null }
+                tell(JSONObject().put("type", "lost"))
             }
             if (again) continue
             say("Paired, but there is no connection from outside at the moment.")

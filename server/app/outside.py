@@ -49,6 +49,8 @@ ALIVE = '{"type":"alive"}'
 CLOSED_REPLACED = 4000
 # The first version of the introducer that lets paired devices connect
 DEVICES_VERSION = 2
+# The first version that passes on what paired devices and this server say to each other
+MESSAGES_VERSION = 3
 MAX_MESSAGE_BYTES = 64 * 1024
 # Cloudflare refuses the standard names of some programs
 USER_AGENT = "OnlyGuarder"
@@ -218,6 +220,10 @@ class OutsideConnection:
     def knows_devices(self) -> Optional[bool]:
         """Whether the connected introducer lets paired devices in, or None without a connection."""
         return None if self.connection is None else self.version >= DEVICES_VERSION
+
+    def passes_messages(self) -> bool:
+        """Whether paired devices can answer at the moment."""
+        return self.connection is not None and self.version >= MESSAGES_VERSION
 
     def send(self, message: dict) -> bool:
         """Can be called from every thread. Returns whether the message was sent, not whether it arrived."""

@@ -368,3 +368,49 @@ test("too many tries are stopped, and the home server is not affected", async (t
     await (await server(introducer)).alive();
   }
 });
+
+test("a paired device and home can talk, and nobody else is involved", async (t) => {
+  const introducer = await startIntroducer(t, home.publicKey);
+  const [phone, other] = [newDevice(), newDevice()];
+  const atHome = await server(introducer);
+  await atHome.list(phone, other);
+  const [connection, otherConnection] = [await come(introducer, phone), await come(introducer, other)];
+  await connection.next();
+  await otherConnection.next();
+
+  // An id that the device claims itself is not used
+  connection.send(JSON.stringify({ type: "to_home", id: other.id, data: "shown" }));
+  assert.deepEqual(await atHome.next(), { type: "from_device", id: phone.id, data: "shown" });
+  atHome.say({ type: "to_device", id: phone.id, data: "thanks" });
+  assert.deepEqual(await connection.next(), { type: "from_home", data: "thanks" });
+  for (const wrong of [{ data: "x" }, { id: phone.id }, { id: "x", data: "x" }, { id: newNumber(), data: "x" }]) atHome.say({ type: "to_device", ...wrong });
+  connection.send(JSON.stringify({ type: "to_home", data: 1 }));
+  await atHome.alive();
+  await works(connection);
+  await works(otherConnection);
+});
+
+test("a device hears when home is not connected", async (t) => {
+  const introducer = await startIntroducer(t, home.publicKey);
+  const phone = newDevice();
+  const atHome = await server(introducer);
+  await atHome.list(phone);
+  const connection = await come(introducer, phone);
+  await connection.next();
+  atHome.close();
+  await atHome.closed;
+  connection.send(JSON.stringify({ type: "to_home", data: "shown" }));
+  assert.deepEqual(await connection.next(), { type: "home_missing" });
+});
+
+test("a new device cannot send messages of a paired one", async (t) => {
+  const introducer = await startIntroducer(t, home.publicKey);
+  const atHome = await server(introducer);
+  const number = newNumber();
+  await atHome.openPairing(number);
+  const connection = await join(introducer, number);
+  assert.deepEqual(await atHome.next(), { type: "pairing_joined" });
+  connection.send(JSON.stringify({ type: "to_home", data: "shown" }));
+  connection.send(JSON.stringify({ type: "pairing", data: "request" }));
+  assert.deepEqual(await atHome.next(), { type: "pairing", data: "request" });
+});

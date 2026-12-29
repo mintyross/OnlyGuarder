@@ -166,7 +166,7 @@ Tailscale lets you open the viewer from outside your home, without opening anyth
 
 ### 1.8 Outside connection (optional)
 
-The **introducer** is a small helper program in your own free Cloudflare account. Your server keeps one outgoing connection to it, so your router needs no open port. **Today it lets you pair phones and computers** (part 5). Later versions will use it to reach your phone when your home goes silent. You can skip this part. Recording and the viewer at home never need it.
+The **introducer** is a small helper program in your own free Cloudflare account. Your server keeps one outgoing connection to it, so your router needs no open port. **Today it lets you pair phones and computers, and phones confirm their alerts through it** (part 5). Later versions will use it to reach your phone when your home goes silent. You can skip this part. Recording and the viewer at home never need it.
 
 You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a copy of this project.
 
@@ -297,7 +297,7 @@ The label and the room are stamped on every live picture and shown as subtitles 
 3. Walk in front of a camera.
 4. Give it a few seconds, then click the camera's tile. Its page shows the live picture, with **Motion events** and **Footage** below it.
 5. On the same page, the admin can change the sensitivity and the recording size, and pause or resume recording.
-6. Optional: set up **push alerts**. Open **Settings**, then **Storage and alerts**, and enter an **ntfy topic address**, or a **Telegram chat id** and **bot token**. Walk in front of the camera again and check that the alert arrives.
+6. Optional: set up **alerts**. The Viewer app gets them once a phone is paired (part 5.3). As a second way, or without the app, open **Settings**, then **Storage and alerts**, and enter an **ntfy topic address**, or a **Telegram chat id** and **bot token**. Walk in front of the camera again and check that the alert arrives.
 
 > [!IMPORTANT]
 > If a camera shows **Waiting for the first picture from this camera**, the phone has not sent its first picture yet. Give it a minute, then check *Trouble?* below.
@@ -323,7 +323,7 @@ The app looks for new versions by itself and installs them while it is closed, i
 
 ### 5.2 Pair a phone or a computer (optional)
 
-A paired device has its own key, and your home knows it. **Today a paired device shows whether your home is there, also when you are away.** Alerts and video from anywhere come in later versions. You still log in as before.
+A paired device has its own key, and your home knows it. **A paired device shows whether your home is there, also when you are away, and a paired phone of an admin can get alerts** (part 5.3). Video from anywhere comes in a later version. You still log in as before.
 
 You need the outside connection from part 1.8 and your second factor. **Only an admin can pair devices, and only at home**, not through Tailscale. Open the viewer with the address that your other devices use too, such as `http://192.168.1.50:8000`.
 
@@ -339,6 +339,23 @@ All admins get a notification about every new device. If you see one that nobody
 The state is under **App settings** in the app, and on the page that opened on the computer.
 
 **If you lose a device**, open **My security** on another one and choose **I lost a device**. It loses its access at once. If you pair the same phone again, the viewer offers to remove its old entry. Switching off or resetting the second factor of an account removes all its paired devices.
+
+### 5.3 Turn on alerts on a phone (optional)
+
+The phone must be paired, belong to an **admin**, and have the Google Play services, as nearly all Android phones do.
+
+1. Open the app, then **App settings**, and tap **Turn on alerts**. Allow the notifications when Android asks.
+2. Your home sends a first test through Google. The app says *Alerts are on* only after this test has arrived.
+3. Open **Settings**, **My security** in the viewer and tap **Send a test alert** next to the phone. A notification should appear within seconds.
+
+> [!NOTE]
+> If the app says that your home does not answer, press **Update server** and then run the setup of the introducer again (steps 2 and 3 of part 1.8).
+
+Alerts are encrypted for your phone, so Google cannot read them. Google sees that a message is sent, and when.
+
+**The phone confirms every alert it has shown.** When no phone does that within 30 seconds, the alert also goes out through ntfy or Telegram, if one of them is set up, with the line *No phone has confirmed this alert*. **Keep one of them as the second way.**
+
+**Your home tests every phone each morning at nine**, without a sound or a notification. If a phone has not confirmed anything by 18:00, the admins get a notification that names it. The phone also checks itself: when it has heard nothing from home for a day and a half, it tries to repair the alerts and tells you if that does not work. After **Force stop** in Android's settings, a phone gets no alerts until you open the app again.
 
 ---
 

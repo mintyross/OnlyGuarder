@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
-from app import cloud_limits, keys, outside, pairing
+from app import alerts, cloud_limits, keys, outside, pairing
 
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -1015,6 +1015,10 @@ def create_app(
         },
         "paired_devices": {
             "own_name": "TEXT",
+            "push_confirmed_at": "REAL",
+            "push_tested_at": "REAL",
+            "push_warned_at": "REAL",
+            "push_reported_at": "INTEGER",
         },
     }
     for table, columns in migrations.items():
@@ -1505,11 +1509,15 @@ def create_app(
     # Time ranges with new events or footage, whose clips are prepared before anyone asks
     clip_queue: "queue.Queue[tuple[str, float, float]]" = queue.Queue()
 
-    def send_alert(title: str, message: str) -> None:
+    def send_alert(title: str, message: str, is_security: bool) -> None:
         # The test sender replaces every channel, so tests never reach the network
         if notify is not None:
             send_quietly(notify, title, message)
-            return
+        else:
+            phone_alerts.submit(title, message, is_security)
+
+    def send_backup(title: str, message: str) -> None:
+        """The way without the Viewer app, for alerts that no phone can get or has confirmed."""
         with connect() as db:
             ntfy_url = get_setting(db, "ntfy_url") or ""
             bot_token = get_setting(db, "telegram_bot_token") or ""
@@ -1545,7 +1553,7 @@ def create_app(
             )
             notif_id = cursor.lastrowid
         if not muted:
-            send_alert(title, message)
+            send_alert(title, message, is_security=not guard_id)
         return notif_id
 
     def record_change(admin: dict, title: str, message: str, push: Optional[bool] = None) -> None:
@@ -1623,10 +1631,19 @@ def create_app(
         allow_local=local_introducer,
         note_usage=cloud_use.note_report,
         on_connected=lambda: paired_devices.connected(),
-        on_message=lambda message: paired_devices.received(message),
+        on_message=lambda message: (paired_devices.received(message), phone_alerts.received(message)),
         on_lost=lambda: paired_devices.lost(),
     )
     paired_devices = pairing.PairedDevices(connect, outside_connection.send)
+    phone_alerts = alerts.Alerts(
+        connect,
+        outside_connection.send,
+        can_confirm=lambda: outside_connection.passes_messages() and not cloud_use.must_save(outside_connection.right_time()),
+        backup=send_backup,
+        warn=lambda title, message: record_notification("alerts", "", None, title, message, push=True),
+    )
+    app.state.phone_alerts = phone_alerts
+    phone_alerts.start()
     app.state.outside_connection = outside_connection
     outside_connection.start_if_set_up()
 
@@ -1988,6 +2005,16 @@ def create_app(
             raise HTTPException(status_code=404, detail="unknown device")
         return {"id": device_id, "name": name}
 
+    @app.post("/me/paired-devices/{device_id}/test-alert")
+    def send_test_alert(device_id: int, user: dict = Depends(require_session)):
+        try:
+            found = phone_alerts.try_out(user["id"], device_id)
+        except alerts.Refused as reason:
+            raise HTTPException(status_code=409, detail=str(reason))
+        if not found:
+            raise HTTPException(status_code=404, detail="unknown device")
+        return {"ok": True}
+
     @app.delete("/me/paired-devices/{device_id}")
     def remove_paired_device(device_id: int, user: dict = Depends(require_recent_check)):
         return removed_paired_device(user["id"], device_id)
@@ -2201,7 +2228,9 @@ def create_app(
 
     @app.get("/admin/outside", dependencies=[Depends(require_admin)])
     def get_outside():
-        return outside_connection.describe()
+        # An introducer from before the alerts still works, but phones cannot answer through it
+        is_old = outside_connection.connection is not None and not outside_connection.passes_messages()
+        return {**outside_connection.describe(), "is_old": is_old}
 
     @app.get("/admin/cloud-limits", dependencies=[Depends(require_admin)])
     def get_cloud_limits():
@@ -2976,11 +3005,12 @@ def create_app(
                 ).fetchone()
                 return {"id": row[0], "duplicate": True}
             min_score = float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE)
+            name = camera_name(db, guard_id)
         clip_queue.put((guard_id, body.started_at, body.ended_at))
 
         if body.score >= min_score:
             when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
-            record_notification("motion", guard_id, event_id, f"Motion: {guard_id}", f"Motion at {when}, score {body.score:.2f}")
+            record_notification("motion", guard_id, event_id, f"Motion: {name}", f"Motion at {when}, score {body.score:.2f}")
         return {"id": event_id, "duplicate": False}
 
     @app.post("/guards/{guard_id}/heartbeat")
@@ -3100,12 +3130,13 @@ def create_app(
                 (guard_id, body.started_at, body.ended_at),
             )
             movement_id = cursor.lastrowid
+            name = camera_name(db, guard_id)
         # At most one alert per phone per minute, so a phone that keeps shaking does not flood the owner
         now = time.time()
         if now - last_movement_alert.get(guard_id, 0.0) >= MOVEMENT_ALERT_COOLDOWN_S:
             last_movement_alert[guard_id] = now
             when = time.strftime("%H:%M:%S", time.localtime(body.started_at))
-            record_notification("movement", guard_id, movement_id, f"Camera moved: {guard_id}", f"The camera moved at {when}")
+            record_notification("movement", guard_id, movement_id, f"Camera moved: {name}", f"The camera moved at {when}")
         return {"id": movement_id, "duplicate": False}
 
     @app.post("/guards/{guard_id}/snapshot")

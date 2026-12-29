@@ -1,0 +1,32 @@
+{
+  "device_id": "ipVpNfrTBUzB77B-10qReQ",
+  "server_key": "BFL1vHBINuqURdWraCoj-Hc-nhdEZPZziQ58DxIyslduegaBq7W0WT4S-6qbd8vBLc61G4q-r5I1ei12RHGBVEs",
+  "device_key": "BCnK06I7Xdvn0jWF3JYvNh3TG8WcXZ2uyZai6Q7RsRCCiDxXinWs0CAIhFAWCH0ZSSDmG9RjrvtNi-82-S1i_NM",
+  "push_private_key": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgb07c2LcmlDMF1tTsh6Kqpa707udb6X7sNufJpo3zx_OhRANCAASJT5cpE1kcsXnO8jyZ0VxLXfodhvUFZBN7XwCC6xTLsZAAQHDNcsj2kSJyNayWwFJ2H4jwuf6VIG1psLBDe7mU",
+  "push_public_key": "BIlPlykTWRyxec7yPJnRXEtd-h2G9QVkE3tfAILrFMuxkABAcM1yyPaRInI1rJbAUnYfiPC5_pUgbWmwsEN7uZQ",
+  "push_secret": "lly_d9qB_NKiKiZoB3WADw",
+  "alert": {
+    "content": {
+      "id": "x3Jr0wVdP2aQ",
+      "kind": "alert",
+      "title": "Motion: Käytävä",
+      "text": "Motion at 14:03:07, score 0.82",
+      "sent_at": 1798553000000,
+      "confirm": true
+    },
+    "message": "4U3oIJLThBAKaUFzm3SvqgAAEABBBACfh02mv_yISrTKnn5_WIFbi4H3i-Z8_0chCTVbm7yCbBBa4p42AdDdFsWYQoSoMROI9APNEE5GaScSVSD_4IX71p-N9saPgjm5ByxA4WLTejNcBiU-DSbDEzK8tbFpZPjA-5GhwcwsurLcAfnXh1HXHngPZnEvI-O7zLg_2ji9m1SymkrJhO7BplDVQHYnHIW8grhTd4nlepzrZVIu7T4kkDy-cs1Mua-4lHxT199Z35eZ6sw_fD9ZX9_yyGQn7D7poB9Uc5Yf-eQczu4tw_X2opSUS6-f8_ZNghObZmTodlLqP8iFIWYK73DOhvgobtMp4cdilg5jgVbgCSgnB4C2VdREGBnnBFvkoOzZ3ZGNyHFMS6o8-eJePlq0UIzY-nmEtU-OdepK2flsfMm0dGIY0mtXzVk-4gKnCua6f45XtZiEAYXudtBawjmVNzmTnIZpClVX6vEcymDEGKBN_3-eS-_wCssxDb_6DKxQmXeV31sj"
+  },
+  "alert_for_another_phone": "XjOjo_PRWfx8xjVf0CgymAAAEABBBKANrWlGidV-XdlCwHebRzVd1d8cwb0mAiJiUAcRHxqbh2FP9azlE4vcU3jg4EIAnoTocpsQ6PAVMox3NNxIdU6Erfj9e3RdgJaWka882XAwoJ89ReuEVHTIaZz8xAPMjCmFMmYoipPbuPgxGD3eYKGp4QqlZKNrgLX8mUoT7B8PV0Zh5eF8X2l3EUcp4P_PI01cMvStmmqZrVYKwAJ--Uo0MCwxnHkOejWMTNAq5PuuADPhSfUZRG0WXadNLyTWBp44nHom_9W2IfHn2wl-Pgx0i0FfL4c3vdBXfUgZ1naeAxxf-28D6Ls6Wl9KOIOok3tOcjGSBWMCpR9NitfzR8JcDUsVI4d6Pr5BcPROEumY4ZMOejwRgTuLv2Pb70VHo5IhfnxTDCEzDKnaew_4oho9QOVD9q8uKu7VFr0MDaWA74dyJaQPzA1M-qEdSRZoSCC2ugu6ZeXS1QHW0ChoNU5yoxgferExXqCoGxRMgqL7AVQo",
+  "alert_from_another_server": "MSpLLfcJkT0zkTypQ71dyQAAEABBBEkKOEN14ZVorwyYha-anMbgota3o6r3pHyqGaNy9KjeaozplefsbxBRmRcWjfpOhR1C8Qsiakn4Mm3Q805e6Iefq5U15lpmPym0r39lSaRTE3siXmVkg1ktgUCNoQ6glu8V6Q2Qv49IjO1TbreRvuNpUEXBFwBoQkrXyo64Slh6vHLjkE2Om00a4tJYILDuIhnRqNW90F7sya2TBzTnYjuZK_8UtdrL4dcXVufEX4DjtW0P__PMd3zJhIRR1l2r4bUdPBE4WVnpgKVbwZow3rH0B7l_oRI6tnxlXbNQSN6LdSylHtSDcuHJgVJXqJ7Yh_DceElHSINl7U-s2uhwVm2bWOhHR0B5emMcfXANRyBE1HbL6qXfsgh1ynP0fGeutwIOvCKmQj_3GK4jwuixf_8xrfmkpEkKepbvfW4fPRB1rgmJPt3ChG0coRvX9zAB_e0elCp4XBS3TjZJt7dqFLDvoEMLOpY-hINTJnDNVJPEt_GD",
+  "alert_changed": "ka2P_44bMULw2GvMN7ku6QAAEABBBAk4RijjudO8Gz62LzaedFX6OS23VEy3CCYFTtllOLbVPAyAb0DzK7u7D9u-jb4TfBTEgtnizej1rOYiPUQTGxBJs4rF-SSGtBCOhQFEdEragW2UAvYJmrXKtGJu2_Js0NUWHmTaeOPOl9Swa_e6_m_BmptWVES3U0ZXpfn5T9b4vYHO-nbzXqpTvoCfV1JdJg2aL6UL4EMnKe4FQU7FVUcHWqLEhujx0WL9rlJIJVeaF5nswlukqHco7Qyn8cLbtv7ZWoeNhmN-386Hi0GpBIfMeZX41nIze44u_zXOd5iCT3cDfxwcaDsxoYjkBvzDDE85AkKg-1ZDGLorxbCXUiOnbLFUCMhqXDg0zTlugQRvC7Ew6TTJkqtJEXumNOvWgO86e_vp2x9o774IeCrdheEYj6oE_Niiniz1xj4r56PDwV51scIIc9un4Jgwy3LtwUpNLpGslGRNKpL0PvS5drDrcRzO4HoyYF_Sa3rjiy4WThQQ",
+  "from_phone": {
+    "name": "on",
+    "body": "{\"time\": 1798553000000, \"address\": \"https://fcm.googleapis.com/fcm/send/example-name:example-token-0123456789\", \"key\": \"BIlPlykTWRyxec7yPJnRXEtd-h2G9QVkE3tfAILrFMuxkABAcM1yyPaRInI1rJbAUnYfiPC5_pUgbWmwsEN7uZQ\", \"secret\": \"lly_d9qB_NKiKiZoB3WADw\"}",
+    "signature": "MUsHV8AddwTV56dNSXlnWq6CLeFWqJvBDmiUO23oJp0VyBWK37BXZb81PHPSwtpAiCSqq9rx4a-lIYGqBH-iaQ"
+  },
+  "from_server": {
+    "name": "info",
+    "body": "{\"key\": \"BEvlLy6iZiv0mN6MgzzqQaZBVyPTFtSUpuGcaJVFnAq5HsZcYjdEj_Ndg-AJCUyvMKQnrm_S82eIyzxlDtmTx4c\", \"wanted\": true, \"on\": false}",
+    "signature": "ZtuuROfOvHHjgp6kC9_PFevUedL72vFsZftf-KCnC9Lh47VgH2eLFfyHm-S0MO7Zq8n-UAP6UtNvU1h3f4FiCQ"
+  }
+}

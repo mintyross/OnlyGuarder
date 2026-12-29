@@ -166,6 +166,41 @@ class HomeConnectionTest {
         }
     }
 
+    @Test
+    fun messagesGoThroughInBothDirectionsAndAnEndIsTold() {
+        val heard = LinkedBlockingQueue<String>()
+        val connection = HomeConnection({ heard.add(it.getString("type")) }) { said.add(it) }
+        assertTrue(!connection.send("too early"))
+        val running = connection.begin()
+        val socket = accepted.next()
+        socket.say(CONNECTED)
+        assertEquals("home", heard.next())
+        socket.say("{\"type\":\"from_home\",\"data\":\"x\"}")
+        socket.say("{\"type\":\"home_missing\"}")
+        assertEquals(listOf("from_home", "home_missing"), listOf(heard.next(), heard.next()))
+
+        assertTrue(connection.send("shown"))
+        val frame = socket.getInputStream().run {
+            soTimeoutOf(socket)
+            read()
+            val size = read() and 0x7f
+            val mask = ByteArray(4) { read().toByte() }
+            String(ByteArray(size) { (read() xor mask[it % 4].toInt()).toByte() })
+        }
+        assertEquals("to_home shown", org.json.JSONObject(frame).run { "${getString("type")} ${getString("data")}" })
+
+        socket.close()
+        assertEquals("lost", heard.next())
+        assertTrue(!connection.send("too late"))
+        connection.stop()
+        assertTrue(running.hasEnded())
+        assertNull(heard.poll())
+    }
+
+    private fun soTimeoutOf(socket: Socket) {
+        socket.soTimeout = 5_000
+    }
+
     private companion object {
         const val CONNECTED = "{\"type\":\"home\",\"silent\":false}"
         const val NO_CONNECTION = "Paired, but there is no connection from outside at the moment."

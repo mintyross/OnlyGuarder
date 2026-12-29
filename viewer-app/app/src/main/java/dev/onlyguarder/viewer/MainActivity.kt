@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
@@ -39,13 +40,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 
 /** The only window of the app: the viewer page, the app's own panels above it, and a line for messages below it. */
 class MainActivity : Activity(), PageHost {
     private val store by lazy { HomeStore(this) }
-    private val appName = "OnlyGuarderViewer/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})"
-    private val server by lazy { HomeServer(store, appName) }
-    private val pairedHome: PairedHome by lazy { PairedHome(store, appName) { runOnUiThread { statusLine?.text = pairedHome.status } } }
+    private val server by lazy { HomeServer(store, HomeLine.appName) }
+    private val pairedHome: PairedHome by lazy { PairedHome(applicationContext, store) { runOnUiThread { statusLine?.text = pairedHome.status } } }
     private val workers = Executors.newFixedThreadPool(6)
     private lateinit var frame: FrameLayout
     private lateinit var page: ViewerPage
@@ -60,6 +61,9 @@ class MainActivity : Activity(), PageHost {
     // Shows the state of the pairing while a panel with it is open
     private var statusLine: TextView? = null
     private var isPairing = false
+    private var isChangingAlerts = false
+    // The words of the alert that was tapped, for a place where the viewer cannot be reached
+    private var tappedAlert: String? = null
     // The text and the bar in the line for messages, while a step takes time
     private var progress: Pair<TextView, ProgressBar>? = null
 
@@ -90,13 +94,26 @@ class MainActivity : Activity(), PageHost {
         setContentView(frame)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networks)
         Updates.planDailyCheck(this)
+        if (savedInstanceState == null) noteTappedAlert(intent)
         if (store.addresses.isEmpty() || store.key == null) showHomePanel() else openViewer(savedInstanceState?.getString("part"))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        noteTappedAlert(intent)
+        if (tappedAlert != null && problem != null) openViewer(page.openPart)
+    }
+
+    /** Other apps can open this window too, so only the number of the alert is taken from them, not its words. */
+    private fun noteTappedAlert(intent: Intent) {
+        tappedAlert = intent.getStringExtra(Alerts.ALERT_ID)?.let(AlertStore(this)::textOf)
     }
 
     override fun onStart() {
         super.onStart()
         page.onResume()
         pairedHome.start()
+        checkAlerts()
         Updates.appIsOpen = true
         Updates.onProblem = { text -> runOnUiThread { say(text, stays = true, action = "Try again") { install() } } }
         val installNow = installAfterPermission && packageManager.canRequestPackageInstalls()
@@ -143,7 +160,7 @@ class MainActivity : Activity(), PageHost {
     private val networks = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             server.networkChanged()
-            pairedHome.networkChanged()
+            HomeLine.networkChanged()
             runOnUiThread { if (problem is NoAnswer) openViewer(page.openPart) }
         }
 
@@ -159,6 +176,7 @@ class MainActivity : Activity(), PageHost {
     }
 
     override fun pageShown() {
+        tappedAlert = null
         if (problem == null && store.key != null) hidePanel()
     }
 
@@ -166,6 +184,10 @@ class MainActivity : Activity(), PageHost {
         if (store.key == null) return
         this.problem = problem
         showPanel {
+            tappedAlert?.let { alert ->
+                title(alert.substringBefore('\n'))
+                text(alert.substringAfter('\n'))
+            }
             title(if (problem is WrongServer) "This is not your home" else "No connection")
             text(problem.message.orEmpty())
             if (pairedHome.isPaired && problem is NoAnswer) statusLine = text(pairedHome.status)
@@ -270,6 +292,10 @@ class MainActivity : Activity(), PageHost {
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
+        if (code == ALERTS) {
+            turnOnAlerts(mayAsk = false)
+            return
+        }
         val path = waitingDownload ?: return
         waitingDownload = null
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) download(path)
@@ -348,11 +374,62 @@ class MainActivity : Activity(), PageHost {
                 if (problem != null) {
                     say(problem.message ?: "The pairing did not work.")
                 } else {
-                    say("This phone is paired with your home.")
+                    offerAlerts("This phone is paired with your home.")
                     if (Updates.appIsOpen) pairedHome.start()
                     // A code can also be the first contact with the home
                     if (!knewHome && store.addresses.isNotEmpty()) openViewer() else if (panel.visibility == View.VISIBLE) showHomePanel()
                 }
+            }
+        }
+    }
+
+    // Alerts
+
+    private fun offerAlerts(words: String) {
+        store.offeredAlerts = true
+        say(words, stays = true, action = "Turn on alerts") { turnOnAlerts() }
+        line.postDelayed(hideLine, 30_000)
+    }
+
+    private fun checkAlerts() {
+        val app = applicationContext
+        if (!AlertStore(app).isOn) {
+            if (pairedHome.isPaired && !store.offeredAlerts) offerAlerts("Alerts from your home can now reach this phone.")
+            return
+        }
+        thread(name = "alert-check", isDaemon = true) {
+            val error = runCatching { Alerts.checkNow(app) }.exceptionOrNull() ?: return@thread
+            runOnUiThread { say(if (error is AlertProblem) "Alerts do not work: ${error.message}" else "The alerts could not be checked.") }
+        }
+    }
+
+    private fun turnOnAlerts(mayAsk: Boolean = true) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && mayAsk) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), ALERTS)
+            return
+        }
+        if (!Alerts.canShow(this)) {
+            say("Notifications are not allowed for this app.", stays = true, action = "Settings") { openNotificationSettings() }
+            return
+        }
+        changeAlerts("Turning on alerts. Your home sends a first test, which can take a minute.", "Alerts are on.") { Alerts.turnOn(it) }
+    }
+
+    private fun openNotificationSettings() =
+        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+
+    private fun changeAlerts(during: String, after: String, change: (Context) -> Unit) {
+        if (isChangingAlerts) return
+        isChangingAlerts = true
+        showProgress(during)
+        val app = applicationContext
+        thread(name = "alert-change", isDaemon = true) {
+            val error = runCatching { change(app) }.exceptionOrNull()
+            runOnUiThread {
+                isChangingAlerts = false
+                if (isDestroyed) return@runOnUiThread
+                say(if (error == null) after else (error as? AlertProblem)?.message ?: "That did not work. Try again later.")
+                if (panel.visibility == View.VISIBLE && problem == null && statusLine != null) showHomePanel()
             }
         }
     }
@@ -382,6 +459,16 @@ class MainActivity : Activity(), PageHost {
                 text("Pairing", muted = true)
                 statusLine = text(pairedHome.status)
                 button(if (pairedHome.isPaired) "Pair again with a code" else "Scan a pairing code", quiet = true) { scan() }
+                if (pairedHome.isPaired) {
+                    text("Alerts", muted = true)
+                    text(Alerts.describe(this@MainActivity))
+                    if (!AlertStore(this@MainActivity).isOn) {
+                        button("Turn on alerts") { turnOnAlerts() }
+                    } else {
+                        if (!Alerts.canShow(this@MainActivity)) button("Allow notifications") { openNotificationSettings() }
+                        button("Turn off alerts", quiet = true) { changeAlerts("Turning off alerts…", "Alerts are off on this phone.") { Alerts.turnOff(it) } }
+                    }
+                }
                 button("Close", quiet = true) { if (problem == null) hidePanel() else openViewer(page.openPart) }
                 text("OnlyGuarder Viewer ${BuildConfig.VERSION_NAME}", muted = true)
                 button("Look for a new version", quiet = true) { checkForUpdate(asked = true) }
@@ -541,5 +628,6 @@ class MainActivity : Activity(), PageHost {
 
     private companion object {
         const val SCAN = 2
+        const val ALERTS = 3
     }
 }

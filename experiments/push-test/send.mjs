@@ -1,6 +1,6 @@
 // Creates the server key, encrypts an alert (RFC 8291) and hands it to the push service.
 //   node send.mjs key                 prints the public key for the app build
-//   node send.mjs send [delay s]      sends one alert to data/subscription.json
+//   node send.mjs send [delay s] [file]   sends one alert to data/subscription.json, or to another file in data
 //   node send.mjs sample              writes the encrypted sample for the unit test
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -42,8 +42,8 @@ function authorization(endpoint) {
   return `vapid t=${unsigned}.${b64(crypto.sign("sha256", Buffer.from(unsigned), { key, dsaEncoding: "ieee-p1363" }))}, k=${point}`;
 }
 
-async function send(delay) {
-  const target = JSON.parse(fs.readFileSync(path.join(data, "subscription.json"), "utf8"));
+async function send(delay, file = "subscription.json") {
+  const target = JSON.parse(fs.readFileSync(path.join(data, path.basename(file)), "utf8"));
   if (new URL(target.endpoint).origin !== "https://fcm.googleapis.com") throw new Error("unexpected push service");
   if (delay) { console.log(`Sending in ${delay} s`); await new Promise((r) => setTimeout(r, delay * 1000)); }
   const sentAt = Date.now(), id = Math.floor(sentAt / 1000) % 1000000;
@@ -70,8 +70,8 @@ function sample() {
   console.log("Sender matches the RFC 8291 example");
 }
 
-const [, , command, value] = process.argv;
+const [, , command, value, file] = process.argv;
 if (command === "key") console.log(serverKey().point);
-else if (command === "send") await send(Number(value) || 0);
+else if (command === "send") await send(Number(value) || 0, file);
 else if (command === "sample") sample();
-else { console.log("Use: node send.mjs key | send [delay in seconds] | sample"); process.exitCode = 1; }
+else { console.log("Use: node send.mjs key | send [delay in seconds] [file] | sample"); process.exitCode = 1; }

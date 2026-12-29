@@ -63,13 +63,18 @@ CREATE TABLE IF NOT EXISTS paired_devices (
     name TEXT NOT NULL,
     paired_at REAL NOT NULL,
     last_seen_at REAL,
-    -- For alerts, which are not built yet
+    -- For alerts, see alerts.py. push_failed_at is when Google refused the address
     push_address TEXT,
     push_public_key TEXT,
     push_secret TEXT,
     push_failed_at REAL,
     -- What the device called itself, which stays the same when a person renames it
-    own_name TEXT
+    own_name TEXT,
+    push_confirmed_at REAL,
+    push_tested_at REAL,
+    push_warned_at REAL,
+    -- The time in milliseconds that the phone signed when it turned alerts on or off
+    push_reported_at INTEGER
 );
 """
 
@@ -193,6 +198,19 @@ def read_request(shared: Secrets, sealed: str) -> Device:
     check_signature(body["key"], message["signature"], signed_text("request", shared.number, body["key"], message["body"]))
     name = clean_name(body.get("name")) or ("Phone" if body["kind"] == "phone" else "Computer")
     return Device(body["key"], body["kind"], name)
+
+
+def describe_alerts(kind: str, is_admin: bool, has_address: bool, failed_at, warned_at, confirmed_at) -> Optional[dict]:
+    """The state of the alerts of one paired device for the viewer. Computers get no alerts."""
+    if kind != "phone":
+        return None
+    if not is_admin:
+        state = "not admin"
+    elif not has_address:
+        state = "off" if failed_at is None else "stopped"
+    else:
+        state = "on" if warned_at is None else "silent"
+    return {"state": state, "confirmed_at": confirmed_at}
 
 
 class Refused(Exception):
@@ -418,10 +436,15 @@ class PairedDevices:
     def of_user(self, user_id: int) -> list[dict]:
         with self.open_db() as db:
             rows = db.execute(
-                "SELECT id, kind, name, paired_at, last_seen_at FROM paired_devices WHERE user_id = ? ORDER BY paired_at DESC",
+                "SELECT p.id, p.kind, p.name, p.paired_at, p.last_seen_at, u.is_admin, p.push_address IS NOT NULL, "
+                "p.push_failed_at, p.push_warned_at, p.push_confirmed_at "
+                "FROM paired_devices p JOIN users u ON u.id = p.user_id WHERE p.user_id = ? ORDER BY p.paired_at DESC",
                 (user_id,),
             ).fetchall()
-        return [dict(zip(("id", "kind", "name", "paired_at", "last_seen_at"), row)) for row in rows]
+        return [
+            {**dict(zip(("id", "kind", "name", "paired_at", "last_seen_at"), row)), "alerts": describe_alerts(row[1], *row[5:])}
+            for row in rows
+        ]
 
     def rename(self, user_id: int, row_id: int, name: str) -> bool:
         with self.open_db() as db:

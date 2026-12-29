@@ -10,11 +10,11 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import java.util.UUID
 
 /** Talks to the messaging service of Google Play services without a Firebase project or library. */
 object GoogleMessaging {
 
-    private const val CHANNEL_ID = "onlyguarder-test"
     private const val SEND = 1
     private const val BROADCAST_ACK = 2
     private const val RPC_ACK = 3
@@ -22,11 +22,13 @@ object GoogleMessaging {
 
     /** Asks for a Web Push address that belongs to the server's public key. Returns the token or an error. */
     fun register(context: Context, serverKey: String, done: (token: String?, error: String?) -> Unit) {
+        // Play services gives the same address again for a name it knows, also when Google no longer accepts it
+        val name = "onlyguarder-test-" + UUID.randomUUID()
         val data = Bundle().apply {
             putString("scope", "GCM")
-            for (name in listOf("sender", "subscription", "X-subscription")) putString(name, serverKey)
-            for (name in listOf("subtype", "X-subtype")) putString(name, "wp:$CHANNEL_ID")
-            putString("kid", "0:$CHANNEL_ID")
+            for (field in listOf("sender", "subscription", "X-subscription")) putString(field, serverKey)
+            for (field in listOf("subtype", "X-subtype")) putString(field, "wp:$name")
+            putString("kid", "0:$name")
         }
         call(context, SEND, data, oneWay = false) { answer, error ->
             val result = answer?.getBundle("data")

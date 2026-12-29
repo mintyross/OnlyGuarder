@@ -1,3 +1,22 @@
+## 2026-12-29, alerts anywhere, step 4 of Stage 3, parts A to E (this commit, after 8077f5a)
+
+Done, plan: `docs/ALERTS_STEP_4_PLAN.md`, approved by the owner. Part A passed: a test app got alerts in deep sleep on the Poco and an emulator.
+Done, server (`alerts.py`): every alert goes encrypted and signed through Google to all phones of admins. Without a confirmation in 30 seconds it goes out through ntfy or Telegram. A silent test every day at 9:00, and one warning at 18:00 that names the phone. *Send a test alert* in the viewer. Alerts name the camera as the owner named it.
+Done, introducer version 3: paired devices and home can send each other messages. The limit for one visitor is 20 a minute, before it was 10. **It needs a new run of the setup.**
+Done, Viewer app: *Turn on alerts*, receiving and confirming, its own daily check, and one shared connection (`HomeLine.kt`). Connections on Android 8 and 9 no longer wait forever for a silent server.
+Decided by the owner (2026-12-29): the app registers with Google directly, on condition of the daily test now and the app's own question to the introducer in step 5. No test over a whole night. One confirmation is enough, and the test times are fixed.
+Verified on an emulator (Android 17) with `viewer-app/device-test/alerts.py`, with the real Google in between: app open, closed and in deep sleep, a lost address, the daily check, a tapped alert without home, and no permission. The older checks `viewer` and `trust` of `run.mjs` passed too.
+Verified on this computer: the tests of the introducer (42) and the Viewer app (51), and the parts of the server tests that changed. The new cards in the viewer were looked at in a browser.
+Not verified: the real home server and introducer, any real phone with the new app, mobile data, a whole night, Android 8 and 9, and *Your home is silent* on a phone.
+Found: Google gives out dead addresses at times (answer 410), so every registration uses a new name.
+Found: Google declared its registration tokens outdated in 2026 without a date. The plan names the way out.
+Pending, owner, in this order: *Update* on the server, `npm ci --prefix introducer` if needed and `node introducer/setup.js`, the update of the app, *Turn on alerts*, then the tests on real phones: locked on mobile data, swiped away, after a restart, notifications off, *Force stop*, flight mode, home without internet. Keep Telegram set up.
+Pending, other: the release of the Viewer app for this commit, a trial of about a week, then the decision on alerts for computers (part G). `README.md` and the open points of the entries below. `dev.onlyguarder.pushtest` is still on the Poco.
+Next step: part F with the owner. Step 5 begins only after the trial.
+Open question: may the README say that phones need the app?
+
+---
+
 ## 2026-12-29, phone browsers closed, quicker return after an internet break (this commit, after 72e4538)
 
 Done, viewer: a phone browser shows only where to get the Viewer app and which address to type there. It sends no request to the server. iPhones read that there is no app for them. Computers and the app are unchanged. `docs/SETUP.md` says the same. **Step 3 of Stage 3 is built.**

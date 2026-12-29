@@ -2697,7 +2697,19 @@ async function confirmIdentity() {
 
 const PAIRED_UNUSED_S = 90 * 24 * 3600;
 
-function pairedDeviceCards(devices, path, reload, { canRename = false, afterRemove = null } = {}) {
+// The words for the alerts of a paired phone. A computer has none
+function alertsText(alerts) {
+  const last = alerts.confirmed_at ? `, last confirmed ${timeText(alerts.confirmed_at)}` : "";
+  return {
+    on: `Alerts work${last}`,
+    silent: `Has not confirmed an alert lately${last}. The phone may be off or without internet, or alerts no longer reach it.`,
+    stopped: "Alerts stopped, because Google no longer accepts this phone's address. Open the app on the phone to renew it.",
+    off: "Alerts are off. Turn them on in the app, under App settings.",
+    "not admin": "No alerts. They go only to admins.",
+  }[alerts.state];
+}
+
+function pairedDeviceCards(devices, path, reload, { canRename = false, afterRemove = null, say = null } = {}) {
   const cards = el("div", "settings-cards");
   if (!devices.length) cards.append(el("p", "settings-help", "No device is paired yet."));
   for (const device of devices) {
@@ -2710,8 +2722,22 @@ function pairedDeviceCards(devices, path, reload, { canRename = false, afterRemo
       el("div", "settings-card-meta", `${device.kind === "phone" ? "Phone" : "Computer"} · ${seen}`),
       el("div", "settings-card-meta", `Paired ${timeText(device.paired_at)}`),
     );
+    if (device.alerts) main.append(el("div", "settings-card-meta", alertsText(device.alerts)));
     if (unused) main.append(el("div", "settings-card-meta", "Not used for more than 90 days. Remove it if you do not need it any more."));
     const buttons = el("div", "row");
+    // Only for the devices of the person who is logged in
+    if (say && device.alerts && ["on", "silent"].includes(device.alerts.state)) {
+      const test = button("Send a test alert", "secondary small", () => settingsWithBusy(test, async () => {
+        try {
+          await api("POST", `${path}/${device.id}/test-alert`);
+          await reload(`A test alert is on its way to "${device.name}".`);
+        } catch (error) {
+          await reload();
+          say(error.message);
+        }
+      }));
+      buttons.append(test);
+    }
     if (canRename) buttons.append(button("Rename", "secondary small", () => renamePairedDialog(device, path, reload)));
     buttons.append(button("Remove", "danger small", () => settingsConfirm({
       title: `Remove "${device.name}"?`,
@@ -4333,8 +4359,9 @@ function renderSettings(section) {
     );
 
     const alertGroup = settingsGroup("Alerts");
+    alertGroup.append(el("p", "settings-help", "Alerts go to the Viewer app on the paired phones of all admins. When no phone confirms an alert within 30 seconds, or no phone has alerts on, it goes out through ntfy or Telegram."));
     alertGroup.append(
-      settingsRow("Push alert address (ntfy)", "A topic address such as https://ntfy.example.net/onlyguarder. Empty turns push alerts off.", ntfy, ntfy.id),
+      settingsRow("Push alert address (ntfy)", "A topic address such as https://ntfy.example.net/onlyguarder. Empty turns ntfy off.", ntfy, ntfy.id),
       ntfyError,
       settingsRow("Alert from motion score", "Send an alert when motion reaches this score, from 0 to 1.", score, score.id),
       scoreError,
@@ -5138,9 +5165,10 @@ function renderSettings(section) {
 
     const pairedGroup = settingsGroup("Paired devices");
     pairedGroup.append(
-      el("p", "settings-help", "Phones and computers that your home knows by their own key. This prepares alerts and access from anywhere, which come in later versions."),
+      el("p", "settings-help", "Phones and computers that your home knows by their own key. A phone of an admin can get alerts, also away from home. Video from anywhere comes in a later version."),
       pairedDeviceCards(paired, "/me/paired-devices", reload, {
         canRename: true,
+        say,
         afterRemove: (removed) => offerToEndOwnLogin(removed, devices, reload),
       }),
     );
@@ -5187,6 +5215,7 @@ function renderSettings(section) {
       meta.textContent = "";
       if (outside.state === "connected") meta.append(el("div", "", `Connected since ${timeText(outside.since)}`));
       if (outside.reason) meta.append(el("div", "", outside.reason));
+      if (outside.is_old) meta.append(el("div", "", "The introducer is older than this server, so phones cannot confirm alerts. Run the setup again."));
       if (outside.state === "broken") meta.append(el("div", "", "The server keeps trying. Recording and the viewer at home are not affected."));
       if (!off) meta.append(el("div", "", `Introducer: ${outside.host}`));
 

@@ -11,25 +11,31 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Receives the encrypted messages from Google Play services. */
 class PushReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val store = Store(context)
+        var id = 0
         val body = intent.getByteArrayExtra("rawData") ?: return
         val sleeping = !(context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
         try {
             val text = String(WebPushCrypto.decrypt(body, store.privateKey, store.publicPoint, store.auth))
             val message = JSONObject(text)
             val delay = System.currentTimeMillis() - message.getLong("sentAt")
-            store.addLog("Received #${message.getInt("id")} after $delay ms, screen ${if (sleeping) "off" else "on"}")
-            show(context, message.getInt("id"), message.getString("title"), message.getString("text"))
+            id = message.getInt("id")
+            store.addLog("Received #$id after $delay ms, screen ${if (sleeping) "off" else "on"}")
+            show(context, id, message.getString("title"), message.getString("text"))
         } catch (error: Exception) {
             store.addLog("Could not read a message: ${error.javaClass.simpleName}")
         }
         val pending = goAsync()
-        GoogleMessaging.confirm(context, intent.extras ?: Bundle()) { pending.finish() }
+        val left = AtomicInteger(2)
+        val done = { if (left.decrementAndGet() == 0) pending.finish() }
+        WebTry.run(context, id, done)
+        GoogleMessaging.confirm(context, intent.extras ?: Bundle(), done)
         context.sendBroadcast(Intent(ACTION_CHANGED).setPackage(context.packageName))
     }
 

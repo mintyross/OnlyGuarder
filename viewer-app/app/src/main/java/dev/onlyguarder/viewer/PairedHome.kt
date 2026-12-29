@@ -1,19 +1,19 @@
 package dev.onlyguarder.viewer
 
+import android.content.Context
 import android.os.Build
 import org.json.JSONObject
 import java.io.IOException
-import kotlin.concurrent.thread
 
 /** Why a pairing did not work. The message is meant for the person. */
 class PairingProblem(message: String) : IOException(message)
 
 /**
- * Pairs this phone with the home, and keeps a connection to the introducer while the app is open. [onChange]
+ * Pairs this phone with the home, and uses the connection to the introducer while the app is open. [onChange]
  * is called on other threads whenever [status] has changed.
  */
-class PairedHome(private val store: HomeStore, private val appName: String, private val onChange: () -> Unit) {
-    private var connection: HomeConnection? = null
+class PairedHome(private val context: Context, private val store: HomeStore, private val onChange: () -> Unit) {
+    private var user: HomeLine.User? = null
 
     @Volatile
     private var pairingLine: IntroducerLine? = null
@@ -34,31 +34,15 @@ class PairedHome(private val store: HomeStore, private val appName: String, priv
 
     @Synchronized
     fun start() {
-        if (connection != null || !isPaired) return
+        if (user != null || !isPaired) return
         status = CONNECTING
-        val next = HomeConnection { status = it }
-        connection = next
-        thread(name = "paired-home", isDaemon = true) {
-            val key = store.pairedKey?.let(PhoneKey::load)
-            val introducer = store.introducer
-            val id = store.pairedId
-            if (key == null || introducer == null || id == null) {
-                next.say("The key of this phone is gone. Pair the phone again.")
-            } else {
-                next.run { time -> IntroducerLine(introducer, Pairing.devicePath(key, introducer, id, time), appName, isEncrypted(introducer)) }
-            }
-        }
+        user = HomeLine.User(onStatus = { status = it }).also { HomeLine.enter(context, it) }
     }
 
     @Synchronized
     fun stop() {
-        connection?.stop()
-        connection = null
-    }
-
-    @Synchronized
-    fun networkChanged() {
-        connection?.networkChanged()
+        user?.let(HomeLine::leave)
+        user = null
     }
 
     // Pairing
@@ -81,7 +65,7 @@ class PairedHome(private val store: HomeStore, private val appName: String, priv
         try {
             val name = "Android phone (${Build.MODEL}), OnlyGuarder Viewer".take(60)
             val current = try {
-                IntroducerLine(pairing.introducer, "/device?pairing=${pairing.number}", appName, isEncrypted(pairing.introducer))
+                IntroducerLine(pairing.introducer, "/device?pairing=${pairing.number}", HomeLine.appName, HomeLine.isEncrypted(pairing.introducer))
             } catch (_: IOException) {
                 throw PairingProblem("There is no connection. Check that this phone is on the internet, and try again.")
             }
@@ -97,6 +81,9 @@ class PairedHome(private val store: HomeStore, private val appName: String, priv
                 val result = pairing.readResult(nextSealed(it), key.publicKey, serverKey)
                 if (result.optBoolean("refused")) throw PairingProblem("This phone was not added, because somebody pressed Refuse.")
                 stop()
+                HomeLine.close()
+                // The alerts belonged to the old pairing
+                AlertStore(context).clear()
                 store.paired(pairing.introducer, result.getString("id"), key.name)
                 if (store.key == null) learnHome(serverKey, result)
                 done = true
@@ -138,12 +125,12 @@ class PairedHome(private val store: HomeStore, private val appName: String, priv
 
     fun forget() {
         stop()
+        HomeLine.close()
+        AlertStore(context).clear()
         store.forgetPairing()
         PhoneKey.keepOnly(null)
         status = "This phone is not paired."
     }
-
-    private fun isEncrypted(introducer: String) = !(BuildConfig.DEBUG && introducer.startsWith("127.0.0.1:"))
 
     private companion object {
         const val CONNECTING = "Paired. Connecting…"

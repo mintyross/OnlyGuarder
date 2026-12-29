@@ -37,6 +37,11 @@ class HomeStore(context: Context) {
         values.edit().remove("introducer").remove("paired_id").remove("paired_key").commit()
     }
 
+    /** Whether this phone was asked once if it should get alerts */
+    var offeredAlerts: Boolean
+        get() = values.getBoolean("offered_alerts", false)
+        set(done) = values.edit().putBoolean("offered_alerts", done).apply()
+
     /** The viewer page that the home server signed last */
     var screens: ByteArray?
         get() = if (screensFile.exists()) screensFile.readBytes() else null

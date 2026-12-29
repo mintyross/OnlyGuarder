@@ -179,7 +179,7 @@ def outside_threads():
 def test_nothing_runs_until_it_is_set_up(start, tmp_path):
     before = outside_threads()
     client = log_in(start())
-    assert client.get("/admin/outside").json() == {"state": "off", "host": None, "since": None, "reason": None}
+    assert client.get("/admin/outside").json() == {"state": "off", "host": None, "since": None, "reason": None, "is_old": False}
     assert outside_threads() == before
     assert query(tmp_path, "SELECT key FROM settings WHERE key LIKE 'outside%' OR key LIKE '%private_key'") == []
 
