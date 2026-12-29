@@ -2600,12 +2600,12 @@ function qrMatrix(text, forcedMask = null) {
   return grid;
 }
 
-function qrPicture(text) {
+function qrPicture(text, label = "QR code for the authenticator app") {
   const grid = qrMatrix(text);
   const edge = 4;
   const size = grid.length + edge * 2;
   const path = grid.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x + edge} ${y + edge}h1v1h-1z` : ""))).join("");
-  const svg = svgEl("svg", { class: "qr-code", viewBox: `0 0 ${size} ${size}`, role: "img", "aria-label": "QR code for the authenticator app", "shape-rendering": "crispEdges" });
+  const svg = svgEl("svg", { class: "qr-code", viewBox: `0 0 ${size} ${size}`, role: "img", "aria-label": label, "shape-rendering": "crispEdges" });
   svg.append(svgEl("rect", { width: size, height: size, fill: "#fff" }), svgEl("path", { d: path, fill: "#000" }));
   return svg;
 }
@@ -2685,6 +2685,270 @@ async function confirmIdentity() {
       },
       onClose: () => resolve(passed),
     });
+  });
+}
+
+// Paired devices: the list, a new pairing and a lost device
+
+const PAIRED_UNUSED_S = 90 * 24 * 3600;
+
+function pairedDeviceCards(devices, path, reload, canRename) {
+  const cards = el("div", "settings-cards");
+  if (!devices.length) cards.append(el("p", "settings-help", "No device is paired yet."));
+  for (const device of devices) {
+    const card = el("article", "settings-card");
+    const main = el("div", "settings-card-main");
+    const seen = device.last_seen_at ? `Last connected ${timeText(device.last_seen_at)}` : "Has not connected yet";
+    const unused = Date.now() / 1000 - (device.last_seen_at || device.paired_at) > PAIRED_UNUSED_S;
+    main.append(
+      el("div", "settings-card-title", device.name),
+      el("div", "settings-card-meta", `${device.kind === "phone" ? "Phone" : "Computer"} · ${seen}`),
+      el("div", "settings-card-meta", `Paired ${timeText(device.paired_at)}`),
+    );
+    if (unused) main.append(el("div", "settings-card-meta", "Not used for more than 90 days. Remove it if you do not need it any more."));
+    const buttons = el("div", "row");
+    if (canRename) buttons.append(button("Rename", "secondary small", () => renamePairedDialog(device, path, reload)));
+    buttons.append(button("Remove", "danger small", () => settingsConfirm({
+      title: `Remove "${device.name}"?`,
+      message: "Your home no longer accepts it from outside. To use it again, it must be paired again at home.",
+      confirmLabel: "Remove",
+      onConfirm: async () => {
+        await apiWithCheck("DELETE", `${path}/${device.id}`);
+        await reload(`"${device.name}" was removed.`);
+      },
+    })));
+    for (const node of buttons.children) node.setAttribute("aria-label", `${node.textContent} ${device.name}`);
+    card.append(main, buttons);
+    cards.append(card);
+  }
+  return cards;
+}
+
+function renamePairedDialog(device, path, reload) {
+  const input = el("input");
+  input.id = "paired-name";
+  input.type = "text";
+  input.maxLength = 60;
+  input.value = device.name;
+  const caption = el("label", "settings-label", "Name of the device");
+  caption.htmlFor = input.id;
+  const field = el("div", "proof-field");
+  field.append(caption, input);
+  const dialog = settingsDialog({
+    title: "Rename the device",
+    body: field,
+    actions: [
+      { label: "Cancel", className: "secondary", action: (d) => d.close() },
+      {
+        label: "Save",
+        className: "primary",
+        action: async (d) => {
+          if (!input.value.trim()) { d.error("Enter a name."); return; }
+          await api("PUT", `${path}/${device.id}`, { name: input.value });
+          d.close();
+          await reload("The name was saved.");
+        },
+      },
+    ],
+  });
+  submitOnEnter(field, dialog.panel);
+  input.select();
+}
+
+async function pairedDevicesOfDialog(user, say) {
+  const path = `/admin/users/${user.id}/paired-devices`;
+  const body = el("div", "settings-dialog-body");
+  const fill = async (text) => {
+    const devices = await api("GET", path);
+    body.textContent = "";
+    body.append(pairedDeviceCards(devices, path, fill, false));
+    if (text) say(text, true);
+  };
+  try {
+    await fill();
+  } catch (error) {
+    say(error.message);
+    return;
+  }
+  settingsDialog({
+    title: `Paired devices of "${user.username}"`,
+    body,
+    actions: [{ label: "Close", className: "secondary", action: (dialog) => dialog.close() }],
+  });
+}
+
+// What the window says when a pairing has ended without a new device
+const PAIRING_ENDS = {
+  ended: "This code has ended.",
+  left: "The device has closed the connection.",
+  failed: "The pairing was stopped, because something did not arrive as it was sent. If this happens again, somebody may be disturbing it.",
+  refused: "The device was refused.",
+};
+
+async function pairDeviceDialog(reload) {
+  let code = null;
+  let timer = null;
+  const stop = () => {
+    clearInterval(timer);
+    // Ends an unused code, and refuses a device that is still waiting
+    if (code) api("DELETE", `/me/pairings/${code.id}`).catch(() => {});
+    code = null;
+  };
+  const dialog = settingsDialog({ title: "Pair a device", body: el("p", "settings-help", "Making a code…"), onClose: stop });
+  const closeButton = { label: "Cancel", className: "secondary", action: (d) => d.close() };
+
+  const ended = (text) => {
+    clearInterval(timer);
+    code = null;
+    dialog.setBody(el("p", "settings-help", text));
+    dialog.setActions([
+      { label: "Close", className: "secondary", action: (d) => d.close() },
+      { label: "Make a new code", className: "primary", action: begin },
+    ]);
+  };
+
+  const showCode = () => {
+    const body = el("div", "settings-dialog-body");
+    const app = window.OnlyGuarderApp;
+    const phoneBrowser = !app && /Android|iPhone|iPad|Mobile/.test(navigator.userAgent);
+    body.append(
+      el("p", "settings-help", app ? "Pair the phone you are holding:" : "Scan this with the OnlyGuarder Viewer app, under App settings:"),
+    );
+    if (app) {
+      const canPair = typeof app.pair === "function";
+      body.append(canPair
+        ? button("Pair this phone", "primary", () => { app.pair(code.link); })
+        : el("p", "settings-help", "Update this app first, under App settings."));
+      body.append(el("p", "settings-help", "Or scan this with the app on another phone, under App settings:"));
+    }
+    body.append(qrPicture(code.link, "QR code for the new device"));
+    if (!app && !phoneBrowser) {
+      const link = el("a", "btn btn-secondary", "Pair this computer");
+      link.href = code.link;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      body.append(el("p", "settings-help", "Or pair the computer you are using. A new page opens, and you come back here:"), link);
+    }
+    body.append(el("p", "settings-help", "The code works once, for ten minutes. Show it to nobody else."));
+    dialog.setBody(body);
+    dialog.setActions([closeButton]);
+  };
+
+  const showDevice = (device) => {
+    const body = el("div", "settings-dialog-body");
+    const card = el("div", "settings-code-panel");
+    card.append(el("div", "settings-card-title", device.name), el("div", "settings-card-meta", device.kind === "phone" ? "Phone" : "Computer"));
+    body.append(
+      el("p", "settings-help", "This device wants to be added to your account:"),
+      card,
+      el("p", "settings-help", "Press Add only if your device shows \"Waiting for your home\". If it shows \"Code already used\", somebody else was faster: press Refuse."),
+    );
+    dialog.setBody(body);
+    dialog.setActions([
+      { label: "Refuse", className: "danger", action: async () => { stop(); ended(PAIRING_ENDS.refused); } },
+      {
+        label: "Add this device",
+        className: "primary",
+        action: async (d) => {
+          const added = await api("POST", `/me/pairings/${code.id}/add`);
+          code = null;
+          d.close();
+          await reload(`"${added.name}" is paired.`);
+        },
+      },
+    ]);
+  };
+
+  const begin = async () => {
+    dialog.setBody(el("p", "settings-help", "Making a code…"));
+    dialog.setActions([closeButton]);
+    const made = await apiWithCheck("POST", "/me/pairings");
+    if (!dialog.panel.isConnected) {
+      api("DELETE", `/me/pairings/${made.id}`).catch(() => {});
+      return;
+    }
+    code = made;
+    showCode();
+    let shown = "waiting";
+    timer = setInterval(async () => {
+      let now;
+      try {
+        now = await api("GET", `/me/pairings/${made.id}`);
+      } catch (error) {
+        if (error.status === 404) now = { state: "ended" };
+        else return;
+      }
+      if (code !== made || now.state === shown) return;
+      shown = now.state;
+      if (now.state === "asked") showDevice(now.device);
+      else if (PAIRING_ENDS[now.state]) ended(PAIRING_ENDS[now.state]);
+    }, 1500);
+  };
+  await begin().catch((error) => ended(error.message));
+}
+
+function choiceOf(id, label, devices, nothing) {
+  const select = el("select");
+  select.id = id;
+  select.append(option("", nothing));
+  for (const device of devices) select.append(option(String(device.id), device.name || "Unknown device"));
+  const caption = el("label", "settings-label", label);
+  caption.htmlFor = id;
+  const field = el("div", "proof-field");
+  field.append(caption, select);
+  return { field, select };
+}
+
+// The two lists cannot be matched automatically, because the browser keeps the two addresses apart
+function lostDeviceDialog(paired, devices, reload) {
+  const lost = choiceOf("lost-paired", "The device you lost", paired, "Choose a device");
+  const known = choiceOf("lost-known", "The same device under Your devices, if it is there", devices.filter((device) => !device.current), "None of them");
+  const body = el("div", "settings-dialog-body");
+  body.append(el("p", "settings-help", "It loses its access at once."), lost.field, known.field);
+  settingsDialog({
+    title: "I lost a device",
+    body,
+    actions: [
+      { label: "Cancel", className: "secondary", action: (d) => d.close() },
+      {
+        label: "Remove",
+        className: "danger",
+        action: async (d) => {
+          if (!lost.select.value && !known.select.value) { d.error("Choose the device you lost."); return; }
+          if (lost.select.value) await apiWithCheck("DELETE", `/me/paired-devices/${lost.select.value}`);
+          if (known.select.value) await apiWithCheck("DELETE", `/me/devices/${known.select.value}`);
+          await reload("The lost device was removed.");
+          d.setBody(el("p", "settings-help", "The device was removed. If it was unlocked, or if your password was saved on it, choose a new password too."));
+          d.setActions([
+            { label: "Not now", className: "secondary", action: (handle) => handle.close() },
+            {
+              label: "Change password",
+              className: "primary",
+              action: (handle) => { handle.close(); ownPasswordDialog(() => reload("Your password was changed. Your other devices were signed out.")); },
+            },
+          ]);
+        },
+      },
+    ],
+  });
+}
+
+function offerToRemovePaired(paired, reload) {
+  settingsDialog({
+    title: "Keep your paired devices?",
+    body: el("p", "settings-help", `${paired.map((device) => `"${device.name}"`).join(", ")} stay paired after a new password. Remove them if somebody else may have used your account.`),
+    actions: [
+      {
+        label: "Remove all",
+        className: "danger",
+        action: async (d) => {
+          for (const device of paired) await apiWithCheck("DELETE", `/me/paired-devices/${device.id}`);
+          d.close();
+          await reload("Your paired devices were removed.");
+        },
+      },
+      { label: "Keep them", className: "primary", action: (d) => d.close() },
+    ],
   });
 }
 
@@ -4385,12 +4649,13 @@ function renderSettings(section) {
             },
           }),
         }] : []),
+        { label: "Paired devices", action: () => pairedDevicesOfDialog(user, say) },
         {
           label: "Delete account",
           danger: true,
           action: () => settingsConfirm({
             title: `Delete the account "${user.username}"?`,
-            message: `The account "${user.username}" will be deleted, its sessions ended and its group memberships removed.`,
+            message: `The account "${user.username}" will be deleted, its sessions ended and its group memberships and paired devices removed.`,
             confirmLabel: "Delete account",
             onConfirm: async () => {
               try { await apiWithCheck("DELETE", `/admin/users/${user.id}`); await reload(`Account "${user.username}" deleted.`); } catch (error) { say(error.message); }
@@ -4646,7 +4911,9 @@ function renderSettings(section) {
   // ------ My security ------
 
   async function settingsSecurity(box, say, token) {
-    const [state, devices] = await Promise.all([api("GET", "/me/second-factor"), api("GET", "/me/devices")]);
+    const [state, devices, paired] = await Promise.all([
+      api("GET", "/me/second-factor"), api("GET", "/me/devices"), api("GET", "/me/paired-devices"),
+    ]);
     if (token !== renderToken) return;
     box.textContent = "";
     box.append(settingsHeading(SETTINGS_SECTION_INFO.security));
@@ -4660,7 +4927,10 @@ function renderSettings(section) {
     password.append(
       el("p", "settings-help", "A new password signs out your other devices."),
       el("div", "row", button("Change password", "secondary",
-        () => ownPasswordDialog(() => reload("Your password was changed. Your other devices were signed out.")))),
+        () => ownPasswordDialog(async () => {
+          await reload("Your password was changed. Your other devices were signed out.");
+          if (paired.length) offerToRemovePaired(paired, reload);
+        }))),
     );
     box.append(password);
 
@@ -4752,6 +5022,18 @@ function renderSettings(section) {
     }
     trusted.append(cards);
     box.append(trusted);
+
+    const pairedGroup = settingsGroup("Paired devices");
+    pairedGroup.append(
+      el("p", "settings-help", "Phones and computers that your home knows by their own key. This prepares alerts and access from anywhere, which come in later versions."),
+      pairedDeviceCards(paired, "/me/paired-devices", reload, true),
+    );
+    const pairedRow = el("div", "row");
+    if (state.enabled) pairedRow.append(button("Pair a device", "primary", () => pairDeviceDialog(reload)));
+    else pairedGroup.append(el("p", "settings-help", "Set up your second factor first. Every paired device needs it."));
+    if (paired.length) pairedRow.append(button("I lost a device", "danger", () => lostDeviceDialog(paired, devices, reload)));
+    pairedGroup.append(pairedRow);
+    box.append(pairedGroup);
   }
 
   // ------ Outside connection ------
