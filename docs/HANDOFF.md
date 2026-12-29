@@ -1,3 +1,15 @@
+## 2026-12-29, the server stops within ten seconds, Viewer 0.3.0 published (this commit, after 5c14efa)
+
+Done, server (`serve.py`): one stalled upload or download no longer keeps the server from stopping. Before, systemd ended it after 90 seconds, and the server was away for that time in the update to 5c14efa.
+Done, tests: a helper in `test_phone_alerts.py` was taken for a test and caused a warning.
+Done, release: `app-v0.3.0` (5c14efa) is published with its APK, and `v0.1.10` is still the latest release.
+Verified: CI passed for 5c14efa. The owner pressed *Update*, and the home server runs 5c14efa. The slow stop was repeated on this computer with a stalled upload and a stalled download, and the limit ended both.
+Not verified: which request was open on the home server, and the shorter stop there. The next update still stops the old version, so only the one after it is quick.
+Pending, owner: the setup of the introducer, the app update, *Turn on alerts*, and the phone tests of the entry below. *Update* for this commit is not urgent.
+Next step: part F of `docs/ALERTS_STEP_4_PLAN.md` with the owner.
+
+---
+
 ## 2026-12-29, alerts anywhere, step 4 of Stage 3, parts A to E (this commit, after 8077f5a)
 
 Done, plan: `docs/ALERTS_STEP_4_PLAN.md`, approved by the owner. Part A passed: a test app got alerts in deep sleep on the Poco and an emulator.

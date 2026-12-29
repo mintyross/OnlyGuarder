@@ -482,7 +482,7 @@ def days(app, phone, monkeypatch):
     return Days(app, phone, monkeypatch)
 
 
-def tests_of(phone, google):
+def daily_tests(phone, google):
     return [content for content in map(phone.read, google.messages) if content["kind"] == "test"]
 
 
@@ -543,7 +543,7 @@ def test_no_phone_is_blamed_for_a_missing_connection(days, phone, introducer, go
     assert backup == [] and len(google.messages) == 2
     days.check(2, 9, 0)
     days.check(2, 18, 0)
-    assert len(tests_of(phone, google)) == 3 and len(backup) == 1
+    assert len(daily_tests(phone, google)) == 3 and len(backup) == 1
 
 
 def test_changed_clocks_give_no_second_test(days, phone, google):

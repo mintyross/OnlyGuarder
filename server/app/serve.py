@@ -8,6 +8,9 @@ import uvicorn
 
 from app.main import create_app
 
+# One stalled upload or download would otherwise keep the server from stopping, until systemd ends it after 90 seconds
+STOP_WITHIN_S = 10
+
 
 def main(argv: Optional[list] = None) -> None:
     parser = argparse.ArgumentParser(description="Run the OnlyGuarder server.")
@@ -16,7 +19,9 @@ def main(argv: Optional[list] = None) -> None:
     parser.add_argument("--port", type=int, default=8000, help="port to listen on")
     args = parser.parse_args(argv)
     # Without ws="none", uvicorn loads the package websockets at every start, and a faulty one would stop the server
-    uvicorn.run(create_app(data_dir=args.data_dir), host=args.host, port=args.port, ws="none")
+    uvicorn.run(
+        create_app(data_dir=args.data_dir), host=args.host, port=args.port, ws="none", timeout_graceful_shutdown=STOP_WITHIN_S,
+    )
 
 
 if __name__ == "__main__":
