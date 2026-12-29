@@ -1,3 +1,18 @@
+## 2026-12-29, alerts reach the owner, phone tests of part F postponed (commit d92e4e3)
+
+Done: no code was changed in this session. A session beside it repaired the test that failed in CI, see the entry below.
+Reported by the owner: every alert arrives. It was not said which phone situations were tried, or whether Telegram showed the note about a missing confirmation.
+Decided by the owner (2026-12-29): the phone tests of part F wait for another time, because no separate Android device is at hand.
+Verified: CI passed for d92e4e3, read from the badge of `main`.
+Not verified: the alerts in the log of the home server, which needs administrator rights.
+Found: the full server suite of 9e9c2f9 in a temporary folder on the home server gave 495 passed, 10 failed and 8 skipped. The visible failures were in `test_update.py`, which passes in CI. The cause was not looked for.
+Pending, owner: the phone tests of part F: locked on mobile data, swiped away, after a restart, notifications off, *Force stop*, flight mode, and home without internet. Keep Telegram set up. *Update* to d92e4e3 is not urgent.
+Pending, Stage 3: the trial of about a week after part F, then the decision on part G, and step 5. The other open points of the entries below.
+Next step: ask whether a phone is at hand for part F, and whether Telegram showed an alert with the note.
+Open question: may the README say that phones need the app?
+
+---
+
 ## 2026-12-29, the server stops within ten seconds, Viewer 0.3.0 published (9e9c2f9 and this commit, after 5c14efa)
 
 Done, server (`serve.py`): one stalled upload or download no longer keeps the server from stopping. Before, systemd ended it after 90 seconds, and the server was away for that time in the update to 5c14efa.
