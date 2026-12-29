@@ -20,11 +20,12 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 
 ## Commands
 
-- Server tests: `cd server && .venv/bin/python -m pytest -q -p no:cacheprovider`. The count was 445 passing on 2026-12-29 on Windows, where 9 are skipped and the 5 in `test_update.py` that need Linux fail. CI runs them all.
+- Server tests: `cd server && .venv/bin/python -m pytest -q -p no:cacheprovider`. The count was 466 passing on 2026-12-29 on Windows, where 9 are skipped and the 5 in `test_update.py` that need Linux fail. CI runs them all.
 - Viewer and admin panel syntax: extract the script and run it through `node --check`.
 - Introducer tests: `cd introducer && npm test`. The count was 39 passing on 2026-12-29.
 - Viewer app tests: in `viewer-app`, `../guard/gradlew -p . testDebugUnitTest`. The count was 35 passing on 2026-12-29.
 - Guard pure JVM tests: compile every test file in `guard/app/src/test` together with the sources they test, then run them with JUnit 4. `ReleaseUpdateTest` also needs an `org.json` library. The count was 54 passing on 2026-12-26, without `ReleaseUpdateTest`. In the sandbox the compiler is in `/opt/gradle-8.14.3/lib`. These paths are sandbox-only.
+- Guard tests on the owner's Windows computer: in `guard`, `./gradlew --offline testDebugUnitTest`, with `JAVA_HOME` set to a JDK 17. The count was 69 on 2026-12-29, where `keepsOnlyFramesThatBeatThePeakScore` fails on Windows only, because a rename does not replace a file there. If Gradle says *Unable to establish loopback connection*, set `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=C:/no/such/folder`. The Viewer app also needs `ANDROID_HOME`.
 
 ## Building and releasing the Guard
 

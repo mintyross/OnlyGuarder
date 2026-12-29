@@ -3,6 +3,7 @@ package dev.onlyguarder.guard
 import android.Manifest
 import android.app.Activity
 import android.app.DownloadManager
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -174,6 +175,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showAfterRestart(intent)
         val filter = android.content.IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
         // The broadcast comes from the download provider, another app, so a receiver that is not exported misses it.
         // The receiver acts only on the saved download id, after the download manager confirms the download.
@@ -197,9 +199,43 @@ class MainActivity : ComponentActivity() {
         checkForGuardUpdate(manual = false)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        showAfterRestart(intent)
+    }
+
+    /**
+     * After a restart, the phone may show its lock screen. Android gives the camera only to an app that is visible,
+     * so the app shows itself above it until the screen turns off. It shows no more than its own password screen there.
+     */
+    private fun showAfterRestart(intent: Intent?) {
+        if (Build.VERSION.SDK_INT < 27 || !RecordingRestart.isRestart(intent)) return
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+    }
+
+    /** Starts the service again when it should run but does not, and gives a service from the background its camera. */
+    private fun resumeGuard() {
+        if (activeScreen != SCREEN_LIVE && activeScreen != SCREEN_DEVICE) return
+        if (!GuardConfig.load(this).isComplete || !GuardConfig.isServiceEnabled(this) || !mayRecord()) return
+        GuardService.start(this)
+    }
+
+    private fun mayRecord(): Boolean = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        .all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    private fun openRestartSetting() {
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (_: ActivityNotFoundException) {
+            showMessage("This phone has no such setting. Open the app after every restart.")
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         lifecyclePaused = false
+        resumeGuard()
         if (Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls()) {
             updatePrefs.getString("pending_url", null)?.let { url ->
                 updatePrefs.edit().remove("pending_url").apply()
@@ -393,6 +429,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         visible = false
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(false)
+            setTurnScreenOn(false)
+        }
         handler.removeCallbacks(refresh)
         (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener)
         // The camera preview is only shown while the app is open
@@ -414,7 +454,8 @@ class MainActivity : ComponentActivity() {
         backButton.visibility = if (config.isComplete) View.VISIBLE else View.GONE
         val removed = GuardConfig.takeRemovedNotice(this)
         setupStatus.text = when {
-            removed -> "The owner removed this phone from the server. Enter a new pairing code to connect it again."
+            removed -> "The owner removed this phone from the server. Recordings that were not sent are still here. " +
+                "They are sent when you pair it again with the same address and guard id, and deleted when you change one of them."
             config.isComplete -> "Paired. Enter a new code only to pair with another server."
             else -> "Not paired. Enter a pairing code from the server owner."
         }
@@ -811,6 +852,8 @@ class MainActivity : ComponentActivity() {
     private fun onPrimaryGuardAction() {
         if (binder == null || lastStatus == null) {
             ensurePermissionsThenStart()
+        } else if (lastStatus?.pausedInViewer == true && lastStatus?.pausedByOwner != true) {
+            showMessage("An admin paused this camera. Resume it in the viewer.")
         } else if (lastStatus?.recording == false && lastStatus?.pausedByOwner != true) {
             showMessage("Recording resumes when charging or when battery reaches 20%. Uploads continue while recording is paused.")
         } else {
@@ -862,9 +905,11 @@ class MainActivity : ComponentActivity() {
         val config = GuardConfig.load(this)
         val current = lastStatus ?: binder?.status()
         val status = when {
-            current == null && config.isComplete && GuardConfig.isServiceEnabled(this) -> GuardUiStatus.STARTING
+            current == null && config.isComplete && GuardConfig.isServiceEnabled(this) && mayRecord() -> GuardUiStatus.STARTING
             current == null -> GuardUiStatus.STOPPED
             current.pausedByOwner -> GuardUiStatus.PAUSED_BY_OWNER
+            current.pausedInViewer -> GuardUiStatus.PAUSED_IN_VIEWER
+            current.cameraBlocked -> GuardUiStatus.CAMERA_BLOCKED
             !current.recording && current.batteryPercent in 0..19 && !current.charging -> GuardUiStatus.PAUSED_BY_BATTERY
             !current.recording -> GuardUiStatus.STOPPED
             current.moving -> GuardUiStatus.MOVING
@@ -936,6 +981,7 @@ class MainActivity : ComponentActivity() {
             cameraPermission = if (cameraPermission) "Allowed" else "Not allowed",
             microphonePermission = if (microphonePermission) "Allowed" else "Not allowed",
             serviceRunning = binder != null && GuardConfig.isServiceEnabled(this),
+            opensAfterRestart = if (RecordingRestart.needsOpenApp) RecordingRestart.canOpenItself(this) else null,
             previewFrameWidth = previewFrame.width,
             previewFrameHeight = previewFrame.height,
             updateStatus = updateStatus,
@@ -962,6 +1008,7 @@ class MainActivity : ComponentActivity() {
         },
         onPauseResume = { onPrimaryGuardAction() },
         onStopService = { onStopServiceConfirmed() },
+        onAllowRestart = { openRestartSetting() },
         onAudioChanged = { onAudioToggled(it) },
         onSensitivityChanged = { label -> MotionSensitivity.values().firstOrNull { it.label() == label }?.let(::onSensitivityPressed) },
         onResolutionChanged = { label -> VideoResolution.values().firstOrNull { it.label == label }?.let(::onResolutionPressed) },
@@ -1170,6 +1217,8 @@ class MainActivity : ComponentActivity() {
 
         val state = when {
             current.pausedByOwner -> "Paused by you"
+            current.pausedInViewer -> "Paused in the viewer"
+            current.cameraBlocked -> "Camera not available"
             !current.recording -> "Paused, battery low"
             current.moving -> "Phone moving, scoring paused"
             else -> "Recording"

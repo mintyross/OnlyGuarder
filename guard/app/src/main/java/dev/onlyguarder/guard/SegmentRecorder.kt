@@ -12,6 +12,7 @@ import android.media.ImageReader
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import java.io.File
@@ -47,12 +48,16 @@ class SegmentRecorder(
 
     // Everything below is only touched on the recorder thread
     private var cameraDevice: CameraDevice? = null
+    // True from the request for the camera until Android's answer
+    private var opening = false
     private var captureSession: CameraCaptureSession? = null
     // Counts session requests, so a late callback from an older request closes its session and does nothing
     private var sessionGeneration = 0
     private var recorder: MediaRecorder? = null
     private var recorderStarted = false
     private var segmentStartMs = 0L
+    // The length is measured without the clock, which can be set while a segment runs
+    private var segmentStartUptimeMs = 0L
     private var running = false
     private var previewSurface: Surface? = null
     private var previewUnsupported = false
@@ -66,7 +71,7 @@ class SegmentRecorder(
     private var analysisReader: ImageReader? = null
     // Recorder outputs must be supported by this camera. Keep the choices in sync with the
     // camera's advertised MediaRecorder sizes instead of silently retrying 480p forever.
-    @Volatile private var supportedResolutions: Set<VideoResolution> = setOf(VideoResolution.SD)
+    @Volatile private var supportedResolutions: Set<VideoResolution> = VideoResolution.values().toSet()
 
     // Read on the recorder thread for every frame, so a change applies without restarting the segment
     @Volatile private var motionSensitivity = sensitivity
@@ -81,7 +86,20 @@ class SegmentRecorder(
     @Volatile var lastScore = 0.0
         private set
 
+    // The phone's uptime when footage last stopped arriving, or 0 while a segment is being recorded
+    @Volatile private var idleSinceMs = SystemClock.elapsedRealtime()
+
+    /** True once this recorder has recorded something. */
+    @Volatile var hasRecorded = false
+        private set
+
+    /** False when the recorder should record but gets nothing, for example because Android refuses the camera. */
+    val isCapturing: Boolean
+        get() = idleSinceMs.let { it == 0L || SystemClock.elapsedRealtime() - it < IDLE_GRACE_MS }
+
     private val rotate = Runnable { rotateSegment() }
+    private val retrySegment = Runnable { if (running && recorder == null) beginSegment() }
+    private val retryCamera = Runnable { openCamera() }
 
     // A new event that opened meanwhile stays in one piece. It asks for its own rotation when it ends.
     private val rotateAfterEvent = Runnable { if (tracker.activeEventStartMs == null) rotateSegment() }
@@ -92,9 +110,12 @@ class SegmentRecorder(
 
     @SuppressLint("MissingPermission")
     fun start() {
+        // Set at once, so a recorder that was paused for long does not count as blocked meanwhile
+        if (idleSinceMs != 0L) idleSinceMs = SystemClock.elapsedRealtime()
         handler.post {
             if (running) return@post
             running = true
+            idleSinceMs = SystemClock.elapsedRealtime()
             openCamera()
         }
     }
@@ -102,12 +123,56 @@ class SegmentRecorder(
     @SuppressLint("MissingPermission")
     private fun openCamera() {
         if (!running || cameraDevice != null) return
-        val cameraId = pickBackCamera()
-        if (cameraId == null) {
-            Log.e(TAG, "No camera found")
-            running = false
-            return
+        if (analysisReader == null) {
+            analysisReader = ImageReader.newInstance(VIDEO_WIDTH, VIDEO_HEIGHT, ImageFormat.YUV_420_888, 2)
+                .also { reader -> reader.setOnImageAvailableListener({ onAnalysisFrame(it) }, handler) }
         }
+        if (opening) return
+        try {
+            val cameraId = pickBackCamera() ?: throw IllegalStateException("No camera found")
+            readCharacteristics(cameraId)
+            File(outputDir, TEMP_NAME).delete()
+            opening = true
+            cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    opening = false
+                    if (!running) {
+                        camera.close()
+                        return
+                    }
+                    cameraDevice = camera
+                    beginSegment()
+                }
+
+                override fun onDisconnected(camera: CameraDevice) {
+                    Log.w(TAG, "Camera disconnected")
+                    onCameraLost(camera)
+                }
+
+                override fun onError(camera: CameraDevice, error: Int) {
+                    Log.e(TAG, "Camera error $error")
+                    onCameraLost(camera)
+                }
+            }, handler)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not open camera", e)
+            opening = false
+            retryOpenCamera()
+        }
+    }
+
+    /** Another app took the camera, or it failed. What was recorded until now is kept, and the camera is asked for again. */
+    private fun onCameraLost(camera: CameraDevice) {
+        opening = false
+        if (cameraDevice === camera) {
+            stopCurrentSegment()
+            cameraDevice = null
+        }
+        camera.close()
+        if (running) retryOpenCamera()
+    }
+
+    private fun readCharacteristics(cameraId: String) {
         val characteristics = cameraManager.getCameraCharacteristics(cameraId)
         sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION)
             ?: DEFAULT_SENSOR_ORIENTATION
@@ -125,38 +190,6 @@ class SegmentRecorder(
             ?.ifEmpty { setOf(VideoResolution.SD) }
             ?: setOf(VideoResolution.SD)
         effectiveResolution = chooseSupportedResolution(effectiveResolution)
-        if (analysisReader == null) {
-            analysisReader = ImageReader.newInstance(VIDEO_WIDTH, VIDEO_HEIGHT, ImageFormat.YUV_420_888, 2)
-                .also { reader -> reader.setOnImageAvailableListener({ onAnalysisFrame(it) }, handler) }
-        }
-        File(outputDir, TEMP_NAME).delete()
-        try {
-            cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
-                override fun onOpened(camera: CameraDevice) {
-                    if (!running) {
-                        camera.close()
-                        return
-                    }
-                    cameraDevice = camera
-                    beginSegment()
-                }
-
-                override fun onDisconnected(camera: CameraDevice) {
-                    Log.w(TAG, "Camera disconnected")
-                    closeCamera()
-                    if (running) retryOpenCamera()
-                }
-
-                override fun onError(camera: CameraDevice, error: Int) {
-                    Log.e(TAG, "Camera error $error")
-                    closeCamera()
-                    if (running) retryOpenCamera()
-                }
-            }, handler)
-        } catch (e: Exception) {
-            Log.e(TAG, "Could not open camera", e)
-            if (running) retryOpenCamera()
-        }
     }
 
     fun stop() {
@@ -307,6 +340,8 @@ class SegmentRecorder(
         try {
             if (analysisReader == null) throw IllegalStateException("Analysis reader is not ready")
             val rec = MediaRecorder()
+            recorder = rec
+            recorderStarted = false
             rec.setAudioSource(MediaRecorder.AudioSource.MIC)
             rec.setVideoSource(MediaRecorder.VideoSource.SURFACE)
             rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
@@ -320,8 +355,6 @@ class SegmentRecorder(
             rec.setAudioSamplingRate(AUDIO_SAMPLE_RATE)
             rec.setOrientationHint(pictureRotation())
             rec.prepare()
-            recorder = rec
-            recorderStarted = false
             openSession()
         } catch (e: Exception) {
             Log.e(TAG, "Could not start segment", e)
@@ -377,6 +410,9 @@ class SegmentRecorder(
                             rec.start()
                             recorderStarted = true
                             segmentStartMs = System.currentTimeMillis()
+                            segmentStartUptimeMs = SystemClock.elapsedRealtime()
+                            idleSinceMs = 0L
+                            hasRecorded = true
                             handler.postDelayed(rotate, segmentMs)
                         }
                     } catch (e: Exception) {
@@ -401,10 +437,7 @@ class SegmentRecorder(
                         val lower = lowerSupportedResolution(effectiveResolution)
                         if (lower != null) {
                             session.close()
-                            sessionGeneration++
-                            recorder?.release()
-                            recorder = null
-                            recorderStarted = false
+                            stopCurrentSegment()
                             effectiveResolution = lower
                             beginSegment()
                         } else {
@@ -428,7 +461,8 @@ class SegmentRecorder(
         captureSession?.let { session ->
             try {
                 session.stopRepeating()
-            } catch (e: IllegalStateException) {
+            } catch (e: Exception) {
+                // Also thrown when the camera is already gone
                 Log.w(TAG, "Session already stopped")
             }
             session.close()
@@ -440,7 +474,7 @@ class SegmentRecorder(
     private fun endSegmentSoon() {
         if (!running || !recorderStarted) return
         handler.removeCallbacks(rotateAfterEvent)
-        val recordedMs = System.currentTimeMillis() - segmentStartMs
+        val recordedMs = SystemClock.elapsedRealtime() - segmentStartUptimeMs
         handler.postDelayed(rotateAfterEvent, (MIN_SEGMENT_MS - recordedMs).coerceIn(0L, MIN_SEGMENT_MS))
     }
 
@@ -459,31 +493,36 @@ class SegmentRecorder(
 
         val rec = recorder ?: return
         recorder = null
+        val now = SystemClock.elapsedRealtime()
+        if (recorderStarted) idleSinceMs = now
         recorderStarted = false
-        val endMs = System.currentTimeMillis()
         val tmp = File(outputDir, TEMP_NAME)
         try {
             rec.stop()
         } catch (e: RuntimeException) {
-            // MediaRecorder throws when the segment is too short to hold data
-            Log.w(TAG, "Dropped a segment that was too short")
+            // MediaRecorder throws when it was not started, or when the segment is too short to hold data
+            Log.w(TAG, "Dropped a segment without footage")
             rec.release()
             tmp.delete()
             return
         }
         rec.release()
         if (tmp.length() > 0) {
-            val finished = File(outputDir, "${segmentStartMs}_${endMs}.mp4")
+            val finished = File(outputDir, SegmentTimes(segmentStartMs, now - segmentStartUptimeMs).fileName)
             if (tmp.renameTo(finished)) onSegment() else Log.w(TAG, "Recording could not be saved")
         }
     }
 
     private fun retryLater() {
-        handler.postDelayed({ if (running) beginSegment() }, RETRY_MS)
+        // Keeps what was recorded until now, and frees the recorder for the next try
+        stopCurrentSegment()
+        handler.removeCallbacks(retrySegment)
+        handler.postDelayed(retrySegment, RETRY_MS)
     }
 
     private fun retryOpenCamera() {
-        handler.postDelayed({ if (running) openCamera() }, RETRY_MS)
+        handler.removeCallbacks(retryCamera)
+        handler.postDelayed(retryCamera, RETRY_MS)
     }
 
     private fun closeCamera() {
@@ -508,6 +547,8 @@ class SegmentRecorder(
         // Keeps frequent short movements from cutting the footage into very small files
         private const val MIN_SEGMENT_MS = 5_000L
         private const val RETRY_MS = 5_000L
+        // Longer than the gap between two segments and one new try
+        private const val IDLE_GRACE_MS = 10_000L
         private const val STOP_TIMEOUT_MS = 3_000L
         private const val SETTLE_MS = 2_000L
         // Most phones mount the back camera this way, used only if the camera does not report its mounting

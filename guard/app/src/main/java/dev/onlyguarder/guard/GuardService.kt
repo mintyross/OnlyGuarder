@@ -34,6 +34,9 @@ data class MovementUpdate(val startedAtMs: Long, val endedAtMs: Long)
 data class GuardStatus(
     val recording: Boolean,
     val pausedByOwner: Boolean,
+    val pausedInViewer: Boolean,
+    // Recording should run, but the camera gives nothing
+    val cameraBlocked: Boolean,
     val batteryPercent: Int,
     val charging: Boolean,
     val moving: Boolean,
@@ -51,6 +54,10 @@ class GuardService : Service() {
     @Volatile private var recorder: SegmentRecorder? = null
     @Volatile private var recording = false
     @Volatile private var pausedByOwner = false
+    @Volatile private var pausedInViewer = false
+    // Only touched on the worker thread
+    private var blockedChecks = 0
+    @Volatile private var shownText = ""
     @Volatile private var moving = false
     @Volatile private var serverReachable: Boolean? = null
     @Volatile private var lastServerContactAtMs: Long? = null
@@ -109,6 +116,8 @@ class GuardService : Service() {
     private val tick = object : Runnable {
         override fun run() {
             applyRecordingState()
+            checkCamera()
+            var nextTickMs = TICK_MS
             val currentQueue = queue
             val currentClient = client
             if (currentQueue != null && currentClient != null) {
@@ -118,12 +127,17 @@ class GuardService : Service() {
                 flushMovements(currentClient)
                 try {
                     val wanted = currentClient.sendHeartbeat(
-                        batteryPercent(), currentQueue.pendingCount(), recording, moving,
+                        batteryPercent(), currentQueue.pendingCount(), recording && !isCameraBlocked(), moving,
                     )
                     serverReachable = true
                     lastServerContactAtMs = System.currentTimeMillis()
                     applyServerSensitivity(wanted.sensitivity)
                     snapshotSender?.setPreviewFps(wanted.previewFps)
+                    if (GuardConfig.takeViewerResolution(this@GuardService, wanted.resolution)) {
+                        wanted.resolution?.let { recorder?.setResolution(it) }
+                    }
+                    // The viewer hears soon that the pause began or ended
+                    if (applyViewerPause(wanted.recording)) nextTickMs = CONFIRM_MS
                 } catch (e: DeviceRemovedException) {
                     // The loop ends here, because the service stops itself after the pairing is cleared
                     onRemovedFromServer()
@@ -135,7 +149,7 @@ class GuardService : Service() {
                     Log.w(TAG, "Heartbeat reply could not be read")
                 }
             }
-            workerHandler.postDelayed(this, TICK_MS)
+            workerHandler.postDelayed(this, nextTickMs)
         }
     }
 
@@ -161,9 +175,19 @@ class GuardService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Starting the service is the owner's choice, so it is not started again after a reboot
+        // Remembered, so recording also comes back after a reboot
         GuardConfig.setServiceEnabled(this, true)
-        startForeground(NOTIFICATION_ID, buildNotification(notificationText()))
+        pausedInViewer = GuardConfig.isPausedInViewer(this)
+        shownText = notificationText()
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(shownText))
+        } catch (e: RuntimeException) {
+            // From Android 14 on, a service that the system restarts in the background is refused here
+            Log.w(TAG, "Android does not allow the camera now", e)
+            if (intent == null) RecordingRestart.begin(this) else RecordingRestart.askForTap(this)
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         val config = GuardConfig.load(this)
         val running = recorder
@@ -179,6 +203,7 @@ class GuardService : Service() {
             return START_NOT_STICKY
         }
 
+        if (GuardConfig.takeForeignRecordings(this, config)) workerHandler.post { dropUnsent() }
         recorder = SegmentRecorder(
             context = this,
             outputDir = segmentsDir,
@@ -189,9 +214,9 @@ class GuardService : Service() {
             eventPictures = eventPictures,
             // Sent at once, because the periodic check would add up to half a minute
             onSegment = { queue?.drainAsync() },
-        ).also { it.start() }
-        recording = true
+        )
         useConnection(config)
+        // The first check starts the recorder, unless recording is paused
         workerHandler.post(tick)
         return START_STICKY
     }
@@ -221,20 +246,25 @@ class GuardService : Service() {
     }
 
     /**
-     * The server refused this phone's token, so the owner removed it. Recording stops, the queued footage and
-     * events are dropped because they belong to the old server, the pairing is cleared and the service stops.
-     * The open screen then shows the pairing screen. Runs on the worker thread.
+     * The server refused this phone's token, so the owner removed it. Recording stops, the pairing is cleared and
+     * the service stops. The open screen then shows the pairing screen. The unsent footage and events stay on the
+     * phone: they are sent after the same camera is paired again, and dropped when the phone becomes another one.
+     * Runs on the worker thread.
      */
     private fun onRemovedFromServer() {
         Log.w(TAG, "The server removed this phone, pairing is cleared")
         stopRecording()
-        pendingEvents.clear()
         pendingMovements.clear()
-        eventPictures.clear()
-        PendingEvents.save(filesDir, pendingEvents)
-        segmentsDir.listFiles()?.forEach { it.delete() }
         GuardConfig.clearPairing(this)
         stopSelf()
+    }
+
+    /** Deletes what waits for a camera that this phone no longer is. Runs on the worker thread. */
+    private fun dropUnsent() {
+        pendingEvents.clear()
+        PendingEvents.save(filesDir, pendingEvents)
+        eventPictures.clear()
+        segmentsDir.listFiles { file -> SegmentTimes.of(file.name) != null }?.forEach { it.delete() }
     }
 
     /** Writes the unsent events to disk and waits for the write, so stopping the service cannot lose them. */
@@ -268,22 +298,47 @@ class GuardService : Service() {
     }
 
     /**
-     * Records unless the owner paused it or the battery is low and the phone is not charging.
+     * Records unless it is paused on the phone or in the viewer, or the battery is low and the phone is not charging.
      * Runs on the worker thread, and on the main thread only through the binder's methods that post here.
      */
     private fun applyRecordingState() {
         val currentRecorder = recorder ?: return
-        val shouldRecord = !pausedByOwner && PowerPolicy.shouldRecord(batteryPercent(), isCharging())
-        if (shouldRecord == recording) return
-        recording = shouldRecord
-        if (shouldRecord) {
-            Log.i(TAG, "Recording resumed")
-            currentRecorder.start()
-        } else {
-            Log.i(TAG, "Recording paused")
-            currentRecorder.stop()
+        val shouldRecord = !pausedByOwner && !pausedInViewer && PowerPolicy.shouldRecord(batteryPercent(), isCharging())
+        if (shouldRecord != recording) {
+            recording = shouldRecord
+            if (shouldRecord) {
+                Log.i(TAG, "Recording resumed")
+                currentRecorder.start()
+            } else {
+                Log.i(TAG, "Recording paused")
+                currentRecorder.stop()
+            }
         }
         updateNotification()
+    }
+
+    /** Pauses or resumes recording as the viewer asks. Returns true when this changed something. */
+    private fun applyViewerPause(wantsRecording: Boolean?): Boolean {
+        if (wantsRecording == null || wantsRecording != pausedInViewer) return false
+        pausedInViewer = !wantsRecording
+        GuardConfig.setPausedInViewer(this, pausedInViewer)
+        applyRecordingState()
+        return true
+    }
+
+    private fun isCameraBlocked(): Boolean = recording && recorder?.isCapturing == false
+
+    /** Asks for help when the camera gives nothing for a while. */
+    private fun checkCamera() {
+        val current = recorder ?: return
+        blockedChecks = if (isCameraBlocked()) blockedChecks + 1 else 0
+        if (blockedChecks == 0) RecordingRestart.done(this)
+        if (blockedChecks != BLOCKED_CHECKS) return
+        Log.w(TAG, "The camera gives no recording")
+        // A service that never recorded was started in the background. Otherwise another app probably uses the
+        // camera, and this app must not jump in front of it
+        if (RecordingRestart.needsOpenApp && !current.hasRecorded) RecordingRestart.begin(this)
+        else RecordingRestart.askForTap(this)
     }
 
     /** Applies a sensitivity the server sent, and keeps it for the next start. */
@@ -371,6 +426,8 @@ class GuardService : Service() {
             return GuardStatus(
                 recording = recording,
                 pausedByOwner = pausedByOwner,
+                pausedInViewer = pausedInViewer,
+                cameraBlocked = isCameraBlocked(),
                 batteryPercent = batteryPercent(),
                 charging = isCharging(),
                 moving = moving,
@@ -443,13 +500,18 @@ class GuardService : Service() {
 
     private fun notificationText(): String = when {
         pausedByOwner -> "OnlyGuarder is paused by you"
-        recorder == null || recording -> "OnlyGuarder is recording"
-        else -> "OnlyGuarder is paused, battery low"
+        pausedInViewer -> "OnlyGuarder is paused in the viewer"
+        isCameraBlocked() -> "OnlyGuarder cannot use the camera"
+        !PowerPolicy.shouldRecord(batteryPercent(), isCharging()) -> "OnlyGuarder is paused, battery low"
+        else -> "OnlyGuarder is recording"
     }
 
     private fun updateNotification() {
+        val text = notificationText()
+        if (text == shownText) return
+        shownText = text
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(notificationText()))
+        manager.notify(NOTIFICATION_ID, buildNotification(text))
     }
 
     private fun buildNotification(text: String): Notification =
@@ -464,6 +526,9 @@ class GuardService : Service() {
         private const val CHANNEL_ID = "guard"
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 30_000L
+        private const val CONFIRM_MS = 2_000L
+        // The camera is asked for help after about half a minute
+        private const val BLOCKED_CHECKS = 2
         private const val MAX_PENDING_EVENTS = 500
         private const val MAX_PENDING_MOVEMENTS = 200
         private const val SAVE_TIMEOUT_MS = 3_000L

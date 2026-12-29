@@ -1,0 +1,77 @@
+package dev.onlyguarder.guard
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import androidx.core.app.NotificationCompat
+
+/**
+ * Brings recording back after the phone or the app restarted. From Android 11 on, a service that starts in the
+ * background gets no camera, so the app must be open for a moment. Android lets it open itself only with the
+ * permission to display over other apps. Without it, a notification asks for a tap.
+ */
+object RecordingRestart {
+    private const val TAG = "RecordingRestart"
+    private const val CHANNEL_ID = "restart"
+    private const val NOTIFICATION_ID = 2
+    private const val AFTER_RESTART = "after_restart"
+
+    /** True when the app has to be open before it may use the camera. */
+    val needsOpenApp: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+    fun canOpenItself(context: Context): Boolean = Settings.canDrawOverlays(context)
+
+    /** True for the start of the screen that [begin] caused. */
+    fun isRestart(intent: Intent?): Boolean = intent?.getBooleanExtra(AFTER_RESTART, false) == true
+
+    fun begin(context: Context) {
+        if (!needsOpenApp) {
+            GuardService.start(context)
+            return
+        }
+        // Shown in any case, because a phone can still refuse to open the app. It goes away once recording runs
+        askForTap(context)
+        if (!canOpenItself(context)) return
+        try {
+            context.startActivity(openApp(context).putExtra(AFTER_RESTART, true))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "The app could not open itself", e)
+        }
+    }
+
+    fun askForTap(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Recording has stopped", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
+        val tap = PendingIntent.getActivity(
+            context, 0, openApp(context), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        manager.notify(
+            NOTIFICATION_ID,
+            NotificationCompat.Builder(context, CHANNEL_ID)
+                .setContentTitle("OnlyGuarder is not recording")
+                .setContentText("Tap to open the app, so it can use the camera.")
+                .setSmallIcon(android.R.drawable.ic_menu_camera)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(tap)
+                .build(),
+        )
+    }
+
+    /** Takes the notification away, because recording runs. */
+    fun done(context: Context) {
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+    }
+
+    private fun openApp(context: Context): Intent =
+        Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+}

@@ -13,6 +13,9 @@ data class GuardConfig(
     val isComplete: Boolean
         get() = serverUrl.isNotBlank() && guardId.isNotBlank() && deviceToken.isNotBlank()
 
+    // Names the camera and its server. A new pairing of the same camera changes only the token
+    private val camera: String get() = "$guardId ${serverUrl.trimEnd('/')}"
+
     companion object {
         private const val PREFS = "onlyguarder_guard"
 
@@ -31,7 +34,7 @@ data class GuardConfig(
         fun preferences(context: Context): SharedPreferences =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-        /** The recording size chosen on this phone. It is not set from the server. */
+        /** The recording size for this phone. The last choice counts, whether it was made here or in the viewer. */
         fun loadResolution(context: Context): VideoResolution =
             VideoResolution.fromName(preferences(context).getString("resolution", null))
 
@@ -40,16 +43,51 @@ data class GuardConfig(
         }
 
         /**
+         * Saves the size that the viewer asks for, or null when it asks for none. Returns true when this is a
+         * new request, so a size chosen later on the phone stays.
+         */
+        fun takeViewerResolution(context: Context, wanted: VideoResolution?): Boolean {
+            val prefs = preferences(context)
+            if (prefs.getString("viewer_resolution", null) == wanted?.name) return false
+            val change = prefs.edit().putString("viewer_resolution", wanted?.name)
+            if (wanted != null) change.putString("resolution", wanted.name)
+            change.apply()
+            return wanted != null
+        }
+
+        /** True while recording is paused in the viewer. Kept, so a restart without the server does not end the pause. */
+        fun isPausedInViewer(context: Context): Boolean = preferences(context).getBoolean("paused_in_viewer", false)
+
+        fun setPausedInViewer(context: Context, paused: Boolean) {
+            preferences(context).edit().putBoolean("paused_in_viewer", paused).apply()
+        }
+
+        /**
          * Forgets the server address, guard id and token after the owner removed this phone, and remembers
-         * that it was removed, so the pairing screen can say so once.
+         * that it was removed, so the pairing screen can say so once. It also remembers which camera the
+         * unsent recordings belong to.
          */
         fun clearPairing(context: Context) {
+            val old = load(context)
             preferences(context).edit()
+                .putString("unsent_of", old.camera)
+                .remove("viewer_resolution")
+                .remove("paused_in_viewer")
                 .remove("server_url")
                 .remove("guard_id")
                 .remove("device_token")
                 .putBoolean("removed_notice", true)
                 .apply()
+        }
+
+        /**
+         * True once when recordings wait on this phone that belong to another camera or server than [config].
+         * They must not be sent there.
+         */
+        fun takeForeignRecordings(context: Context, config: GuardConfig): Boolean {
+            val owner = preferences(context).getString("unsent_of", null) ?: return false
+            preferences(context).edit().remove("unsent_of").apply()
+            return owner != config.camera
         }
 
         /** True once after the owner removed this phone. Reading it clears it. */
@@ -74,7 +112,10 @@ data class GuardConfig(
         }
 
         fun save(context: Context, config: GuardConfig) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            val change = preferences(context).edit()
+            // Wishes of the old server do not count for the new one
+            if (config.deviceToken != load(context).deviceToken) change.remove("viewer_resolution").remove("paused_in_viewer")
+            change
                 .putString("server_url", config.serverUrl.trimEnd('/'))
                 .putString("guard_id", config.guardId)
                 .putString("device_token", config.deviceToken)

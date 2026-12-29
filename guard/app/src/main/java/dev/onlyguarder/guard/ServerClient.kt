@@ -12,7 +12,17 @@ import java.util.UUID
 
 /** The camera name and room saved on the server, with the rooms the owner can choose from. */
 data class GuardSetup(val label: String, val roomId: Int?, val rooms: List<Pair<Int, String>>)
-data class HeartbeatControl(val sensitivity: MotionSensitivity?, val previewFps: Float)
+
+/** What the server wants from this phone. A null means that the server did not say. */
+data class HeartbeatControl(
+    val sensitivity: MotionSensitivity?,
+    val previewFps: Float,
+    val recording: Boolean?,
+    val resolution: VideoResolution?,
+)
+
+/** What became of an uploaded segment. REFUSED means that the server does not want this file, whenever it is sent. */
+enum class UploadResult { STORED, REFUSED, TRY_LATER }
 
 /**
  * The server refused the device token, which happens when the owner removed this phone.
@@ -24,16 +34,21 @@ class DeviceRemovedException : IOException("The server no longer accepts this ph
 class ServerClient(private val config: GuardConfig) {
 
     /**
-     * Returns true when the server accepted the segment, including a retry it already stored.
+     * Sends a segment. One that the server already stored counts as stored.
      * Throws IOException when the server is unreachable, so the caller keeps the segment queued.
      */
-    fun uploadSegment(file: File, startedAtMs: Long, endedAtMs: Long): Boolean {
+    fun uploadSegment(file: File, startedAtMs: Long, endedAtMs: Long): UploadResult {
         val boundary = "OnlyGuarder-${UUID.randomUUID()}"
-        return send("/guards/${config.guardId}/segments", "multipart/form-data; boundary=$boundary") { out ->
+        val reply = post("/guards/${config.guardId}/segments", "multipart/form-data; boundary=$boundary") { out ->
             writeField(out, boundary, "started_at", seconds(startedAtMs))
             writeField(out, boundary, "ended_at", seconds(endedAtMs))
             writeFile(out, boundary, file)
             out.writeBytes("--$boundary--\r\n")
+        }
+        return when (reply.code) {
+            in 200..299 -> UploadResult.STORED
+            400, 413, 422 -> UploadResult.REFUSED
+            else -> UploadResult.TRY_LATER
         }
     }
 
@@ -45,13 +60,15 @@ class ServerClient(private val config: GuardConfig) {
         val reply = post("/guards/${config.guardId}/heartbeat", "application/json") { out ->
             out.writeBytes(body)
         }
-        if (reply.code !in 200..299) return HeartbeatControl(null, SnapshotSender.DEFAULT_FPS)
+        if (reply.code !in 200..299) return HeartbeatControl(null, SnapshotSender.DEFAULT_FPS, null, null)
         val json = JSONObject(reply.body)
         val name = json.optString("motion_sensitivity", "")
         val sensitivity = MotionSensitivity.values().firstOrNull { it.name.equals(name, ignoreCase = true) }
         val previewFps = json.optDouble("preview_fps", SnapshotSender.DEFAULT_FPS.toDouble())
             .toFloat().coerceIn(SnapshotSender.MIN_FPS, SnapshotSender.MAX_FPS)
-        return HeartbeatControl(sensitivity, previewFps)
+        val wantsRecording = if (json.isNull("recording")) null else json.getBoolean("recording")
+        val size = json.optString("resolution", "")
+        return HeartbeatControl(sensitivity, previewFps, wantsRecording, VideoResolution.values().firstOrNull { it.name == size })
     }
 
     /**
@@ -142,7 +159,8 @@ class ServerClient(private val config: GuardConfig) {
         if (label != null) fields.put("label", label)
         if (changeRoom) fields.put("room_id", roomId ?: JSONObject.NULL)
         return post("/guards/${config.guardId}/setup", "application/json", method = "PUT") { out ->
-            out.writeBytes(fields.toString())
+            // Unlike writeBytes, this keeps letters outside of English
+            out.write(fields.toString().toByteArray(Charsets.UTF_8))
         }.code in 200..299
     }
 
@@ -156,14 +174,28 @@ class ServerClient(private val config: GuardConfig) {
         connection.readTimeout = 60_000
         connection.setRequestProperty("X-Guard-Token", config.deviceToken)
         try {
-            val code = connection.responseCode
-            if (code == HTTP_UNAUTHORIZED) throw DeviceRemovedException()
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            return Reply(code, body)
+            return replyOf(connection)
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun replyOf(connection: HttpURLConnection): Reply {
+        val code = connection.responseCode
+        // Error replies have no input stream, so the error stream is read for them
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code == HTTP_UNAUTHORIZED) {
+            // A router or another program at this address can also ask for a login, which says nothing about this phone
+            throw if (isRemoval(body)) DeviceRemovedException() else IOException("Another device answers at the server's address")
+        }
+        return Reply(code, body)
+    }
+
+    private fun isRemoval(body: String): Boolean = try {
+        JSONObject(body).optString("detail") in REMOVALS
+    } catch (e: JSONException) {
+        false
     }
 
     private fun send(
@@ -191,13 +223,7 @@ class ServerClient(private val config: GuardConfig) {
         var finished = false
         try {
             DataOutputStream(connection.outputStream).use(writeBody)
-            val code = connection.responseCode
-            if (code == HTTP_UNAUTHORIZED) throw DeviceRemovedException()
-            // Error replies have no input stream, so the error stream is read for them
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            finished = true
-            return Reply(code, body)
+            return replyOf(connection).also { finished = true }
         } finally {
             if (!keepOpen || !finished) connection.disconnect()
         }
@@ -205,6 +231,8 @@ class ServerClient(private val config: GuardConfig) {
 
     private companion object {
         const val HTTP_UNAUTHORIZED = 401
+        // The answers of check_guard in server/app/main.py
+        val REMOVALS = setOf("guard removed", "invalid device token")
     }
 
     // The server reads times in seconds. Locale.US keeps the decimal point on every phone.

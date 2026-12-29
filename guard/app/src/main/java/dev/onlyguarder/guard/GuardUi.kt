@@ -59,7 +59,9 @@ enum class GuardUiStatus {
     RECORDING_CONNECTED,
     RECORDING_UNREACHABLE,
     PAUSED_BY_OWNER,
+    PAUSED_IN_VIEWER,
     PAUSED_BY_BATTERY,
+    CAMERA_BLOCKED,
     MOVING,
     STOPPED,
     STARTING,
@@ -110,6 +112,8 @@ data class GuardUiState(
     val cameraPermission: String = "Not available",
     val microphonePermission: String = "Not available",
     val serviceRunning: Boolean = false,
+    // Null on phones that need no permission to record again after a restart
+    val opensAfterRestart: Boolean? = null,
     val previewFrameWidth: Int = 16,
     val previewFrameHeight: Int = 9,
     val updateStatus: GuardUiUpdateStatus = GuardUiUpdateStatus.IDLE,
@@ -129,6 +133,7 @@ data class GuardUiCallbacks(
     val onNavigate: (GuardUiScreen) -> Unit = {},
     val onPauseResume: () -> Unit = {},
     val onStopService: () -> Unit = {},
+    val onAllowRestart: () -> Unit = {},
     val onAudioChanged: (Boolean) -> Unit = {},
     val onSensitivityChanged: (String) -> Unit = {},
     val onResolutionChanged: (String) -> Unit = {},
@@ -283,6 +288,8 @@ private fun statusCopy(status: GuardUiStatus): Pair<String, String> = when (stat
     GuardUiStatus.RECORDING_CONNECTED -> "Recording · Connected" to "Recording locally and reaching the server."
     GuardUiStatus.RECORDING_UNREACHABLE -> "Recording · Server unreachable" to "Local recording continues while the app retries the server."
     GuardUiStatus.PAUSED_BY_OWNER -> "Paused by you" to "Capture is paused until you resume. Queued uploads continue."
+    GuardUiStatus.PAUSED_IN_VIEWER -> "Paused in the viewer" to "An admin paused this camera. Resume it in the viewer. Queued uploads continue."
+    GuardUiStatus.CAMERA_BLOCKED -> "Camera not available" to "Nothing is recorded now. Another app uses the camera, or Android does not allow it. The Guard keeps trying."
     GuardUiStatus.PAUSED_BY_BATTERY -> "Paused by battery policy" to "Recording resumes when charging or at 20% battery. Uploads continue while recording is paused."
     GuardUiStatus.MOVING -> "Phone moving" to "Motion scoring is paused temporarily while the phone is moved."
     GuardUiStatus.STOPPED -> "Stopped" to "Recording is stopped. Start when the camera is in place."
@@ -292,7 +299,8 @@ private fun statusCopy(status: GuardUiStatus): Pair<String, String> = when (stat
 @Composable
 private fun StateCard(state: GuardUiState, title: String, detail: String) {
     val healthy = state.status == GuardUiStatus.RECORDING_CONNECTED
-    val warning = state.status == GuardUiStatus.RECORDING_UNREACHABLE || state.status == GuardUiStatus.PAUSED_BY_BATTERY
+    val warning = state.status == GuardUiStatus.RECORDING_UNREACHABLE || state.status == GuardUiStatus.PAUSED_BY_BATTERY ||
+        state.status == GuardUiStatus.CAMERA_BLOCKED
     val marker = when {
         healthy -> Color(0xFF9CD6C2)
         warning -> Color(0xFFF3C775)
@@ -353,13 +361,15 @@ private fun MotionCard(state: GuardUiState) {
 private fun PrimaryGuardAction(status: GuardUiStatus, callbacks: GuardUiCallbacks) {
     val stopped = status == GuardUiStatus.STOPPED
     val batteryPaused = status == GuardUiStatus.PAUSED_BY_BATTERY
+    val viewerPaused = status == GuardUiStatus.PAUSED_IN_VIEWER
     Button(
         onClick = callbacks.onPauseResume,
-        enabled = status != GuardUiStatus.STARTING && !batteryPaused,
+        enabled = status != GuardUiStatus.STARTING && !batteryPaused && !viewerPaused,
         modifier = Modifier.fillMaxWidth().height(56.dp),
         shape = RoundedCornerShape(16.dp),
     ) { Text(when {
         batteryPaused -> "Waiting for charge or 20%"
+        viewerPaused -> "Resume in the viewer"
         stopped -> "Start recording"
         status == GuardUiStatus.PAUSED_BY_OWNER -> "Resume recording"
         else -> "Pause recording"
@@ -457,6 +467,19 @@ private fun DeviceScreen(state: GuardUiState, callbacks: GuardUiCallbacks) {
                 if (state.updateStatus == GuardUiUpdateStatus.AVAILABLE) {
                     FilledTonalButton(onClick = callbacks.onInstallUpdate, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                         Text("Download and install")
+                    }
+                }
+            }
+        }
+        if (state.opensAfterRestart != null) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("After a restart", style = MaterialTheme.typography.titleLarge)
+                    if (state.opensAfterRestart) {
+                        Text("When the phone restarts, OnlyGuarder opens itself and records again.")
+                    } else {
+                        Text("When the phone restarts, Android blocks the camera until OnlyGuarder is open. Allow \"Display over other apps\", so the app can open itself. Without it, you must open the app after every restart.")
+                        Button(onClick = callbacks.onAllowRestart, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Open the Android setting") }
                     }
                 }
             }
