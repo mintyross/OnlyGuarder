@@ -180,7 +180,10 @@ def outside_threads():
 def test_nothing_runs_until_it_is_set_up(start, tmp_path):
     before = outside_threads()
     client = log_in(start())
-    assert client.get("/admin/outside").json() == {"state": "off", "host": None, "since": None, "reason": None, "is_old": False}
+    assert client.get("/admin/outside").json() == {
+        "state": "off", "host": None, "since": None, "reason": None, "is_old": False,
+        "needs_update": False, "can_set_up": False, "setup": None,
+    }
     assert outside_threads() == before
     assert query(tmp_path, "SELECT key FROM settings WHERE key LIKE 'outside%' OR key LIKE '%private_key'") == []
 
@@ -242,7 +245,7 @@ def test_the_code_works_once_and_for_ten_minutes(start, clock, tmp_path):
 
 
 @needs_cryptography
-def test_the_permission_to_finish_works_once_and_ends(start, clock, monkeypatch):
+def test_the_permission_to_finish_works_for_one_address_and_ends(start, clock, monkeypatch):
     # Nothing here may try to reach the real address
     monkeypatch.setattr(outside.OutsideConnection, "talk", lambda self, host: (_ for _ in ()).throw(OSError()))
     app = start()
@@ -257,7 +260,8 @@ def test_the_permission_to_finish_works_once_and_ends(start, clock, monkeypatch)
 
     assert finish("") == finish("wrong") == 401
     first = ticket()
-    assert [finish(first), finish(first)] == [200, 401]
+    # The answer can get lost, so the same address may come again, but no other one
+    assert [finish(first), finish(first), finish(first, "other.example.workers.dev")] == [200, 200, 401]
     assert admin.get("/admin/outside").json()["host"] == WORKERS_HOST
 
     # A repeated setup learns the present address
@@ -580,6 +584,8 @@ def test_the_alert_is_sent_once_for_each_break(start, quick, stand_in, tmp_path)
     client.put("/admin/alerts-mode", json={"mode": "away"})
     set_up(client, introducer)
     eventually(lambda: state(client) == "connected")
+    # The setup itself is told to all admins
+    sent.clear()
     time.sleep(0.9)
     assert alerts(tmp_path) == []
 
@@ -618,6 +624,7 @@ def test_a_short_break_and_home_mode_send_nothing(start, quick, stand_in, tmp_pa
     client.put("/admin/alerts-mode", json={"mode": "home"})
     set_up(client, introducer)
     eventually(lambda: state(client) == "connected")
+    sent.clear()
     for _ in range(3):
         count = len(introducer.connections)
         introducer.connections[-1].close()
@@ -628,7 +635,9 @@ def test_a_short_break_and_home_mode_send_nothing(start, quick, stand_in, tmp_pa
     eventually(lambda: alerts(tmp_path) == [(ALERT, 1)])
     assert sent == []
     admin_sees = client.get("/notifications").json()["items"]
-    assert [item["message"] for item in admin_sees] == [ALERT, "The alerts were switched to Home. Done by admin."]
+    assert [item["message"] for item in admin_sees] == [
+        ALERT, "Your home now has an introducer at Cloudflare. Done by admin.", "The alerts were switched to Home. Done by admin.",
+    ]
 
 
 def test_an_alert_that_cannot_be_stored_is_tried_again(tmp_path):

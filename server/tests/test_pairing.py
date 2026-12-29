@@ -30,6 +30,7 @@ class Introducer:
         self.broken = False
         self.outside = app.state.outside_connection
         self.outside.version = version
+        self.outside.build = app.state.introducer_setup.build
         self.outside.connection = self
 
     def send(self, text):
@@ -207,6 +208,8 @@ def test_a_phone_is_paired(app, introducer):
     listed, result, closed = introducer.take()
     told = device.read("result", result["data"], server_key)
     assert told["home"] == ["http://192.168.1.50:8000"]
+    # The app then turns on its alerts by itself
+    assert told["alerts"] is True
     assert listed == {"type": "devices", "devices": [{"id": told["id"], "key": device.key}]}
     assert closed == {"type": "close_pairing"}
     [row] = client.get("/me/paired-devices").json()
@@ -307,6 +310,20 @@ def test_nonsense_a_leaving_device_and_a_new_connection_end_the_pairing(app, int
     introducer.says(type="pairing", data="x")
     introducer.says(type="pairing_joined")
     assert client.get("/me/paired-devices").json() == []
+
+
+def test_only_phones_of_admins_are_told_to_turn_on_alerts(app, introducer):
+    client = log_in(app)
+    guest = client.post("/admin/users", json={"username": "guest", "password": VIEWER}).json()["id"]
+    log_in(app, "guest", VIEWER)
+    for body, kind in (({"user_id": guest}, "phone"), ({}, "computer")):
+        code = client.post("/admin/pairings", json=body).json()
+        device = ask(introducer, code["link"], kind=kind)
+        introducer.take()
+        client.post(f"/admin/pairings/{code['id']}/add")
+        _, result, _ = introducer.take()
+        message = pairing.unseal(device.shared.to_device, "result", result["data"])
+        assert json.loads(message["body"])["alerts"] is False
 
 
 def test_a_device_can_be_refused(app, introducer):

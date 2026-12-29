@@ -127,7 +127,8 @@ def test_it_connects_and_comes_back_after_a_restart_of_either_side(start, quick,
     cloud = client.get("/admin/cloud-limits").json()
     assert cloud["today"]["rows_written"] >= 5 and cloud["today"]["requests"] >= 4
     assert time.time() - cloud["reported_at"] < 5
-    assert shown(client) == {"state": "connected", "host": f"127.0.0.1:{port}", "since": since, "reason": None, "is_old": False}
+    found = shown(client)
+    assert (found["state"], found["host"], found["since"], found["reason"], found["is_old"]) == ("connected", f"127.0.0.1:{port}", since, None, False)
 
     stop_introducer(process)
     eventually(lambda: shown(client)["state"] == "broken")

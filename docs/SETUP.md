@@ -170,29 +170,42 @@ Tailscale lets you open the viewer from outside your home, without opening anyth
 
 The **introducer** is a small helper program in your own free Cloudflare account. Your server keeps one outgoing connection to it, so your router needs no open port. **Today it lets you pair phones and computers, and phones confirm their alerts through it** (part 5). It also tells your phone when your home goes silent (part 5.4). You can skip this part. Recording and the viewer at home never need it.
 
-You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a copy of this project.
-
 1. Create a free account at [Cloudflare](https://dash.cloudflare.com/sign-up), confirm your email address and switch on a second factor there. **You do not need a payment card.** If Cloudflare asks for one, stop.
-2. On the computer, open a terminal in the `OnlyGuarder` folder and install the tools of the introducer. This is needed once:
+2. In the viewer, open **Settings**, **Outside connection**, and tap **Set up**. Your server loads the tools it needs, which can take a few minutes.
+3. The page shows a **code**. Tap **Copy**, then **Open Cloudflare**, enter the code there and approve it. The code is valid for five minutes, and you can make a new one.
+4. If your Cloudflare account has no `workers.dev` name yet, the page asks you to choose one there. Take a **neutral name**, because it is part of a public address. Then come back and tap **Go on**.
+
+**Outside connection** should then show **Connected**. The first time can take a few minutes. You can leave the page during the setup and come back to it.
+
+> [!IMPORTANT]
+> Cloudflare should ask for three permissions: to see your account, to change Workers scripts, and to stay logged in. If it lists any other, do not approve it and press **Stop**. The setup ends this login by itself. If it could not, the page says so and tells you what to remove at Cloudflare.
+
+The setup runs on your server as a separate program that cannot read your footage, your accounts or your settings.
+
+> [!NOTE]
+> When a new version of the server needs a new introducer, the **Server** page goes on with it right after **Update server**, and you approve one code. It updates the same introducer and keeps its address. Until then, the old one keeps working. If nobody approves, all admins get a notification.
+
+<details>
+<summary>Another way: from a computer</summary>
+
+Use this if the button is missing or does not work. You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a copy of this project.
+
+1. Open a terminal in the `OnlyGuarder` folder and install the tools of the introducer. This is needed once for each new version:
 
    ```bash
    npm ci --prefix introducer
    ```
 
-3. Start the setup:
+2. Start the setup:
 
    ```bash
    node introducer/setup.js
    ```
 
-4. Your browser opens a Cloudflare page. It should ask for access to your account details and to Workers scripts, and to stay logged in. Approve it within two minutes. The tool ends this login when it finishes.
-5. When the tool asks for the address and the code, open **Settings**, **Outside connection** in the viewer, tap **Set up** and then **Make a code**. Type both into the tool. The code works once and for ten minutes.
-6. A new Cloudflare account has no `workers.dev` subdomain yet, so the tool asks for one. Choose a **neutral name**, because it is part of a public address.
+3. Your browser opens a Cloudflare page. It should ask for the same three permissions. Approve it within two minutes. The tool ends this login when it finishes.
+4. When the tool asks for the address and the code, open **Another way: from a computer** under **Settings**, **Outside connection** in the viewer, and make a code there. Type both into the tool. The code works once and for ten minutes.
 
-**Outside connection** should then show **Connected**. The first time can take a few minutes.
-
-> [!NOTE]
-> **Update server** does not update the introducer. When a new version needs it, run steps 2 and 3 again. It updates the same introducer and keeps its address. If the viewer says *Run the setup again*, this is what it means.
+</details>
 
 When the connection is down for ten minutes, you get one alert. If your home internet is down, Telegram cannot be reached either, and you find the alert in the viewer. The **offline alarm** (part 5.4) tells you also then. **Disconnect** makes the server forget the introducer. To remove it completely, also delete it in your Cloudflare account.
 
@@ -346,12 +359,12 @@ The state is under **App settings** in the app, and on the page that opened on t
 
 The phone must be paired, belong to an **admin**, and have the Google Play services, as nearly all Android phones do.
 
-1. Open the app, then **App settings**, and tap **Turn on alerts**. Allow the notifications when Android asks.
+1. Right after the pairing, the app turns on the alerts by itself. Allow the notifications when Android asks. If you said no, or the phone was paired before, open **App settings** in the app and tap **Turn on alerts**.
 2. Your home sends a first test through Google. The app says *Alerts are on* only after this test has arrived.
 3. Right after that, your home sends a **test alert** that you can see, and then a **test of the offline alarm** (part 5.4). Both come by themselves, once for each newly paired phone. **Settings**, **Setup guide** shows a tick for each one that arrived, and there you can send them again.
 
 > [!NOTE]
-> If the app says that your home does not answer, press **Update server** and then run the setup of the introducer again (steps 2 and 3 of part 1.8).
+> If the app says that your home does not answer, press **Update server** and update the introducer if the page asks for it (part 1.8).
 
 Alerts are encrypted for your phone, so Google cannot read them. Google sees that a message is sent, and when.
 
@@ -363,7 +376,7 @@ Alerts are encrypted for your phone, so Google cannot read them. Google sees tha
 
 When the power, the internet or the server at home fails, your home cannot send anything any more. The introducer notices this and tells the phones of all admins: *Your home has gone silent*. When home is back, you hear how long it was silent and what probably happened.
 
-It works by itself on every phone from part 5.3, once three things are up to date: the server, the introducer (steps 2 and 3 of part 1.8) and the Viewer app. **Open the new app once on each phone.** It then asks whether it may work in the background. Allow this, so the app can also look by itself, about every 15 minutes, whether your home is still there. While the phone sleeps, this can take longer.
+It works by itself on every phone from part 5.3, once three things are up to date: the server, the introducer (part 1.8) and the Viewer app. **Open the new app once on each phone.** It then asks whether it may work in the background. Allow this, so the app can also look by itself, about every 15 minutes, whether your home is still there. While the phone sleeps, this can take longer.
 
 1. Open **Settings**, **Outside connection** in the viewer. Under **Offline alarm** it should say *Watching your home*.
 2. Tap **Test the offline alarm**. A notification should appear on each phone listed there.
@@ -377,7 +390,7 @@ The alarm is sealed at home in advance, so neither the introducer nor Google can
 
 ## 🔁 Updating later
 
-The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. A folder of its own, `/var/lib/onlyguarder-update`, holds the downloaded version and the log. The page shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
+The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. A folder of its own, `/var/lib/onlyguarder-update`, holds the downloaded version and the log. If the introducer must change too, the same page goes on with it and asks you for one approval at Cloudflare (part 1.8). The page shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
 
 The button works after the install script has been run once with this version. It is a one-time step, because the script sets up the permission the button needs:
 

@@ -209,6 +209,15 @@ class MainActivity : Activity(), PageHost {
         }
     }
 
+    override fun openCloudflare(page: String) {
+        val address = Cloudflare.address(page) ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            say("No browser is installed on this phone. Open this page on another device: $address", stays = true)
+        }
+    }
+
     override fun copy(text: String) {
         val clip = ClipData.newPlainText("OnlyGuarder", text)
         // Keeps codes out of the preview that Android shows after copying
@@ -364,29 +373,40 @@ class MainActivity : Activity(), PageHost {
         val knewHome = store.key != null
         say("Connecting to your home…", stays = true)
         workers.execute {
-            val problem = runCatching {
+            val result = runCatching {
                 pairedHome.pair(link) {
                     runOnUiThread {
                         say("Waiting for your home. Press Add this device in the viewer.", stays = true, action = "Cancel") { pairedHome.cancelPairing() }
                     }
                 }
-            }.exceptionOrNull()
+            }
+            val problem = result.exceptionOrNull()
             runOnUiThread {
                 isPairing = false
                 if (isDestroyed) return@runOnUiThread
                 if (problem != null) {
                     say(problem.message ?: "The pairing did not work.")
                 } else {
-                    offerAlerts("This phone is paired with your home.")
                     if (Updates.appIsOpen) pairedHome.start()
                     // A code can also be the first contact with the home
                     if (!knewHome && store.addresses.isNotEmpty()) openViewer() else if (panel.visibility == View.VISIBLE) showHomePanel()
+                    afterPairing(result.getOrThrow())
                 }
             }
         }
     }
 
     // Alerts
+
+    /** Only Android's own questions are left for the person. [wantsAlerts] is null when home is from before this. */
+    private fun afterPairing(wantsAlerts: Boolean?) {
+        store.offeredAlerts = true
+        when {
+            wantsAlerts == false -> say("This phone is paired with your home.")
+            wantsAlerts == true && Updates.appIsOpen -> turnOnAlerts()
+            else -> offerAlerts("This phone is paired with your home.")
+        }
+    }
 
     private fun offerAlerts(words: String) {
         store.offeredAlerts = true

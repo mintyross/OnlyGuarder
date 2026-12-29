@@ -16,6 +16,7 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 - The separate service for the setup of the introducer from the viewer: `server/introducer-service.sh` registers it, but only once `introducer/service.py` exists. `server/tests/separation/prove.py` proves in CI that it cannot reach the footage. It changes the whole system, so never run it on the home server or on a computer that is kept.
 - The rules of pairing exist three times: `server/app/pairing.py`, `introducer/page/pairing.js` and `Pairing.kt`. All three are tested with `server/tests/pairing_example.json`.
 - The checksum of the introducer's code exists twice: `introducer/steps.js` and `server/app/introducer_build.py`. Both are tested with `server/tests/build_example.json`.
+- The setup of the introducer from the viewer: `server/app/introducer_setup.py` holds its state, takes the steps at `/outside/progress`, compares the checksum after an *Update* and tells the admins. A test compares its steps and reasons with those in `service.js`. The two addresses at Cloudflare exist twice, in `viewer/index.html` and `Cloudflare.kt`, and `CloudflareTest` compares them.
 - The offline alarm: `server/app/offline_alarm.py` seals it in advance, and `introducer/src/alarms.js`, which describes the messages, sends it when home is silent.
 - The messages of the alerts exist twice: `server/app/alerts.py`, which describes them, and `AlertMessages.kt`. Both are tested with `server/tests/alert_example.json`.
 - The setup guide in the viewer: `server/app/guide.py` reads the state of every step and sends a newly paired phone its two tests. The words are in `viewer/index.html`.
@@ -25,10 +26,10 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 
 ## Commands
 
-- Server tests: `cd server && .venv/bin/python -m pytest -q -p no:cacheprovider`. There were 557 tests on 2026-12-29. On Windows, 9 are skipped and the 11 in `test_update.py` that need Linux fail. CI runs them all.
+- Server tests: `cd server && .venv/bin/python -m pytest -q -p no:cacheprovider`. There were 614 tests on 2026-12-30. On Windows, 9 are skipped and the 11 in `test_update.py` that need Linux fail. CI runs them all.
 - Viewer and admin panel syntax: extract the script and run it through `node --check`.
 - Introducer tests: `cd introducer && npm test`. The count was 55 passing on 2026-12-29. CI runs `npm run test:ci`, which also names every failed test in an annotation that can be read without a login. The server tests do the same there.
-- Viewer app tests: in `viewer-app`, `../guard/gradlew -p . testDebugUnitTest`. The count was 55 passing on 2026-12-29.
+- Viewer app tests: in `viewer-app`, `../guard/gradlew -p . testDebugUnitTest`. The count was 56 passing on 2026-12-30.
 - Guard pure JVM tests: compile every test file in `guard/app/src/test` together with the sources they test, then run them with JUnit 4. `ReleaseUpdateTest` also needs an `org.json` library. The count was 54 passing on 2026-12-26, without `ReleaseUpdateTest`. In the sandbox the compiler is in `/opt/gradle-8.14.3/lib`. These paths are sandbox-only.
 - Guard tests on the owner's Windows computer: in `guard`, `./gradlew --offline testDebugUnitTest`, with `JAVA_HOME` set to a JDK 17. The count was 69 on 2026-12-29, where `keepsOnlyFramesThatBeatThePeakScore` fails on Windows only, because a rename does not replace a file there. If Gradle says *Unable to establish loopback connection*, set `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=C:/no/such/folder`. The Viewer app also needs `ANDROID_HOME`.
 

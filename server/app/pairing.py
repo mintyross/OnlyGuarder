@@ -19,7 +19,7 @@ additional data, and sent as base64url of the 12 bytes nonce and the encrypted t
     NAME        from      body
     request     device    {"key", "kind": "phone" or "computer", "name"}
     waiting     server    {"key"}                the device compares this key with the fingerprint
-    result      server    {"id", "home"}         or {"refused": true}
+    result      server    {"id", "home", "alerts"}      or {"refused": true}. alerts: whether home sends them to this device
 
 The Viewer app and the page for computers follow the same rules. tests/pairing_example.json is checked by the
 tests of all three.
@@ -388,7 +388,7 @@ class PairedDevices:
             with self.open_db() as db:
                 key = keys.server_key(db)
                 # The account can change in the ten minutes of a code
-                account = db.execute("SELECT username, totp_confirmed_at FROM users WHERE id = ?", (pairing.user_id,)).fetchone()
+                account = db.execute("SELECT username, totp_confirmed_at, is_admin FROM users WHERE id = ?", (pairing.user_id,)).fetchone()
                 if account is None or account[1] is None:
                     self.end("failed")
                     raise Refused("This account was deleted or has no second factor any more, so the device was not added.")
@@ -407,9 +407,10 @@ class PairedDevices:
                     self.end("failed")
                     raise Refused("This device is already paired.") from None
             # The introducer must know the device before the device learns its number and connects with it
-            told = self.send_list() and self.send(
-                pairing.message(key, "result", {"id": device_id, "home": [pairing.home] if pairing.home else []})
-            )
+            result = {
+                "id": device_id, "home": [pairing.home] if pairing.home else [], "alerts": bool(account[2]) and device.kind == "phone",
+            }
+            told = self.send_list() and self.send(pairing.message(key, "result", result))
             if not told:
                 with self.open_db() as db:
                     db.execute("DELETE FROM paired_devices WHERE id = ?", (row_id,))

@@ -1,6 +1,6 @@
 # Plan for step 6: the button, the setup guide and the 30-day chart
 
-Status: written on 2026-12-29 against commit `55f41e9`. **Approved by the owner on 2026-12-29 with all five recommendations of section 9. Release 1 (parts A to C) is built and installed. Of release 2, part D is on main, and the separation held in CI. Part E is built on the branch `part-e-service-program`.** Changed the same day after the owner asked for as few steps as possible. It details step 6 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. It replaces sections 1 to 8 of `INTRODUCER_BUTTON_PLAN.md`, which stays as the record of the trial. Section 2 lists what changed.
+Status: written on 2026-12-29 against commit `55f41e9`. **Approved by the owner on 2026-12-29 with all five recommendations of section 9. Release 1 (parts A to C) is built and installed. Of release 2, part D is on main, and the separation held in CI. Parts E and F are built on the branch `part-e-service-program`. Part G, the trial at home, is left.** Changed the same day after the owner asked for as few steps as possible. It details step 6 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. It replaces sections 1 to 8 of `INTRODUCER_BUTTON_PLAN.md`, which stays as the record of the trial. Section 2 lists what changed.
 
 ## The plan in short
 

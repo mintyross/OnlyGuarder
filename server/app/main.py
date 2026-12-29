@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
-from app import alerts, cloud_limits, guide, keys, offline_alarm, outside, pairing
+from app import alerts, cloud_limits, guide, introducer_build, introducer_setup, keys, offline_alarm, outside, pairing
 
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -84,9 +84,6 @@ RECOVERY_CODE_COUNT = 10
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
 CODE_GROUPS = 4
 CODE_GROUP_LENGTH = 4
-# The code for setting up the outside connection, and the time the setup then has to finish
-OUTSIDE_CODE_S = 10 * 60
-OUTSIDE_SETUP_S = 30 * 60
 # Wrong codes after a right password that make the server warn the admins, and how often it may do so
 WRONG_CODES_BEFORE_ALERT = 5
 WRONG_CODE_ALERT_COOLDOWN_S = 3600
@@ -138,6 +135,10 @@ HEALTH_SAMPLE_S = 15
 HEALTH_HISTORY_S = 3600
 UPDATE_UNIT = "onlyguarder-update.service"
 UPDATE_STALE_S = 30 * 60
+INTRODUCER_UNIT = "onlyguarder-introducer.service"
+INTRODUCER_UNIT_FILE = Path("/etc/systemd/system") / INTRODUCER_UNIT
+# The updater copies it beside the server
+INTRODUCER_FOLDER = Path(__file__).resolve().parents[2] / "introducer"
 DEFAULT_DATA_DIR = Path("./data")
 ROOT_DIR = Path(__file__).resolve().parents[2]
 VIEWER_DIR = ROOT_DIR / "viewer"
@@ -457,6 +458,12 @@ class OutsideSetupStart(BaseModel):
 class OutsideSetupEnd(BaseModel):
     ticket: str = Field(max_length=100)
     host: str = Field(max_length=200)
+
+
+class OutsideSetupAnswer(BaseModel):
+    # The question that the person has seen, and for the accounts the number of the chosen one
+    step: str = Field(max_length=40)
+    account: Optional[int] = None
 
 
 def hash_token(token: str) -> str:
@@ -967,11 +974,12 @@ def create_app(
     startup_grace_s: float = ONLINE_WINDOW_S,
     admins_need_second_factor: bool = True,
     local_introducer: bool = False,
+    introducer_starter: Optional[Callable[[str], None]] = None,
 ) -> FastAPI:
     """
     Builds the app. Everything the owner changes is stored in the database and set from the admin panel.
-    The parameters guard_tokens, admin_password, notify, update_starter, admins_need_second_factor and
-    local_introducer exist for tests only.
+    The parameters guard_tokens, admin_password, notify, update_starter, admins_need_second_factor,
+    local_introducer and introducer_starter exist for tests only.
     """
     data_dir = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
 
@@ -1517,9 +1525,6 @@ def create_app(
     recovery_logins: dict = {}
     wrong_codes: dict = {}
     last_code_alert: dict = {}
-    # The code from Settings, Outside connection, and the permission the setup tool gets for it
-    outside_codes: dict = {}
-    outside_tickets: dict = {}
     unknown_device_checks = threading.BoundedSemaphore(UNKNOWN_DEVICE_CHECKS)
     trusted_device_checks = threading.BoundedSemaphore(1)
     last_movement_alert: dict = {}
@@ -1636,6 +1641,10 @@ def create_app(
                 check_online_transitions()
             except Exception:
                 log.exception("Could not check camera online state")
+            try:
+                setup_of_introducer.look()
+            except Exception:
+                log.exception("Could not check the build of the introducer")
 
     threading.Thread(target=online_watcher, name="camera-online-watcher", daemon=True).start()
 
@@ -1676,7 +1685,34 @@ def create_app(
         can_test=lambda: not cloud_use.must_save(outside_connection.right_time()),
         warn=lambda title, message: record_notification("alerts", "", None, title, message, push=True),
     )
-    setup_guide = guide.SetupGuide(connect, outside_connection, phone_alerts, home_alarm)
+
+    # The separate service that introducer-service.sh registers. The script finds the file for the code by the same rule
+    introducer_code_file = data_dir.absolute().with_name(data_dir.absolute().name + "-introducer") / "code"
+
+    def start_introducer_service(code: str) -> None:
+        introducer_code_file.write_text(code + "\n", encoding="ascii")
+        # Only this exact command is allowed in the sudo rule that the script writes
+        subprocess.run(
+            ["sudo", "-n", "/usr/bin/systemctl", "start", "--no-block", INTRODUCER_UNIT],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+    setup_of_introducer = introducer_setup.IntroducerSetup(
+        connect,
+        outside_connection,
+        new_code=new_recovery_code,
+        starter=introducer_starter or start_introducer_service,
+        # The script removes the unit when anything about the service is wrong
+        can_start=lambda: introducer_starter is not None
+        or (INTRODUCER_UNIT_FILE.is_file() and os.access(introducer_code_file, os.W_OK)),
+        note_change=lambda username, title, message: record_change({"username": username}, title, message, push=True),
+        warn=lambda title, message: record_notification("outside", "", None, title, message, push=True),
+        build=introducer_build.of_folder(INTRODUCER_FOLDER),
+    )
+    app.state.introducer_setup = setup_of_introducer
+    setup_guide = guide.SetupGuide(connect, outside_connection, phone_alerts, home_alarm, setup_of_introducer.needs_update)
     app.state.phone_alerts = phone_alerts
     app.state.home_alarm = home_alarm
     phone_alerts.start()
@@ -1705,6 +1741,13 @@ def create_app(
             except (OSError, ValueError, KeyError, TypeError):
                 continue
         return max(found, key=lambda each: each[0])[1] if found else {"state": "idle", "message": "No update has run yet."}
+
+    def is_updating() -> bool:
+        current = read_update_status()
+        return current.get("state") == "running" and time.time() - current.get("updated_at", 0) < UPDATE_STALE_S
+
+    # An update and a setup of the introducer refuse each other
+    maintenance_lock = threading.Lock()
 
     def write_update_status(state: str, message: str) -> dict:
         start_dir.mkdir(parents=True, exist_ok=True)
@@ -2267,16 +2310,49 @@ def create_app(
         except ValueError:
             raise HTTPException(status_code=503, detail="The server's own key cannot be read.")
 
-    def use_once(entries: dict, key: str) -> bool:
-        with login_lock:
-            drop_expired(entries, time.time())
-            return entries.pop(key, None) is not None
+    def setup_step(action: Callable, *values: object) -> object:
+        try:
+            return action(*values)
+        except introducer_setup.Refused as reason:
+            raise HTTPException(status_code=reason.status, detail=str(reason))
+
+    def address_of(request: Request) -> str:
+        return request.client.host if request.client else ""
 
     @app.get("/admin/outside", dependencies=[Depends(require_admin)])
     def get_outside():
         # An introducer from before the alerts still works, but phones cannot answer through it
         is_old = outside_connection.connection is not None and not outside_connection.passes_messages()
-        return {**outside_connection.describe(), "is_old": is_old}
+        return {
+            **outside_connection.describe(),
+            "is_old": is_old,
+            "needs_update": setup_of_introducer.needs_update(),
+            "can_set_up": setup_of_introducer.can_start(),
+            "setup": setup_of_introducer.describe(),
+        }
+
+    @app.post("/admin/outside/setup", status_code=202, dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def start_outside_setup(admin: dict = Depends(require_admin)):
+        own_public_key()
+        with maintenance_lock:
+            if is_updating():
+                raise HTTPException(status_code=409, detail="The server is being updated. Try again when that has ended.")
+            try:
+                setup_step(setup_of_introducer.start, admin["username"])
+            except (OSError, subprocess.SubprocessError):
+                log.exception("Could not start the setup of the introducer")
+                raise HTTPException(status_code=500, detail="The setup could not be started. Use the way from a computer.")
+        return get_outside()
+
+    @app.post("/admin/outside/setup/answer", dependencies=[Depends(require_admin)])
+    def answer_outside_setup(body: OutsideSetupAnswer):
+        setup_step(setup_of_introducer.choose, body.step, body.account)
+        return get_outside()
+
+    @app.delete("/admin/outside/setup", dependencies=[Depends(require_admin)])
+    def stop_outside_setup():
+        setup_step(setup_of_introducer.stop)
+        return get_outside()
 
     # An admin without a second factor sees only the first step
     @app.get("/admin/guide")
@@ -2288,22 +2364,14 @@ def create_app(
         return {"state": outside_connection.describe()["state"], **cloud_use.describe(outside_connection.right_time())}
 
     @app.post("/admin/outside/code", dependencies=[Depends(require_admin), Depends(require_recent_check)])
-    def create_outside_code():
+    def create_outside_code(admin: dict = Depends(require_admin)):
         # A server that cannot make its key says so now, and not in the middle of the setup
         own_public_key()
-        code = new_recovery_code()
-        with login_lock:
-            # Only the newest code works, and a setup that was started with an older one ends
-            outside_codes.clear()
-            outside_tickets.clear()
-            outside_codes[hash_recovery_code(code)] = {"ends": time.time() + OUTSIDE_CODE_S}
-        return {"code": code, "expires_in_seconds": OUTSIDE_CODE_S}
+        return {"code": setup_step(setup_of_introducer.make_code, admin["username"]), "expires_in_seconds": introducer_setup.CODE_S}
 
     @app.delete("/admin/outside", dependencies=[Depends(require_admin), Depends(require_recent_check)])
     def disconnect_outside(admin: dict = Depends(require_admin)):
-        with login_lock:
-            outside_codes.clear()
-            outside_tickets.clear()
+        setup_step(setup_of_introducer.forget)
         with connect() as db:
             was_set_up = outside.saved_host(db) is not None
         if was_set_up:
@@ -2351,29 +2419,22 @@ def create_app(
         return home_alarm.describe()
 
     @app.post("/outside/begin")
-    def begin_outside_setup(body: OutsideSetupStart):
+    def begin_outside_setup(body: OutsideSetupStart, request: Request):
         # The code is too long to be guessed, so wrong tries are not counted
-        if not use_once(outside_codes, hash_recovery_code(body.code)):
-            raise HTTPException(status_code=401, detail="This code is wrong, used or too old. Make a new one.")
+        ticket = setup_step(setup_of_introducer.begin, body.code, address_of(request))
         public_key = own_public_key()
         with connect() as db:
             host = outside.saved_host(db)
-        ticket = secrets.token_urlsafe(32)
-        with login_lock:
-            outside_tickets.clear()
-            outside_tickets[hash_token(ticket)] = {"ends": time.time() + OUTSIDE_SETUP_S}
         # The present address lets a repeated setup update the same introducer
         return {"public_key": public_key, "ticket": ticket, "host": host}
 
+    @app.post("/outside/progress")
+    def note_outside_progress(body: dict, request: Request):
+        return setup_step(setup_of_introducer.progress, body, address_of(request))
+
     @app.post("/outside/finish")
-    def finish_outside_setup(body: OutsideSetupEnd):
-        if not outside_connection.accepts(body.host):
-            raise HTTPException(status_code=400, detail="This is not the address of an introducer.")
-        if not use_once(outside_tickets, hash_token(body.ticket)):
-            raise HTTPException(status_code=401, detail="This setup has ended. Start again with a new code.")
-        with connect() as db:
-            outside.save_host(db, body.host)
-        outside_connection.address_changed()
+    def finish_outside_setup(body: OutsideSetupEnd, request: Request):
+        setup_step(setup_of_introducer.finish, body.ticket, body.host, address_of(request))
         return {"ok": True}
 
     @app.put("/admin/alerts-mode", dependencies=[Depends(require_admin)])
@@ -2906,10 +2967,12 @@ def create_app(
 
     @app.post("/admin/update", status_code=202, dependencies=[Depends(require_admin)])
     def start_update():
-        current = read_update_status()
-        if current.get("state") == "running" and time.time() - current.get("updated_at", 0) < UPDATE_STALE_S:
-            raise HTTPException(status_code=409, detail="an update is already running")
-        write_update_status("running", "Starting the updater")
+        with maintenance_lock:
+            if is_updating():
+                raise HTTPException(status_code=409, detail="an update is already running")
+            # Its restart of the server would end the setup in the middle
+            setup_step(setup_of_introducer.refuse_while_running)
+            write_update_status("running", "Starting the updater")
         try:
             starter()
         except Exception:

@@ -443,6 +443,11 @@
   .settings-status-meta { display: grid; gap: 4px; color: var(--muted); font-size: .88rem; }
   .settings-code-panel { background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 8px; }
   .settings-code-panel .code { margin: 0; font-size: 1.6rem; }
+  .setup-panel { display: grid; gap: 12px; }
+  .setup-panel p { margin: 0; }
+  .setup-panel .loading-bar { width: 100%; }
+  .setup-panel select { max-width: 100%; }
+  .setup-panel a.btn { text-decoration: none; }
   .settings-password-panel { display: grid; gap: 8px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
   .settings-password-value { font-family: monospace; font-size: 1.05rem; word-break: break-all; color: var(--text); }
 
@@ -3251,11 +3256,11 @@ function guideText(step, phone) {
       on: "Your login asks for a code from your authenticator app.",
     },
     outside: {
-      off: "A small program in your own free Cloudflare account passes alerts on between your home and your phones. You set it up once from a computer.",
+      off: "A small program in your own free Cloudflare account passes alerts on between your home and your phones. Your server installs it, and you approve that once at Cloudflare.",
       connecting: "The server is connecting…",
       connected: "Your home is connected to the introducer.",
       broken: "The connection is down at the moment, and the server keeps trying. The page Outside connection shows the reason.",
-      old: "Your introducer is older than this server. Run the setup again, and it keeps the same address.",
+      old: "Your introducer does not match this server any more. Update it, and it keeps the same address.",
     },
     phone: {
       none: "Install the Viewer app on your phone, connect the phone to your Wi-Fi at home, and pair it here.",
@@ -3279,7 +3284,7 @@ function guideText(step, phone) {
       none: "This follows after alerts are turned on. It tells you when the power, the internet or the server at home fails.",
       "old app": `The app on ${name} does not know the offline alarm yet. Update it and open it once.`,
       "not connected": "This needs the outside connection, which is down at the moment.",
-      "old introducer": "This needs a newer introducer. Run the setup of the outside connection again.",
+      "old introducer": "This needs a newer introducer. Update it in the step Outside connection.",
       "no phones": "No phone can get the offline alarm yet.",
       starting: "The introducer is starting to watch your home…",
       failed: "The introducer accepted no alarm. Turn alerts off and on again on the phone.",
@@ -5427,9 +5432,11 @@ function renderSettings(section) {
       await load();
     };
     const go = (section) => () => { location.hash = `#/settings/${section}`; };
+    // The page Outside connection shows how the setup goes on
+    const beginOutside = () => startIntroducerSetup().then((outside) => { if (outside) go("outside")(); }).catch((error) => say(error.message));
     const actions = (id, state, phone) => ({
       factor: state === "off" ? ["Set up", () => startSecondFactorSetup(() => renderPage())] : null,
-      outside: state === "off" ? ["Set up", outsideSetupDialog] : state === "old" ? ["Run the setup again", outsideSetupDialog] : ["Open", go("outside")],
+      outside: state === "off" ? ["Set up", beginOutside] : state === "old" ? ["Update introducer", beginOutside] : ["Open", go("outside")],
       phone: [state === "none" ? "Pair a device" : "Pair another device", () => pairDeviceDialog(async (text) => { if (text) say(text, true); await load(); })],
       alerts: window.OnlyGuarderApp && phone ? ["App settings", () => OnlyGuarderApp.openSettings()] : null,
       test: ["sent", "not sent", "arrived"].includes(state)
@@ -5504,12 +5511,30 @@ function renderSettings(section) {
     const meta = el("div", "settings-status-meta");
     card.append(top, meta);
 
-    const group = settingsGroup("Setup");
-    const help = el("p", "settings-help", "");
-    const row = el("div", "row");
-    group.append(help, row);
     const alarm = offlineAlarmGroup(say);
-    box.append(card, alarm.group, group);
+    const setup = introducerSetupGroup("Setup", say, () => load());
+    const disconnect = button("Disconnect", "danger", () => settingsConfirm({
+      title: "Disconnect from the introducer?",
+      message: "The server forgets the address and stops connecting. The introducer stays in your Cloudflare account until you delete it there.",
+      confirmLabel: "Disconnect",
+      onConfirm: async () => {
+        const reply = await apiWithCheck("DELETE", "/admin/outside");
+        await load();
+        if (reply.alarm_stays) say("The outside connection is off. The introducer could not be told, so phones may still get one alarm that your home is silent.");
+        else say("The outside connection is off.", true);
+      },
+    }));
+    const fromComputer = el("details");
+    const computerRow = el("div", "row");
+    computerRow.append(button("Set up from a computer", "secondary", outsideSetupDialog));
+    fromComputer.append(
+      el("summary", "", "Another way: from a computer"),
+      el("p", "settings-help", "This does the same with a terminal and Node.js, for example when the setup here does not work."),
+      computerRow,
+    );
+    setup.row.append(disconnect);
+    setup.group.append(fromComputer);
+    box.append(card, alarm.group, setup.group);
 
     const load = async () => {
       const [outside, offline] = await Promise.all([api("GET", "/admin/outside"), api("GET", "/admin/offline-alarm")]);
@@ -5527,32 +5552,17 @@ function renderSettings(section) {
       meta.textContent = "";
       if (outside.state === "connected") meta.append(el("div", "", `Connected since ${timeText(outside.since)}`));
       if (outside.reason) meta.append(el("div", "", outside.reason));
-      if (outside.is_old) meta.append(el("div", "", "The introducer is older than this server, so phones cannot confirm alerts. Run the setup again."));
+      if (outside.is_old) meta.append(el("div", "", "The introducer is older than this server, so phones cannot confirm alerts. Update it below."));
       if (outside.state === "broken") meta.append(el("div", "", "The server keeps trying. Recording and the viewer at home are not affected."));
       if (!off) meta.append(el("div", "", `Introducer: ${outside.host}`));
 
-      // The buttons stay the same nodes while nothing changes, so an open dialog can give the focus back
-      const mode = off ? "off" : "on";
-      if (row.dataset.mode === mode) return;
-      row.dataset.mode = mode;
-      row.textContent = "";
-      help.textContent = off
-        ? "This is optional. The setup runs once from a computer and uses your own free Cloudflare account."
-        : "Run the setup again after an update of the introducer, or when it does not accept this server. It keeps the same address.";
-      row.append(button(off ? "Set up" : "Run the setup again", off ? "primary" : "secondary", outsideSetupDialog));
-      if (!off) {
-        row.append(button("Disconnect", "danger", () => settingsConfirm({
-          title: "Disconnect from the introducer?",
-          message: "The server forgets the address and stops connecting. The introducer stays in your Cloudflare account until you delete it there.",
-          confirmLabel: "Disconnect",
-          onConfirm: async () => {
-            const reply = await apiWithCheck("DELETE", "/admin/outside");
-            await load();
-            if (reply.alarm_stays) say("The outside connection is off. The introducer could not be told, so phones may still get one alarm that your home is silent.");
-            else say("The outside connection is off.", true);
-          },
-        })));
-      }
+      setup.show(outside);
+      disconnect.hidden = off || Boolean(outside.setup?.is_running);
+      // Without the service, the button above already leads to the way from a computer
+      fromComputer.hidden = !outside.can_set_up || Boolean(outside.setup?.is_running);
+      // What waits for the person comes first
+      const isFirst = off || outside.needs_update || Boolean(outside.setup);
+      if (isFirst !== (card.nextElementSibling === setup.group)) card.after(...(isFirst ? [setup.group, alarm.group] : [alarm.group, setup.group]));
     };
 
     const failed = (error) => {
@@ -5596,7 +5606,7 @@ function renderSettings(section) {
       shown = offline;
       const text = {
         "not connected": "Not watching right now, because the outside connection is down.",
-        "old introducer": "Your introducer is too old for this. Run the setup again.",
+        "old introducer": "Your introducer is too old for this. Update it on this page.",
         "no phones": "Not watching yet, because no phone can get the alarm.",
         paused: offline.paused_until ? `Paused until ${timeText(offline.paused_until)} by ${offline.paused_by}.` : "",
         starting: "Starting…",
@@ -5664,6 +5674,189 @@ function renderSettings(section) {
     if (phone.test) return "Your test is on its way…";
     if (phone.missed) return "The last daily test was not confirmed.";
     return phone.confirmed_at ? `Last test arrived ${timeText(phone.confirmed_at)}.` : "Not tested yet.";
+  }
+
+  // ------ The setup of the introducer, which runs on the server ------
+
+  // Returns the new state, or null when only the way from a computer is left
+  async function startIntroducerSetup() {
+    const outside = await api("GET", "/admin/outside");
+    if (outside.setup?.is_running) return outside;
+    if (!outside.can_set_up) {
+      outsideSetupDialog();
+      return null;
+    }
+    return apiWithCheck("POST", "/admin/outside/setup");
+  }
+
+  // These addresses never come from the setup, which runs programs from the internet. The app has them itself
+  const CLOUDFLARE = { approval: "https://dash.cloudflare.com/oauth2/device/verify", account: "https://dash.cloudflare.com/" };
+
+  function cloudflareButton(page) {
+    const app = window.OnlyGuarderApp;
+    if (app && typeof app.openCloudflare === "function") return button("Open Cloudflare", "primary", () => app.openCloudflare(page));
+    if (app) {
+      const box = el("div", "settings-code-panel");
+      const copy = button("Copy", "secondary", () => settingsCopyText(CLOUDFLARE[page], copy));
+      box.append(el("p", "settings-help", "Open this address in the browser of your phone. A newer version of this app opens it by itself:"), el("div", "settings-password-value", CLOUDFLARE[page]), copy);
+      return box;
+    }
+    const link = el("a", "btn btn-primary", "Open Cloudflare");
+    link.href = CLOUDFLARE[page];
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+
+  function setupEndText(setup) {
+    if (setup.step === "done") {
+      const done = {
+        new: "The introducer is set up. The first connection can take a few minutes.",
+        updated: "The introducer is updated, and its address is the same.",
+        moved: "Your home now uses a new introducer. Pair your phones and computers again.",
+      }[setup.result];
+      return setup.logged_out ? done : `${done} Cloudflare did not confirm that the login has ended, so remove the access of Wrangler in your Cloudflare profile.`;
+    }
+    const failed = {
+      stopped: "The setup was stopped.",
+      tools: "The tools for the setup could not be loaded. Check the internet connection and the free space of the server, and try again.",
+      login: "The login at Cloudflare did not work. Try again.",
+      account: "Cloudflare did not say whether your introducer is in this account. Try again later.",
+      upload: "The upload to Cloudflare did not work. Try again later.",
+      server: "The setup lost the contact with this server. Try again.",
+      interrupted: "The setup took too long or was interrupted. Try again.",
+      silent: "The setup has gone silent, so it counts as ended. Try again in a few minutes.",
+    }[setup.reason] || "The setup did not work.";
+    return setup.logged_out ? failed : `${failed} The login at Cloudflare may still be open. Remove the access of Wrangler in your Cloudflare profile.`;
+  }
+
+  // The state, the questions and the buttons of the setup. reload is called after every change
+  function introducerSetupGroup(title, say, reload) {
+    const group = settingsGroup(title);
+    const words = el("p", "settings-help", "");
+    words.setAttribute("role", "status");
+    const panel = el("div", "setup-panel");
+    const row = el("div", "row");
+    const start = button("Set up", "primary", () => settingsWithBusy(start, async () => {
+      try {
+        const outside = await startIntroducerSetup();
+        if (outside) show(outside);
+      } catch (error) {
+        say(error.message);
+      }
+    }));
+    row.append(start);
+    group.append(words, panel, row);
+
+    const act = (method, path, body) => async () => {
+      try {
+        show(await api(method, path, body && body()));
+      } catch (error) {
+        say(error.message);
+      }
+      await reload();
+    };
+    const answer = (step, label, className = "primary", more = () => ({})) => {
+      const btn = button(label, className, () => settingsWithBusy(btn, act("POST", "/admin/outside/setup/answer", () => ({ step, ...more() }))));
+      return btn;
+    };
+    const line = (...nodes) => {
+      const box = el("div", "row");
+      box.append(...nodes);
+      return box;
+    };
+
+    // How long the code is valid, counted here between two answers of the server
+    const timeLeft = el("p", "settings-help", "");
+    let codeEnds = 0;
+    let timer = null;
+    const showTimeLeft = () => {
+      const seconds = Math.max(0, Math.round((codeEnds - Date.now()) / 1000));
+      timeLeft.textContent = seconds ? `The code is valid for ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} more minutes.` : "The code has run out. Waiting for Cloudflare…";
+    };
+    const countDown = () => {
+      clearInterval(timer);
+      showTimeLeft();
+      timer = setInterval(() => { if (timeLeft.isConnected) showTimeLeft(); else clearInterval(timer); }, 1000);
+    };
+
+    const steps = {
+      starting: () => ["Starting…"],
+      preparing: () => ["Preparing. Your server loads the tools for the setup, which can take a few minutes."],
+      code: (setup) => {
+        const card = el("div", "settings-code-panel");
+        const copy = button("Copy", "secondary", () => settingsCopyText(setup.code, copy));
+        card.append(el("div", "code", setup.code), timeLeft, line(copy));
+        return [
+          "Copy the code, open Cloudflare, enter the code there and approve it.",
+          card, line(cloudflareButton("approval")),
+          el("p", "settings-help", "Cloudflare should ask for three permissions: to see your account, to change Workers scripts, and to stay logged in. If it lists any other, do not approve it and press Stop. The setup ends this login by itself."),
+        ];
+      },
+      code_ended: (setup) => [
+        setup.refused ? "The approval was refused at Cloudflare. Make a new code to try again." : "The code has run out. Make a new one, and approve it within five minutes.",
+        line(answer("code_ended", "Make a new code")),
+      ],
+      accounts: (setup) => {
+        const choice = el("select");
+        setup.names.forEach((name, index) => choice.append(option(index, name)));
+        return [
+          "Your login covers more than one Cloudflare account. Choose the one for the introducer.",
+          field("Cloudflare account", choice), line(answer("accounts", "Use this account", "primary", () => ({ account: Number(choice.value) }))),
+        ];
+      },
+      other_account: () => [
+        "Your present introducer is not in this Cloudflare account. To update it, press Stop and start again with the right account. If you go on, a new introducer is made here, and every phone and computer must be paired again.",
+        line(answer("other_account", "Make a new introducer", "danger")),
+      ],
+      no_name: () => [
+        "Your Cloudflare account has no workers.dev name yet. Open Cloudflare, go to Workers & Pages and choose one there. Then come back and go on. Take a neutral name, because it is part of a public address.",
+        line(cloudflareButton("account"), answer("no_name", "Go on", "secondary")),
+      ],
+      installing: () => ["Installing the introducer…"],
+      logging_out: () => ["Ending the login at Cloudflare…"],
+    };
+
+    let shown = "";
+    const show = (outside) => {
+      const { setup } = outside;
+      const isRunning = Boolean(setup?.is_running);
+      if (setup?.seconds_left !== undefined) codeEnds = Date.now() + setup.seconds_left * 1000;
+      const key = JSON.stringify([outside.state === "off", outside.state === "connected", outside.needs_update, outside.can_set_up, { ...setup, seconds_left: 0 }]);
+      // Nodes stay while nothing changes, so a choice and the focus are kept
+      if (key === shown) return;
+      const hadFocus = shown && panel.contains(document.activeElement);
+      shown = key;
+      let text = "";
+      if (isRunning) {
+        const isQuestion = ["code", "code_ended", "accounts", "other_account", "no_name"].includes(setup.step);
+        let nodes = [];
+        [text, ...nodes] = setup.is_stopping && setup.step !== "logging_out" ? ["Stopping…"] : setup.is_answered ? ["Going on…"] : (steps[setup.step]?.(setup) || ["The setup is running…"]);
+        if (!isQuestion || !nodes.length) nodes.push(el("div", "loading-bar"));
+        if (!setup.is_stopping && setup.step !== "logging_out") {
+          const stop = button("Stop", "secondary", () => settingsWithBusy(stop, act("DELETE", "/admin/outside/setup")));
+          nodes.push(line(stop));
+        }
+        panel.replaceChildren(...nodes);
+        if (timeLeft.isConnected) countDown();
+        if (hadFocus) panel.querySelector("a, button, select")?.focus();
+      } else {
+        panel.replaceChildren();
+        const help = outside.state === "off"
+          ? "This is optional. It uses your own free Cloudflare account, and you approve one code there."
+          : outside.needs_update
+            ? "The introducer does not match this server any more. The update keeps its address, and you approve one code at Cloudflare. Until then, the old one keeps working."
+            : "Run the setup again when the introducer does not accept this server. It keeps the same address.";
+        text = setup ? `${setupEndText(setup)}${outside.needs_update || outside.state === "off" ? ` ${help}` : ""}` : help;
+        start.textContent = outside.state === "off" ? "Set up" : outside.needs_update ? "Update introducer" : "Run the setup again";
+        const isNeeded = outside.state === "off" || outside.needs_update;
+        for (const [name, isOn] of [["btn-primary", isNeeded], ["primary", isNeeded], ["btn-secondary", !isNeeded]]) start.classList.toggle(name, isOn);
+        if (hadFocus) start.focus();
+      }
+      start.hidden = isRunning;
+      if (words.textContent !== text) words.textContent = text;
+    };
+    return { group, row, show };
   }
 
   function outsideSetupDialog() {
@@ -5818,6 +6011,7 @@ function renderSettings(section) {
     const log = el("pre", "log");
     log.hidden = true;
     let finishUpdate = null;
+    let lastState = "";
 
     const updateGroup = settingsGroup("Update the server", button("Update server", "primary", async (event) => {
       const btn = event.currentTarget;
@@ -5827,6 +6021,7 @@ function renderSettings(section) {
           message.textContent = "";
           const running = await load();
           if (running) await new Promise((resolve) => { finishUpdate = resolve; watch(); });
+          if (lastState === "success") goOnWithIntroducer().catch((error) => say(error.message));
         } catch (error) {
           await load().catch(() => { message.textContent = error.message; message.className = "status alert"; });
         }
@@ -5837,6 +6032,40 @@ function renderSettings(section) {
       loading, message, logsSwitch.row, log,
     );
     box.append(updateGroup);
+
+    // An update of the server goes on with the introducer when that has changed too
+    const introducer = introducerSetupGroup("Introducer", say, () => loadIntroducer());
+    introducer.group.hidden = true;
+    let wasShown = false;
+    const loadIntroducer = async () => {
+      if (!canChange()) return null;
+      const outside = await api("GET", "/admin/outside");
+      if (token !== renderToken) return null;
+      wasShown = wasShown || outside.needs_update || Boolean(outside.setup?.is_running);
+      introducer.group.hidden = !wasShown;
+      introducer.show(outside);
+      return outside;
+    };
+    const goOnWithIntroducer = async () => {
+      // The server has just started again, and only a connected introducer tells which one it is
+      for (let tries = 0; tries < 30 && token === renderToken; tries += 1) {
+        const outside = await loadIntroducer().catch(() => null);
+        if (outside?.state === "off" || (outside?.state === "connected" && !outside.needs_update)) return;
+        if (outside?.needs_update) {
+          if (!outside.can_set_up || outside.setup?.is_running) return;
+          introducer.group.scrollIntoView({ block: "nearest" });
+          introducer.show(await apiWithCheck("POST", "/admin/outside/setup"));
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    };
+    box.append(introducer.group);
+    loadIntroducer().catch(() => {});
+    const introducerTimer = setInterval(() => {
+      if (token !== renderToken || !introducer.group.isConnected) clearInterval(introducerTimer);
+      else if (!document.hidden && !introducer.group.hidden) loadIntroducer().catch(() => {});
+    }, 3000);
 
     const session = settingsGroup("Session");
     session.append(
@@ -5858,6 +6087,7 @@ function renderSettings(section) {
         ? `Last update: ${sinceText(status.updated_at)}`
         : "Last update: not recorded yet";
       const running = status.state === "running";
+      lastState = status.state;
       loading.hidden = !running;
       message.textContent = status.message || "";
       message.className = status.state === "success" ? "status" : "status alert";

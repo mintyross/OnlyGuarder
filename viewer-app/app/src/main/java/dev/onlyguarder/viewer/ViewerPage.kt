@@ -26,6 +26,7 @@ interface PageHost {
     fun closeFullScreen()
     fun download(path: String)
     fun openOutside(uri: Uri)
+    fun openCloudflare(page: String)
     fun openedSetupPage()
     fun openSettings()
     fun pair(link: String)
@@ -156,6 +157,9 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
 
         @JavascriptInterface
         fun pair(link: String) { post { host.pair(link) } }
+
+        @JavascriptInterface
+        fun openCloudflare(page: String) { post { host.openCloudflare(page) } }
 
         @JavascriptInterface
         fun copy(text: String) { post { host.copy(text) } }

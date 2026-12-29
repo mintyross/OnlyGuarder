@@ -33,11 +33,13 @@ class SetupGuide:
         connection: outside.OutsideConnection,
         phone_alerts: alerts.Alerts,
         home_alarm: offline_alarm.OfflineAlarm,
+        needs_update: Callable[[], bool],
     ) -> None:
         self.open_db = open_db
         self.connection = connection
         self.phone_alerts = phone_alerts
         self.home_alarm = home_alarm
+        self.needs_update = needs_update
         phone_alerts.test_new_phones = self.test_new_phones
 
     # The two tests of a new phone
@@ -103,8 +105,8 @@ class SetupGuide:
 
     def outside_state(self) -> str:
         state = self.connection.describe()["state"]
-        # An introducer from before the offline alarm still connects
-        return "old" if state == "connected" and self.connection.has_alarm() is False else state
+        # An older introducer still connects
+        return "old" if state == "connected" and (self.connection.has_alarm() is False or self.needs_update()) else state
 
     @staticmethod
     def alerts_state(phone: Optional[dict]) -> str:

@@ -241,6 +241,9 @@ def test_a_step_that_breaks_later_loses_its_tick(app, admin, connected, new_phon
     app.state.home_alarm.pause(0, "admin")
     app.state.outside_connection.version = 3
     assert states(admin)["outside"] == "old" and states(admin)["alarm"] == "old introducer"
+    # Other code than this server's copy is an open step too, but the alarm goes on
+    app.state.outside_connection.version, app.state.outside_connection.build = 4, "0" * 16
+    assert states(admin)["outside"] == "old" and states(admin)["alarm"] == "watching"
 
 
 def test_the_newest_phone_counts_and_only_the_own_one(app, admin, connected, new_phone, introducer, google):

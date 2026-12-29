@@ -55,8 +55,9 @@ class PairedHome(private val context: Context, private val store: HomeStore, pri
     /**
      * Pairs this phone with the home of this code, and returns when it is done. [waiting] is called when the
      * home has answered and a person must press Add there. Without a known home, the home of the code becomes it.
+     * Returns whether home wants to send alerts to this phone, or null when it did not say so.
      */
-    fun pair(link: String, waiting: () -> Unit) {
+    fun pair(link: String, waiting: () -> Unit): Boolean? {
         val pairing = Pairing.ofLink(link, allowLocal = BuildConfig.DEBUG)
             ?: throw PairingProblem("This is not a code for this app. Make one in the viewer, under My security.")
         val key = PhoneKey.create()
@@ -70,7 +71,7 @@ class PairedHome(private val context: Context, private val store: HomeStore, pri
                 throw PairingProblem("There is no connection. Check that this phone is on the internet, and try again.")
             }
             pairingLine = current
-            current.use {
+            return current.use {
                 val sealed = pairing.request(key, name)
                 it.send(JSONObject().put("type", "pairing").put("data", sealed))
                 val serverKey = pairing.readWaiting(nextSealed(it), key.publicKey)
@@ -87,6 +88,7 @@ class PairedHome(private val context: Context, private val store: HomeStore, pri
                 store.paired(pairing.introducer, result.getString("id"), key.name)
                 if (store.key == null) learnHome(serverKey, result)
                 done = true
+                if (result.has("alerts")) result.getBoolean("alerts") else null
             }
         } catch (problem: PairingProblem) {
             throw problem

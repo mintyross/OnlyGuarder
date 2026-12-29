@@ -92,6 +92,10 @@ def notifications():
     return shell(f"dumpsys notification --noredact | grep -A60 'pkg={APP} ' | grep -E 'android.(title|text)='")
 
 
+def on_top():
+    return shell("dumpsys activity activities | grep -m1 -i topResumedActivity")
+
+
 def open_app():
     shell(f"am start -W -n {APP}/dev.onlyguarder.viewer.MainActivity")
 
@@ -273,7 +277,7 @@ def pair_and_turn_on(home):
     asked = until(lambda: home.client.get(f"/admin/pairings/{code['id']}").json()["state"] == "asked")
     report("the phone asks to be paired", bool(asked))
     home.client.post(f"/admin/pairings/{code['id']}/add")
-    press("Turn on alerts")
+    # The app turns on its alerts by itself, and only the question of Android is left
     allow = until(lambda: next((node for node in nodes() if node[0] in ("Allow", "ALLOW")), None), 5)
     if allow:
         press(allow[0])
@@ -286,6 +290,16 @@ def run(home):
     pair_and_turn_on(home)
     took = home.alert("Open")
     report("an alert while the app is open is confirmed", took is not None, took and f"{took:.2f} s")
+
+    # The button for the setup of the introducer. The app opens only the pages that it knows itself
+    in_page("OnlyGuarderApp.openCloudflare('https://example.net')")
+    time.sleep(2)
+    report("the page cannot open another address", APP in on_top())
+    in_page("OnlyGuarderApp.openCloudflare('approval')")
+    report("the page of Cloudflare opens in the browser", bool(until(lambda: APP not in on_top(), 10)) and "dat=https://dash.cloudflare.com/" in shell("dumpsys activity activities"))
+    # The browser can still open a page of its own, and then the start of the app never reports its end
+    time.sleep(4)
+    open_app()
 
     report("the app is closed", close_app())
     took = home.alert("Closed")

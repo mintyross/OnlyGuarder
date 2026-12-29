@@ -1,3 +1,21 @@
+## 2026-12-30, part F: the button, the way from Update to the introducer, and the alerts after the pairing (this commit, on the branch `part-e-service-program`)
+
+Before: CI passed for 2f78a3a in all six jobs.
+Done, server: `introducer_setup.py` holds the one setup that can run, from the button or from a computer. It takes the steps of the service at `/outside/progress`, only known steps and values, and ends a setup after two minutes of silence. Only this computer can use the code of the button. A second `/outside/finish` with the same address is accepted. An update and a setup refuse each other.
+Done, after an *Update*: the server compares the checksum of its copy with the one the introducer reports. If they differ for five minutes, all admins get an alert that an approval waits, and another one when the introducer has changed. The first setup sends that one too.
+Done, viewer: *Outside connection* has the button, the login code, the questions and *Stop*. The way from a computer is folded below it. The *Server* page goes on with the introducer by itself after an *Update*. The setup guide leads to the same button.
+Done, Viewer app: a button opens the page of Cloudflare in the browser of the phone, and only the two addresses that the app knows. After the pairing, the alerts of an admin's phone turn on by themselves. An older app shows the address to copy, and an older server leaves the button *Turn on alerts*.
+Verified on this computer: the server tests of the changed parts, among them the real `service.js` against the real server with Cloudflare played, and the pairing against the real introducer code. The Viewer app's 56 unit tests. The pages in a browser with every step played, wide and 360 wide.
+Verified on an emulator (Android 17) with `viewer-app/device-test/alerts.py`, with the real Google in between: all 20 checks, among them the alerts that turn on by themselves and the page of Cloudflare in the browser. It needed three runs. In the first, Google refused two new addresses in a row (answer 410), so two checks failed. The app tries two and then tells the person. In the second, the test itself did not wait for the browser, which is repaired.
+Not verified: the whole test suite on Linux, which CI runs after a push. The service on the home server, and a real approval, upload and logout at Cloudflare. A real phone. The pages inside the app.
+**The first *Update* to this version is still shown by the old page,** which cannot go on by itself. Open the *Server* page anew after it, or wait about five minutes for the alert.
+Decided by the owner (2026-12-30): the branch goes to main once all CI jobs have passed for this commit.
+Pending, owner: *Update* and part G at home, and a release of the Viewer app.
+Next step: part G of the plan, the trial at home.
+Open question: may the README say that phones need the app?
+
+---
+
 ## 2026-12-29, part E: the program that sets up the introducer inside the service (this commit, on the branch `part-e-service-program`)
 
 Before: part D went to main as ddb6921, and all CI jobs passed there.
