@@ -25,6 +25,8 @@ android {
 
     buildTypes {
         debug {
+            // A test build stands next to the installed app and never touches its login
+            applicationIdSuffix = ".test"
             // A test server can stand in for GitHub, but only in debug builds
             providers.gradleProperty("viewerTestReleases").orNull?.let { address ->
                 buildConfigField("String", "RELEASES_URL", "\"$address/releases\"")

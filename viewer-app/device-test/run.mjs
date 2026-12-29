@@ -8,7 +8,7 @@ import path from "node:path";
 
 const [serial, oldApk, newApk, ...chosen] = process.argv.slice(2);
 if (!newApk) { console.error("node run.mjs <serial> <old.apk> <new.apk> [viewer] [trust] [update]"); process.exit(2); }
-const app = "dev.onlyguarder.viewer", site = "https://viewer.onlyguarder.invalid";
+const app = "dev.onlyguarder.viewer.test", site = "https://viewer.onlyguarder.invalid";
 // PORTS=10 moves the ports on the computer, so that two phones can be tested at once
 const MOVED = Number(process.env.PORTS || 0), HOME = 8797, BETWEEN = 8795, GITHUB = 8796, DEBUG = 9335 + MOVED, PASSWORD = "only-for-this-test-server";
 const adbFile = path.join(process.env.ANDROID_HOME || path.join(process.env.LOCALAPPDATA || "", "Android/Sdk"), "platform-tools", "adb");
@@ -75,7 +75,7 @@ const shows = (part, tries = 15) => until(() => texts().find((node) => node.text
 const touch = ({ box: [a, b, c, d] }) => shell(`input tap ${(a + c) >> 1} ${(b + d) >> 1}`);
 async function press(words) { const node = await until(() => texts().find((n) => n.text === words), 15, 700); if (!node) throw new Error(`no button "${words}"`); touch(node); }
 const screenIsHeld = () => /SCREEN_BRIGHT_WAKE_LOCK +'WindowManager/.test(shell("dumpsys power"));
-const start = () => adb("shell", "am", "start", "-W", "-n", `${app}/.MainActivity`);
+const start = () => adb("shell", "am", "start", "-W", "-n", `${app}/dev.onlyguarder.viewer.MainActivity`);
 const stop = () => adb("shell", "am", "force-stop", app);
 async function restart(newMode) { stop(); mode = newMode; seen = []; start(); }
 

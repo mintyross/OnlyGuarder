@@ -1,6 +1,6 @@
 # Trying the Viewer app on a phone
 
-`run.mjs` uses the app like a person would, on a phone or an emulator with USB debugging. It stands between the app and a throwaway home server, so it can also behave like a false server and like GitHub. **It deletes an installed OnlyGuarder Viewer together with its login.**
+`run.mjs` uses the app like a person would, on a phone or an emulator with USB debugging. It stands between the app and a throwaway home server, so it can also behave like a false server and like GitHub. The test builds have their own application ID, so an installed OnlyGuarder Viewer and its login are not touched.
 
 First build two versions with the Guard's Gradle wrapper, in the folder `viewer-app`, and copy each `app-debug.apk` to a place of its own:
 
