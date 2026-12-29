@@ -34,6 +34,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
@@ -59,6 +60,8 @@ class MainActivity : Activity(), PageHost {
     // Shows the state of the pairing while a panel with it is open
     private var statusLine: TextView? = null
     private var isPairing = false
+    // The text and the bar in the line for messages, while a step takes time
+    private var progress: Pair<TextView, ProgressBar>? = null
 
     // Lifecycle
 
@@ -95,7 +98,7 @@ class MainActivity : Activity(), PageHost {
         page.onResume()
         pairedHome.start()
         Updates.appIsOpen = true
-        Updates.onProblem = { text -> runOnUiThread { say(text) } }
+        Updates.onProblem = { text -> runOnUiThread { say(text, stays = true, action = "Try again") { install() } } }
         val installNow = installAfterPermission && packageManager.canRequestPackageInstalls()
         installAfterPermission = false
         if (installNow) install() else checkForUpdate(asked = false)
@@ -277,9 +280,16 @@ class MainActivity : Activity(), PageHost {
 
     private fun checkForUpdate(asked: Boolean) {
         val app = applicationContext
-        if (asked) say("Looking for a new version…", stays = true)
+        if (asked) showProgress("Looking for a new version…")
         workers.execute {
-            val result = runCatching { if (asked || !Updates.checkedRecently(app)) Updates.find(app) else Updates.readyVersion(app) }
+            val result = runCatching {
+                if (!asked && Updates.checkedRecently(app)) return@runCatching Updates.readyVersion(app)
+                var shown = -1
+                Updates.find(app) { version, percent ->
+                    if (asked && percent != shown) runOnUiThread { showProgress("Loading version $version: $percent %", percent) }
+                    shown = percent
+                }
+            }
             val needsTap = Updates.needsTap(app)
             runOnUiThread {
                 val version = result.getOrNull()
@@ -299,10 +309,10 @@ class MainActivity : Activity(), PageHost {
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
-        say("Installing. The app closes for a moment.", stays = true)
+        showProgress("Preparing the update. Confirm it when Android asks. The app then closes, and you open it again.")
         val app = applicationContext
         workers.execute {
-            runCatching { Updates.install(app) }.onFailure { runOnUiThread { say("The update was not installed: ${it.message}") } }
+            runCatching { Updates.install(app, asked = true) }.onFailure { runOnUiThread { say("The update was not installed: ${it.message}") } }
         }
     }
 
@@ -485,6 +495,7 @@ class MainActivity : Activity(), PageHost {
         if (isDestroyed) return
         line.removeCallbacks(hideLine)
         line.removeAllViews()
+        progress = null
         line.addView(TextView(this).apply {
             text = words
             textSize = 14f
@@ -499,6 +510,31 @@ class MainActivity : Activity(), PageHost {
         })
         line.visibility = View.VISIBLE
         if (!stays) line.postDelayed(hideLine, 8_000)
+    }
+
+    /** Shows a step that takes time, with a bar. Without [percent], the bar only moves. It stays until the next message. */
+    private fun showProgress(words: String, percent: Int? = null) {
+        if (isDestroyed) return
+        val shown = progress ?: run {
+            say("", stays = true)
+            val text = line.getChildAt(0) as TextView
+            line.removeView(text)
+            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                progressTintList = getColorStateList(R.color.accent)
+                indeterminateTintList = getColorStateList(R.color.accent)
+            }
+            line.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            (text to bar).also { progress = it }
+        }
+        shown.first.text = words
+        // Not every percent is read aloud
+        shown.first.accessibilityLiveRegion = if (percent == null) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
+        shown.second.isIndeterminate = percent == null
+        shown.second.progress = percent ?: 0
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

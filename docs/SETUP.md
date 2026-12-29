@@ -317,7 +317,7 @@ The **OnlyGuarder Viewer** shows everything that the website shows, on Android 8
 2. Open the file and allow the installation.
 3. At home, on your own Wi-Fi, type the address of your server, for example `192.168.1.50:8000`, and tap **Connect**. The app remembers this server and accepts no other one.
 
-The app looks for new versions by itself. Some phones ask you to confirm an update.
+The app looks for new versions by itself and installs them while it is closed, if the phone allows it. To update at once, tap **Look for a new version** under **App settings**, then **Install**, and confirm Android's question. The app closes during the update, and you open it again.
 
 ### 5.2 Pair a phone or a computer (optional)
 

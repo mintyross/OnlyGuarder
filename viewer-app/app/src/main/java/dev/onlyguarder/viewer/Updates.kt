@@ -32,6 +32,8 @@ object Updates {
     private const val CLOSED_FOR_MS = 10 * 60 * 1000L
     // Google Play Protect sometimes refuses a new file at first and accepts it later
     private const val QUIET_TRIES = 3
+    private const val NO_SESSION = -1
+    const val ASKED = "asked"
 
     @Volatile
     var appIsOpen = false
@@ -40,19 +42,40 @@ object Updates {
     @Volatile
     var onProblem: ((String) -> Unit)? = null
 
+    /** The installation that runs now. A new one ends an older one, whose late answer means nothing any more */
+    @Volatile
+    private var session = NO_SESSION
+
     private fun values(context: Context) = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private fun file(context: Context) = File(context.filesDir, "update.apk")
 
-    /** Asks GitHub for a new version and loads it. Returns the version that is ready, or null. */
+    /**
+     * Asks GitHub for a new version and loads it. Returns the version that is ready, or null. [progress] gets
+     * the version that is being loaded and how many percent of it have arrived.
+     */
     @Synchronized
-    fun find(context: Context): String? {
+    fun find(context: Context, progress: (String, Int) -> Unit = { _, _ -> }): String? {
         val release = ViewerRelease.newest(open(BuildConfig.RELEASES_URL).inputStream.bufferedReader().use { it.readText() }, BuildConfig.DOWNLOADS_URL)
         values(context).edit().putLong("checked_at", System.currentTimeMillis()).apply()
         val ready = readyVersion(context)
         if (release == null || release.versionCode <= installed(context).number || release.versionName == ready) return ready
         val part = File(context.filesDir, "update.part")
         try {
-            open(release.apkUrl).inputStream.use { source -> part.outputStream().use { source.copyTo(it) } }
+            val connection = open(release.apkUrl)
+            val size = connection.contentLength
+            connection.inputStream.use { source ->
+                part.outputStream().use { target ->
+                    val buffer = ByteArray(32 * 1024)
+                    var done = 0L
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        target.write(buffer, 0, count)
+                        done += count
+                        if (size > 0) progress(release.versionName, (done * 100 / size).toInt().coerceAtMost(100))
+                    }
+                }
+            }
             if (!part.renameTo(file(context))) throw IOException("the file could not be kept")
         } finally {
             part.delete()
@@ -90,32 +113,39 @@ object Updates {
         values(context).edit().putString("failed_version", readyVersion(context)).putInt("failures", failures).apply()
     }
 
+    fun isOutdated(result: Intent): Boolean =
+        session != NO_SESSION && result.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, session) != session
+
+    /**
+     * Installs the loaded version. After a tap ([asked]), Android always puts its own question. Without it, some
+     * phones hold the installation for more than a minute and then refuse it, while the person is waiting.
+     */
     @Synchronized
-    fun install(context: Context) {
-        val version = readyVersion(context) ?: return
+    fun install(context: Context, asked: Boolean) {
+        val version = readyVersion(context) ?: throw IOException("the new version must be loaded again")
         val installer = context.packageManager.packageInstaller
         installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
         val wishes = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         wishes.setAppPackageName(context.packageName)
-        // Some phones refuse every quiet installation. After a refusal, a tap therefore leads to Android's own question
         if (Build.VERSION.SDK_INT >= 31) wishes.setRequireUserAction(
-            if (appIsOpen && failures(context) > 0) PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+            if (asked) PackageInstaller.SessionParams.USER_ACTION_REQUIRED
             else PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
         )
         val id = installer.createSession(wishes)
-        installer.openSession(id).use { session ->
+        session = id
+        installer.openSession(id).use { open ->
             val file = file(context)
-            session.openWrite("app", 0, file.length()).use { target ->
+            open.openWrite("app", 0, file.length()).use { target ->
                 file.inputStream().use { it.copyTo(target) }
-                session.fsync(target)
+                open.fsync(target)
             }
             // Android adds the result to this message, so it must be changeable
             val changeable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
             val result = PendingIntent.getBroadcast(
-                context, 0, Intent(context, InstallResult::class.java), PendingIntent.FLAG_UPDATE_CURRENT or changeable,
+                context, 0, Intent(context, InstallResult::class.java).putExtra(ASKED, asked), PendingIntent.FLAG_UPDATE_CURRENT or changeable,
             )
             Log.i(TAG, "installing $version")
-            session.commit(result.intentSender)
+            open.commit(result.intentSender)
         }
     }
 
@@ -137,7 +167,7 @@ object Updates {
     fun runJob(context: Context, id: Int) {
         try {
             if (id == DAILY_JOB) find(context)
-            if (!appIsOpen && readyVersion(context) != null && canInstallQuietly(context)) install(context)
+            if (!appIsOpen && readyVersion(context) != null && canInstallQuietly(context)) install(context, asked = false)
         } catch (error: Exception) {
             Log.w(TAG, "update failed", error)
         }
@@ -173,6 +203,7 @@ class UpdateJob : JobService() {
 /** Receives Android's answer to an installation. After a success, the new version runs already. */
 class InstallResult : BroadcastReceiver() {
     override fun onReceive(context: Context, result: Intent) {
+        if (Updates.isOutdated(result)) return
         when (val status = result.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_SUCCESS -> Log.i("ViewerUpdate", "installed")
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -188,8 +219,10 @@ class InstallResult : BroadcastReceiver() {
             else -> {
                 val reason = result.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                 Log.w("ViewerUpdate", "not installed: $status $reason")
-                Updates.failed(context)
-                if (status != PackageInstaller.STATUS_FAILURE_ABORTED) Updates.onProblem?.invoke("The update was not installed. ${reason.orEmpty()}")
+                val isCancelled = status == PackageInstaller.STATUS_FAILURE_ABORTED
+                // Cancel in Android's question says nothing about whether the update would work
+                if (!isCancelled || !result.getBooleanExtra(Updates.ASKED, false)) Updates.failed(context)
+                Updates.onProblem?.invoke("The update was not installed." + if (isCancelled) "" else " ${reason.orEmpty()}")
             }
         }
     }

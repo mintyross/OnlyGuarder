@@ -77,7 +77,8 @@ async function press(words) { const node = await until(() => texts().find((n) =>
 const screenIsHeld = () => /SCREEN_BRIGHT_WAKE_LOCK +'WindowManager/.test(shell("dumpsys power"));
 const start = () => adb("shell", "am", "start", "-W", "-n", `${app}/dev.onlyguarder.viewer.MainActivity`);
 const stop = () => adb("shell", "am", "force-stop", app);
-async function restart(newMode) { stop(); mode = newMode; seen = []; start(); }
+// Requests that the app sent before its end arrive during the pause, so they are not counted for the new mode
+async function restart(newMode) { stop(); await wait(700); mode = newMode; seen = []; start(); }
 
 let socket, answers = new Map(), last = 0;
 async function connect() {
@@ -138,7 +139,7 @@ async function setUp() {
 }
 async function logIn() {
   await inPage((password) => { document.querySelector("input[name=password]").value = password; document.querySelector("form").requestSubmit(); }, PASSWORD);
-  const done = await inPageUntil(() => document.body.classList.contains("signed-in"));
+  const done = await inPageUntil(() => document.body?.classList.contains("signed-in"));
   // The viewer reminds admins of the second factor in a dialog over the page
   await inPageUntil(() => { const dialog = document.querySelector(".settings-backdrop"); [...(dialog?.querySelectorAll("button") ?? [])].find((b) => /later|not now|close/i.test(b.textContent))?.click(); return dialog && !document.querySelector(".settings-backdrop"); });
   return done;
@@ -195,7 +196,7 @@ const parts = {
     report("download", file, file?.split(" ").at(-1));
     report("the server prepares it only once", seen.filter((note) => note.path.includes("download=1")).length === 1);
     if (file) shell(`rm -f "/sdcard/Download/${file.split(" ").at(-1)}"`);
-    report("page still there after the download", await inPage(() => document.body.classList.contains("signed-in")));
+    report("page still there after the download", await inPage(() => document.body?.classList.contains("signed-in")));
 
     for (const view of ["dashboard", "cameras", "events", "settings/cameras", "settings/recording", "settings/accounts", "settings/security", "settings"]) {
       await inPage((name) => { location.hash = `#/${name}`; }, view); await wait(700);
@@ -219,7 +220,7 @@ const parts = {
     install(oldApk);
     await setUp(); await logIn();
     await restart("home"); await connect();
-    report("login survives a restart", await inPageUntil(() => document.body.classList.contains("signed-in")));
+    report("login survives a restart", await inPageUntil(() => document.body?.classList.contains("signed-in")));
     report("known screens are not loaded again", !seen.some((note) => note.path === "/"));
 
     await restart("stranger");
@@ -237,7 +238,7 @@ const parts = {
     adb("reverse", `tcp:${BETWEEN}`, `tcp:${BETWEEN + MOVED}`);
     if (canTouch) await press("Try again"); else await restart("home");
     await connect();
-    report("it connects again, still logged in", await inPageUntil(() => document.body.classList.contains("signed-in")));
+    report("it connects again, still logged in", await inPageUntil(() => document.body?.classList.contains("signed-in")));
   },
 
   async update() {
@@ -255,6 +256,18 @@ const parts = {
     report("a new version is loaded", await until(() => shell(`run-as ${app} ls files`).includes("update.apk"), 20, 500));
     await wait(1000);
     report("not installed while the app is open", version() === "0.0.1");
+    if (canTouch) {
+      await connect();
+      await inPage(() => OnlyGuarderApp.openSettings());
+      await press("Look for a new version");
+      report("the loaded version is offered", await shows("Version 0.0.2 is ready."));
+      const tapped = Date.now();
+      await press("Install");
+      report("a tap leads straight to Android's question", await shows("Cancel"), `${Date.now() - tapped} ms`);
+      await press("Cancel");
+      report("the app says that nothing was installed", await shows("The update was not installed.") && version() === "0.0.1");
+      await press("Close"); adb("logcat", "-c"); // The next check reads only its own answer
+    }
     adb("shell", "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME"); await wait(2500);
     report("the installation is planned", shell(`dumpsys jobscheduler ${app}`).includes("UpdateJob"));
     shell(`cmd jobscheduler run -f ${app} 2`);
@@ -280,7 +293,7 @@ const parts = {
     }
     if (version() !== "0.0.2") return;
     start(); await connect();
-    report("login survives the update", await inPageUntil(() => document.body.classList.contains("signed-in")));
+    report("login survives the update", await inPageUntil(() => document.body?.classList.contains("signed-in")));
     report("the loaded file is deleted", await until(() => !shell(`run-as ${app} ls files`).includes("update.apk"), 10, 500));
   },
 };
