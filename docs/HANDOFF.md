@@ -1,3 +1,28 @@
+## 2026-12-29, fixes for pairing and admin requests, repaired Guard, Guard 0.1.10 published (commit b5b2a96)
+
+Done, server and viewer (c567890): the fixes proposed in the entry below, among them that only admins pair devices, at home, for an account they choose. Also device names that ran as code in the viewer, ntfy titles in other scripts, pictures that stayed after footage was deleted, and viewers who missed their own messages.
+Done, Guard (1ffde3e): recording returns after a restart, pause and recording size from the viewer work, a lost camera keeps its footage, refused recordings no longer block the uploads, a wrong server no longer erases footage, and names in other scripts work.
+Done, Guard (b5b2a96), found on the Poco: *After a restart* on the Device page lists every missing setting with a button (`RestartSettings.kt`). The boot receiver has priority 999. An alarm that the running service keeps moving opens the app when the service went silent. An empty password on the lock screen no longer ends the app.
+Done, release: the owner allowed the push and the tag. `v0.1.10` is the latest release with `OnlyGuarder.apk` (6,607,437 bytes).
+Decided by the owner (2026-12-29): all fixes confirmed, including the six Guard bugs. The agent asks before the Viewer app tag.
+Verified: CI passed for b5b2a96 and for the tag. On Windows, 68 of 69 Guard tests pass; `keepsOnlyFramesThatBeatThePeakScore` fails only there.
+Verified on the Poco (Android 13, HyperOS) with a separate test build: after a real restart the app opened itself 13 seconds after the unlock and recorded 3 seconds later. Pause, resume, size, lost camera and screen off work. After two crashes on the locked phone Android brought recording back; after a silent stop the alarm did, in 3 min 16 s.
+Verified on an emulator (Android 17): a restart report that arrives after the app was opened by hand causes no false notification.
+Not verified: the published APK on a phone, its signature, the update from 0.1.9, a restart of the Poco without the three settings, and other phone brands. Names in other scripts were tried only by unit test.
+Not verified in a browser: confirming the recent check with password and code, and the offers in the admin password dialog and when removing an own device.
+Found: Xiaomi phones need *Autostart*, *Display over other apps* and *Display pop-up windows while running in the background*. Without Autostart nothing starts and nothing is shown. The Guard 0.1.9 on the Poco has Autostart off.
+Found: a phone with a PIN records only after the first unlock. Once, Android stopped the service right after a crash ("app idle"), which is why the alarm exists. Android can delay the alarm: with the screen off, the Poco once planned it 6 minutes ahead instead of 2.
+Found by reading, `viewer-app` `PairedHome.kt`: `line` is shared between threads, so leaving and quickly reopening the app can close the new connection or leave an old one running.
+Found, small and open: the introducer counts refusals only in memory, `IntroducerLine` timeouts on Android 8 and 9, new accounts start with the whole history unread, two requests for one event picture can collide, alerts name the guard id, no default storage limit, `POST /admin/update` has no recent check, and a pause on the phone is lost when the service restarts.
+Proposed, not decided: moving a camera into a room that viewers see should need the check and leave a notification, like a group change.
+Pending, owner: end old pauses in the viewer (*Resume recording*), press Update on the server, update one phone first, allow its settings under *After a restart*, restart it and check, then the other phones. The Poco needs the settings again, because they were allowed only for the test build.
+Pending, step 3 of Stage 3: Viewer app 0.2.1, whose fix is **not written yet**, then part G (pair, remove, a used code, the cable pulled for four minutes), then closing phone browsers. Steps 4 to 7 follow.
+Pending, other: the larger rework of the interface, the measurement over a full UTC day, the 24-hour test, and the power-cut test before step 5. Notion was not changed. The test app, its footage and the test server are removed; `dev.onlyguarder.pushtest` is still on the Poco.
+Next step: ask how the update of the server and the first phone went, fix `PairedHome.kt`, ask for the tag `app-v0.2.1`, and then do part G.
+Open question: should moving a camera into a visible room need the check and leave a notification?
+
+---
+
 ## 2026-12-29, Stage 3 pairing and offline alarm, step 3 parts A to F, Viewer 0.2.0 and an inspection for gaps (commit b577131)
 
 Done, parts A to C: Guard 0.1.9 with the repaired updater, the test of the viewer inside an app, and Viewer 0.1.0 for use at home, all published.
