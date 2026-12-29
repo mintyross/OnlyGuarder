@@ -63,9 +63,9 @@ def start(tmp_path):
 def run_introducer(tmp_path):
     running = []
 
-    def run(public_key, port):
+    def run(public_key, port, *more):
         process = subprocess.Popen(
-            ["node", str(INTRODUCER / "test" / "local.js"), public_key, str(tmp_path / "introducer"), str(port)],
+            ["node", str(INTRODUCER / "test" / "local.js"), public_key, str(tmp_path / "introducer"), str(port), *map(str, more)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
         running.append(process)
@@ -270,6 +270,31 @@ def test_a_device_is_paired_connects_and_is_removed(start, quick, run_introducer
         assert json.loads(line.recv(10)) == {"type": "refused", "error": "unknown"}
 
 
+def pair(client, address, setup):
+    from websockets.sync.client import connect
+
+    eventually(lambda: client.post("/admin/pairings").status_code == 200)
+    code = client.post("/admin/pairings").json()
+    device = NewDevice(code["link"])
+    with connect(f"ws://{address}/device?pairing={device.shared.number}") as line:
+        line.send(json.dumps({"type": "pairing", "data": device.request()}))
+        line.recv(10)
+        eventually(lambda: client.get(f"/admin/pairings/{code['id']}").json()["state"] == "asked")
+        client.post(f"/admin/pairings/{code['id']}/add")
+        return device, device.read("result", json.loads(line.recv(10))["data"], setup["public_key"])["id"]
+
+
+def sayer(line, device, id):
+    def say(name, **body):
+        signed = alerts.sign(device.private_key, name, id, {"time": time.time_ns() // 1_000_000, **body})
+        line.send(json.dumps({"type": "to_home", "data": json.dumps({"name": name, **signed})}))
+
+    return say
+
+
+PUSH_ADDRESS = f"{alerts.PUSH_SERVICE}/fcm/send/{'x' * 40}"
+
+
 def test_a_phone_turns_alerts_on_and_confirms_one(start, quick, run_introducer, tmp_path, monkeypatch):
     from websockets.sync.client import connect
 
@@ -282,22 +307,12 @@ def test_a_phone_turns_alerts_on_and_confirms_one(start, quick, run_introducer, 
     run_introducer(setup["public_key"], port)
     address = f"127.0.0.1:{port}"
     client.post("/outside/finish", json={"ticket": setup["ticket"], "host": address})
-    eventually(lambda: client.post("/admin/pairings").status_code == 200)
-    code = client.post("/admin/pairings").json()
-    device = NewDevice(code["link"])
-    with connect(f"ws://{address}/device?pairing={device.shared.number}") as line:
-        line.send(json.dumps({"type": "pairing", "data": device.request()}))
-        line.recv(10)
-        eventually(lambda: client.get(f"/admin/pairings/{code['id']}").json()["state"] == "asked")
-        client.post(f"/admin/pairings/{code['id']}/add")
-        id = device.read("result", json.loads(line.recv(10))["data"], setup["public_key"])["id"]
+    device, id = pair(client, address, setup)
 
     with connect(f"ws://{address}{device.path(address, id)}") as line:
         assert json.loads(line.recv(10))["type"] == "home"
 
-        def say(name, **body):
-            signed = alerts.sign(device.private_key, name, id, {"time": time.time_ns() // 1_000_000, **body})
-            line.send(json.dumps({"type": "to_home", "data": json.dumps({"name": name, **signed})}))
+        say = sayer(line, device, id)
 
         def hear():
             message = json.loads(line.recv(10))
@@ -309,7 +324,7 @@ def test_a_phone_turns_alerts_on_and_confirms_one(start, quick, run_introducer, 
         say("ask")
         name, info = hear()
         assert (name, info["wanted"], info["on"]) == ("info", True, False)
-        say("on", address=f"{alerts.PUSH_SERVICE}/fcm/send/{'x' * 40}", key=device.key, secret="BTBZMqHH6r4Tts7J_aSIgg")
+        say("on", address=PUSH_ADDRESS, key=device.key, secret="BTBZMqHH6r4Tts7J_aSIgg")
         assert [hear(), hear()] == [("saved", {}), ("tested", {"result": "accepted"})]
         app.state.phone_alerts.submit("Motion: Hall", "Motion at 12:00")
         assert len(app.state.phone_alerts.waiting) >= 1 and sent[-1]["title"] == "Motion: Hall"
@@ -318,12 +333,72 @@ def test_a_phone_turns_alerts_on_and_confirms_one(start, quick, run_introducer, 
         assert client.get("/me/paired-devices").json()[0]["alerts"]["confirmed_at"]
 
 
+def test_a_silent_home_sets_off_the_alarm_and_comes_back(start, quick, run_introducer, tmp_path, monkeypatch):
+    from websockets.sync.client import connect
+
+    monkeypatch.setattr(alerts, "encrypt", lambda text, key, secret: text)
+    monkeypatch.setattr(alerts, "post", lambda address, headers, body: 201)
+    app, port, database = start(), free_port(), tmp_path / "data" / "onlyguarder.sqlite3"
+    client = log_in_with_code(app, database, "admin", ADMIN)
+    setup = begin(client)
+    file = tmp_path / "sent"
+    file.touch()
+    run_introducer(setup["public_key"], port, "test/fast.js", file)
+    address = f"127.0.0.1:{port}"
+    client.post("/outside/finish", json={"ticket": setup["ticket"], "host": address})
+    device, id = pair(client, address, setup)
+
+    def sent():
+        lines = [json.loads(line) for line in file.read_text().splitlines()]
+        assert all(line["address"] == PUSH_ADDRESS and line["authorization"].startswith("vapid t=") for line in lines)
+        return [json.loads(json.loads(pairing.from_text(line["body"]))["body"]) for line in lines]
+
+    offline = lambda: client.get("/admin/offline-alarm").json()
+    with connect(f"ws://{address}{device.path(address, id)}") as line:
+        def hear(kind):
+            while (message := json.loads(line.recv(10)))["type"] != kind:
+                pass
+            return message
+
+        say = sayer(line, device, id)
+        say("ask", alarm=True)
+        say("on", address=PUSH_ADDRESS, key=device.key, secret="BTBZMqHH6r4Tts7J_aSIgg")
+        eventually(lambda: offline()["state"] == "watching" and offline()["watched"] == 1)
+
+        assert client.post("/admin/offline-alarm/test").status_code == 200
+        eventually(lambda: offline()["phones"][0]["test"]["result"] == "accepted")
+        assert [message["kind"] for message in sent()] == ["try"]
+        say("shown", ids=[sent()[0]["id"]])
+        eventually(lambda: offline()["phones"][0]["test"]["confirmed_at"])
+
+        app.state.outside_connection.stop()
+        while not (home := hear("home")).get("alarm"):
+            pass
+        assert home["silent"] is True and home["since"] <= time.time() * 1000
+        eventually(lambda: [message["kind"] for message in sent()] == ["try", "silent"])
+        line.send(json.dumps({"type": "alarm_shown"}))
+        time.sleep(0.3)
+
+        client = log_in_with_code(start(), database, "admin", ADMIN)
+        eventually(lambda: offline()["silences"])
+        [silence] = offline()["silences"]
+        assert silence["sent"] and silence["confirmed"] and silence["since"] * 1000 == home["since"]
+        eventually(lambda: offline()["state"] == "watching")
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("SELECT COUNT(*) FROM notifications WHERE title LIKE '%home is back%' OR message LIKE '%home is back%'").fetchone()[0] == 1
+
+        # Home that says goodbye is not silent
+        assert client.delete("/admin/outside").json()["alarm_stays"] is False
+        time.sleep(2)
+        assert len(sent()) == 2
+
+
 def test_an_older_introducer_says_that_the_setup_is_needed(start, quick, run_introducer, monkeypatch, tmp_path):
     client, port = log_in_with_code(start(), tmp_path / "data" / "onlyguarder.sqlite3", "admin", ADMIN), free_port()
     setup = begin(client)
     run_introducer(setup["public_key"], port)
     # As if this server came from a later time
-    monkeypatch.setattr(outside, "DEVICES_VERSION", outside.MESSAGES_VERSION + 1)
+    monkeypatch.setattr(outside, "DEVICES_VERSION", outside.ALARM_VERSION + 1)
     client.post("/outside/finish", json={"ticket": setup["ticket"], "host": f"127.0.0.1:{port}"})
     eventually(lambda: "Run the setup" in client.post("/admin/pairings").json()["detail"])
     assert shown(client)["state"] == "connected"

@@ -46,9 +46,12 @@ class HomeConnection(private val onMessage: (JSONObject) -> Unit = {}, private v
     }
 
     /** Passes a text on to the home, from every thread. Returns false without a connection. */
-    fun send(data: String): Boolean {
+    fun send(data: String): Boolean = tellIntroducer(JSONObject().put("type", "to_home").put("data", data))
+
+    /** Says something to the introducer itself, from every thread. Returns false without a connection. */
+    fun tellIntroducer(message: JSONObject): Boolean {
         val current = lock.withLock { line } ?: return false
-        return runCatching { current.send(JSONObject().put("type", "to_home").put("data", data)) }.isSuccess
+        return runCatching { current.send(message) }.isSuccess
     }
 
     private fun isWanted() = lock.withLock { !isStopped }

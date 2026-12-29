@@ -1,6 +1,6 @@
 # Plan for step 4: alerts anywhere, with confirmation, backup and a daily test
 
-Status: written on 2026-12-29 against commit `8077f5a`. **Approved by the owner the same day**, with the four recommendations in section 11 and a short test in place of a whole night. **Part A passed the same day**, see section 13. **Parts B to E were built on 2026-12-29.** Part F, with real phones, and the trial are open. Part G is decided after the trial. It details step 4 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
+Status: written on 2026-12-29 against commit `8077f5a`. **Approved by the owner the same day**, with the four recommendations in section 11 and a short test in place of a whole night. **Part A passed the same day**, see section 13. **Parts B to E were built on 2026-12-29.** Part F, with real phones, is open. **The trial of a week was postponed by the owner on 2026-12-29, and step 5 does not wait for it.** Part G stays undecided. It details step 4 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
 
 ## The plan in short
 
@@ -183,7 +183,7 @@ A known weakness of the app's connection on Android 8 and 9, where a connection 
 
 **Part A decides whether we continue.** If the alerts or the web connection fail in deep sleep, I stop and we choose again between the ways compared on 2026-12-29. There is no separate test overnight, by the owner's decision of 2026-12-29. The trial after part F covers real nights in everyday use.
 
-After part F, a trial of about one week begins. Telegram then shows by itself how good the new way is: **every alert that arrives there with the note was missed by all phones.** Only after this trial does step 5 begin.
+A trial of about one week was planned after part F and is postponed without a date, by the owner's decision of 2026-12-29. Whenever it takes place, Telegram shows by itself how good the new way is: **every alert that arrives there with the note was missed by all phones.** Step 5 does not wait for it. Its plan is `OFFLINE_ALARM_STEP_5_PLAN.md`.
 
 **Part G is separate**, because a computer receives alerts only while its browser runs, and it never counts as a confirmation. The page for computers also did not save the server's key when it was paired, so it cannot check signatures. Computers that are paired today would have to be paired again.
 

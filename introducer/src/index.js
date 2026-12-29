@@ -15,20 +15,24 @@
 //   {"type":"pairing","data"}                     for the device that is being paired
 //   {"type":"close_pairing"}
 //   {"type":"to_device","id","data"}              for a paired device, if it is connected
+// and five about the offline alarm, which alarms.js describes: "alarm",
+// "alarm_settings", "alarm_test", "alarm_off" and "silence_noted".
 // It receives {"type":"pairing_joined"}, {"type":"pairing","data"}, {"type":"pairing_left"}, when a paired device
 // connects {"type":"device_seen","id","at"}, and what a paired device says as {"type":"from_device","id","data"}.
 //
 // Devices open a WebSocket at /device (see device.js). A new one may only send {"type":"pairing","data"}, which
-// is passed on unread. A paired one is told {"type":"home","silent","since"} at once and after every change. It may
-// send {"type":"to_home","data"}, which is passed on unread together with its id, or answered with
-// {"type":"home_missing"}, and it receives {"type":"from_home","data"}. Both sides sign what they say.
+// is passed on unread. A paired one is told {"type":"home","silent","since"} at once and after every change, with
+// "alarm":true while the offline alarm is due. It may send {"type":"to_home","data"}, which is passed on unread
+// together with its id, or answered with {"type":"home_missing"}, and it receives {"type":"from_home","data"}. Both
+// sides sign what they say. With {"type":"alarm_shown"} it says that a person can see the offline alarm.
 // Everybody may send the text ping, which is answered with pong without waking the stored part.
 
 import { DurableObject } from "cloudflare:workers";
+import { Alarms } from "./alarms.js";
 import { deviceRequest, NUMBER, readDevice } from "./device.js";
 import { isDeviceSignature, refuseProof, TIME_HEADER } from "./proof.js";
 
-const PROTOCOL_VERSION = 3;
+const PROTOCOL_VERSION = 4;
 const CHECK_EVERY_MS = 60 * 1000;
 const SILENT_AFTER_MS = 3 * 60 * 1000;
 const MAX_MESSAGE_LENGTH = 64 * 1024;
@@ -71,6 +75,8 @@ export class Introducer extends DurableObject {
   silentAfterMs = SILENT_AFTER_MS;
   // Refused devices are counted with the next written row, so a stranger cannot cause any writing
   refused = 0;
+  // Rows that were written since then are counted in the same way
+  uncountedRows = 0;
 
   constructor(ctx, env) {
     super(ctx, env);
@@ -94,6 +100,7 @@ export class Introducer extends DurableObject {
         signed_at INTEGER NOT NULL DEFAULT 0
       ) WITHOUT ROWID;
     `);
+    this.alarms = new Alarms(ctx.storage.sql, (rows) => { this.uncountedRows += rows; });
   }
 
   state() {
@@ -111,7 +118,8 @@ export class Introducer extends DurableObject {
     state[kind] += 1;
     state.connections += this.refused;
     this.refused = 0;
-    state.rows_written += 1 + otherRows;
+    state.rows_written += 1 + otherRows + this.uncountedRows;
+    this.uncountedRows = 0;
     state.signed_at = signedAt ?? state.signed_at;
     state.alive_at = aliveAt ?? state.alive_at;
     this.ctx.storage.sql.exec(
@@ -157,7 +165,10 @@ export class Introducer extends DurableObject {
 
     this.count("connections", { signedAt, aliveAt: Date.now(), otherRows: 1 });
     await this.ctx.storage.setAlarm(Date.now() + this.checkEveryMs);
+    this.alarms.homeIsBack(Date.now());
     send(socket, { type: "hello", version: PROTOCOL_VERSION });
+    // Repeated with every connection until home has noted them
+    for (const silence of this.alarms.ended()) send(socket, { type: "silence", ...silence });
     this.tellDevices();
     return response;
   }
@@ -197,10 +208,40 @@ export class Introducer extends DurableObject {
           for (const device of this.open(`${DEVICE}:${message.id}`)) send(device, { type: "from_home", data: message.data });
         }
         return;
+      case "alarm":
+        this.count("messages");
+        if (this.isListed(message.id)) this.alarms.keep(message.id, message.message, message.kept_s, Date.now());
+        return;
+      case "alarm_settings":
+        this.count("messages");
+        this.alarms.setUp(message, Date.now());
+        send(socket, { type: "alarms", count: this.alarms.count(Date.now()) });
+        return;
+      case "alarm_test":
+        this.count("messages");
+        if (this.isListed(message.id)) return this.testAlarm(socket, message);
+        return;
+      case "alarm_off":
+        this.count("messages");
+        this.alarms.turnOff();
+        return;
+      case "silence_noted":
+        this.count("messages");
+        this.alarms.forget(message.since);
+        return;
       default:
         // A newer server may send messages that this version does not know yet
         this.count("messages");
     }
+  }
+
+  isListed(id) {
+    return fits(NUMBER, id) && this.ctx.storage.sql.exec("SELECT id FROM devices WHERE id = ?", id).toArray().length > 0;
+  }
+
+  async testAlarm(socket, { id, message }) {
+    const result = await this.alarms.deliver(message);
+    if (socket.readyState === WebSocket.OPEN) send(socket, { type: "alarm_test", id, result });
   }
 
   // Takes over the whole list, or nothing of it when anything in it is wrong
@@ -221,6 +262,7 @@ export class Introducer extends DurableObject {
         continue;
       }
       sql.exec("DELETE FROM devices WHERE id = ?", id);
+      this.alarms.remove(id);
       rows += 1;
       for (const device of this.open(`${DEVICE}:${id}`)) device.close(CLOSED_REMOVED, "removed");
     }
@@ -257,21 +299,23 @@ export class Introducer extends DurableObject {
     this.count("connections", { otherRows: 1 });
     const mark = `${DEVICE}:${device.id}`;
     for (const old of this.open(mark)) old.close(CLOSED_REPLACED, "replaced");
-    const { response } = this.accept([DEVICE, mark], { messages: 0, silent: null });
+    const { response } = this.accept([DEVICE, mark], { messages: 0, told: null });
     for (const server of this.open(SERVER)) send(server, { type: "device_seen", id: device.id, at: device.time });
     this.tellDevices();
     return response;
   }
 
-  // Tells every paired device whether home is silent, but only when it has not heard this yet
+  // Tells every paired device whether home is silent and the alarm is due, but only when it has not heard this yet
   tellDevices() {
     const { alive_at: aliveAt } = this.state();
     const silent = Date.now() - aliveAt >= this.silentAfterMs;
+    const alarm = silent && this.alarms.isDue();
+    const news = `${silent} ${alarm}`;
     for (const device of this.open(DEVICE)) {
       const note = device.deserializeAttachment();
-      if (note.silent === silent) continue;
-      device.serializeAttachment({ ...note, silent });
-      send(device, { type: "home", silent, since: silent && aliveAt ? aliveAt : null });
+      if (note.told === news) continue;
+      device.serializeAttachment({ ...note, told: news });
+      send(device, { type: "home", silent, since: silent && aliveAt ? aliveAt : null, ...(alarm ? { alarm } : {}) });
     }
   }
 
@@ -303,6 +347,10 @@ export class Introducer extends DurableObject {
     for (const device of this.open(PAIRING)) device.close(CLOSED_PAIRING_ENDED, "pairing ended");
   }
 
+  deviceId(socket) {
+    return this.ctx.getTags(socket)[1].slice(DEVICE.length + 1);
+  }
+
   deviceMessage(socket, message, isPairing) {
     this.count("messages");
     const note = socket.deserializeAttachment();
@@ -311,12 +359,13 @@ export class Introducer extends DurableObject {
       return;
     }
     socket.serializeAttachment({ ...note, messages: note.messages + 1 });
+    if (!isPairing && message.type === "alarm_shown") this.alarms.confirmed(this.deviceId(socket));
     // Everything else from a device has no effect, whatever it says
     if (typeof message.data !== "string") return;
     if (!isPairing && message.type === "to_home") {
       const [server] = this.open(SERVER);
       // The id comes from the connection, so no device can speak for another one
-      if (server) send(server, { type: "from_device", id: this.ctx.getTags(socket)[1].slice(DEVICE.length + 1), data: message.data });
+      if (server) send(server, { type: "from_device", id: this.deviceId(socket), data: message.data });
       else send(socket, { type: "home_missing" });
     }
     if (!isPairing || message.type !== "pairing") return;
@@ -340,7 +389,7 @@ export class Introducer extends DurableObject {
       this.count("messages");
       socket.close(CLOSED_NOT_UNDERSTOOD, "not understood");
     } else if (mark === SERVER) {
-      this.serverMessage(socket, message);
+      return this.serverMessage(socket, message);
     } else {
       this.deviceMessage(socket, message, mark === PAIRING);
     }
@@ -360,8 +409,11 @@ export class Introducer extends DurableObject {
     if (Date.now() - aliveAt >= this.silentAfterMs) {
       for (const socket of this.open(SERVER)) socket.close(CLOSED_SILENT, "silent");
     }
+    const round = this.alarms.check(Date.now(), aliveAt);
     this.tellDevices();
     if (!this.currentPairing()) this.endPairing();
+    // Last, because Google can take a while
+    if (round) await this.alarms.send(round);
   }
 }
 

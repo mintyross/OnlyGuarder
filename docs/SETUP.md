@@ -166,7 +166,7 @@ Tailscale lets you open the viewer from outside your home, without opening anyth
 
 ### 1.8 Outside connection (optional)
 
-The **introducer** is a small helper program in your own free Cloudflare account. Your server keeps one outgoing connection to it, so your router needs no open port. **Today it lets you pair phones and computers, and phones confirm their alerts through it** (part 5). Later versions will use it to reach your phone when your home goes silent. You can skip this part. Recording and the viewer at home never need it.
+The **introducer** is a small helper program in your own free Cloudflare account. Your server keeps one outgoing connection to it, so your router needs no open port. **Today it lets you pair phones and computers, and phones confirm their alerts through it** (part 5). It also tells your phone when your home goes silent (part 5.4). You can skip this part. Recording and the viewer at home never need it.
 
 You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a copy of this project.
 
@@ -192,7 +192,7 @@ You need a computer with [Node.js](https://nodejs.org/) 22.19 or newer and a cop
 > [!NOTE]
 > **Update server** does not update the introducer. When a new version needs it, run steps 2 and 3 again. It updates the same introducer and keeps its address. If the viewer says *Run the setup again*, this is what it means.
 
-When the connection is down for ten minutes, you get one alert. If your home internet is down, Telegram cannot be reached either, and you find the alert in the viewer. **Disconnect** makes the server forget the introducer. To remove it completely, also delete it in your Cloudflare account.
+When the connection is down for ten minutes, you get one alert. If your home internet is down, Telegram cannot be reached either, and you find the alert in the viewer. The **offline alarm** (part 5.4) tells you also then. **Disconnect** makes the server forget the introducer. To remove it completely, also delete it in your Cloudflare account.
 
 **Settings**, **Cloud limits** shows how much of Cloudflare's free daily allowance the introducer has used. You get one warning a day when 70% is used. The allowance starts again at midnight UTC.
 
@@ -356,6 +356,20 @@ Alerts are encrypted for your phone, so Google cannot read them. Google sees tha
 **The phone confirms every alert it has shown.** When no phone does that within 30 seconds, the alert also goes out through ntfy or Telegram, if one of them is set up, with the line *No phone has confirmed this alert*. **Keep one of them as the second way.**
 
 **Your home tests every phone each morning at nine**, without a sound or a notification. If a phone has not confirmed anything by 18:00, the admins get a notification that names it. The phone also checks itself: when it has heard nothing from home for a day and a half, it tries to repair the alerts and tells you if that does not work. After **Force stop** in Android's settings, a phone gets no alerts until you open the app again.
+
+### 5.4 The offline alarm
+
+When the power, the internet or the server at home fails, your home cannot send anything any more. The introducer notices this and tells the phones of all admins: *Your home has gone silent*. When home is back, you hear how long it was silent and what probably happened.
+
+It works by itself on every phone from part 5.3, once three things are up to date: the server, the introducer (steps 2 and 3 of part 1.8) and the Viewer app. **Open the new app once on each phone.** It then asks whether it may work in the background. Allow this, so the app can also look by itself, about every 15 minutes, whether your home is still there. While the phone sleeps, this can take longer.
+
+1. Open **Settings**, **Outside connection** in the viewer. Under **Offline alarm** it should say *Watching your home*.
+2. Tap **Test the offline alarm**. A notification should appear on each phone listed there.
+3. Try the real thing once: take your phone off the Wi-Fi and switch off your router for five minutes. The alarm comes after about three to four minutes.
+
+**Waiting time** sets how long your home must be silent first. Before you switch something off on purpose, use **Pause**. All admins hear about a pause, and it ends by itself.
+
+The alarm is sealed at home in advance, so neither the introducer nor Google can read or change it. It can be used for less than a day after your home went silent. Your home tests this way every morning too, without a sound, and tells the admins when it does not work.
 
 ---
 

@@ -1,6 +1,8 @@
 """
 Tries the alerts with the real app, the real server and introducer code on this computer, and Google in between.
-    ../../server/.venv/Scripts/python alerts.py SERIAL app-debug.apk
+    ../../server/.venv/Scripts/python alerts.py SERIAL app-debug.apk [offline | asleep]
+With "offline" it tries the offline alarm instead, with an introducer whose clock is quicker. "asleep" waits up to 50
+minutes until the app finds a silent home by itself in deep sleep.
 The phone needs the Google Play services. Only the test build dev.onlyguarder.viewer.test is touched, and its data
 is deleted first. At the end the phone sleeps and wakes as before.
 """
@@ -23,9 +25,11 @@ import uvicorn
 from websockets.sync.client import connect
 
 import app.main as main
+from app import outside
 from pairing_helpers import log_in_with_code
 
 SERIAL, APK = sys.argv[1:3]
+PART = "".join(sys.argv[3:])
 ADB = Path(os.environ.get("ANDROID_HOME") or Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk") / "platform-tools" / "adb"
 APP, PASSWORD = "dev.onlyguarder.viewer.test", "only-for-this-test-server"
 HOME, INTRODUCER, DEBUG = 8797, 8798, 9336
@@ -132,14 +136,133 @@ class Home:
         return None if any(words in text for text in backups[before:]) else took
 
 
+def silent_home(home, is_silent):
+    """Cuts the connection of the server to the introducer, or lets it come back."""
+    connection = home.app.state.outside_connection
+    if is_silent:
+        def fail(host):
+            raise OSError("cut off for this test")
+
+        connection.connect_once = fail
+    else:
+        vars(connection).pop("connect_once", None)
+    connection.address_changed()
+
+
+def run_offline(home):
+    alarm = home.app.state.home_alarm
+    page = lambda: home.client.get("/admin/offline-alarm").json()
+    tell = lambda name, seconds, check, words: report(name, bool(until(check, seconds, 0.5)), words())
+    seen = lambda: " | ".join(line.split("=", 1)[1].strip() for line in notifications().splitlines())[:300]
+    shows_note = lambda words: (lambda: words in notifications())
+
+    def come_back(name, confirmed):
+        known = len(page()["silences"])
+        silent_home(home, False)
+        until(lambda: len(page()["silences"]) > known, 30)
+        silences = page()["silences"]
+        report(name, len(silences) > known and silences[0]["confirmed"] is confirmed, json.dumps(silences[:1]))
+        tell("the phone hears that home is back", 20, shows_note("Your home is back"), seen)
+        tell("the notification about the silence is corrected", 20, shows_note("Your home was silent"), seen)
+        until(lambda: page()["state"] == "watching", 20)
+        time.sleep(2)
+
+    shell(f"dumpsys deviceidle whitelist -{APP}")
+    pair_and_turn_on(home)
+    report("the app asks whether it may work in the background", bool(shows("look by itself", 10)))
+    press("Allow")
+    allow = until(lambda: next((node for node in nodes() if node[0] in ("Allow", "ALLOW")), None), 10)
+    if allow:
+        press(allow[0])
+    tell("Android allows it", 10, lambda: APP in shell("dumpsys deviceidle whitelist"), lambda: "")
+    tell("the introducer watches for this phone", 20, lambda: page()["state"] == "watching" and page()["watched"] == 1, lambda: page()["state"])
+    report("the question every 15 minutes is planned", "SilenceJob" in shell(f"dumpsys jobscheduler {APP}"))
+    report("and the one for deep sleep", "SilenceReceiver" in shell("dumpsys alarm"))
+
+    report("the app is closed", close_app())
+    home.client.post("/admin/offline-alarm/test")
+    tell("a test through the introducer is confirmed by the closed app", 30, lambda: page()["phones"][0]["test"]["confirmed_at"], lambda: json.dumps(page()["phones"][0]["test"]))
+    report("the test is shown", "Test of the offline alarm" in notifications())
+
+    close_app()
+    began = time.monotonic()
+    silent_home(home, True)
+    tell("a silent home sets off the alarm on the closed app", 60, shows_note("Your home has gone silent"), lambda: f"{time.monotonic() - began:.0f} s, due after 15 s")
+    tell("the app adds the time from the introducer", 20, shows_note("Silent since"), seen)
+    come_back("the introducer knew that the phone showed it", True)
+
+    # The app asks by itself, when Google brings nothing
+    close_app()
+    real = alarm.seal
+    alarm.seal = lambda *parts: {**(sealed := real(*parts)), "address": sealed["address"][:60] + "x" * 60}
+    alarm.sync()
+    silent_home(home, True)
+    time.sleep(22)
+    report("without Google there is no alarm yet", "Your home has gone silent" not in notifications(), seen())
+    planned = shell(f"cmd jobscheduler run -f {APP} 4").strip()
+    tell("the app's own question finds the silence", 30, shows_note("Your home has gone silent"), lambda: planned)
+    alarm.seal = real
+    come_back("home is back after that", False)
+
+    close_app()
+    shell("dumpsys battery unplug; input keyevent SLEEP")
+    time.sleep(2)
+    shell("dumpsys deviceidle force-idle deep")
+    began = time.monotonic()
+    silent_home(home, True)
+    tell("the alarm arrives in deep sleep", 60, shows_note("Your home has gone silent"), lambda: f"{shell('dumpsys deviceidle get deep').strip()}, {time.monotonic() - began:.0f} s")
+    tell("and is completed there", 20, shows_note("Silent since"), seen)
+    shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP; wm dismiss-keyguard")
+    come_back("it was confirmed in deep sleep", True)
+
+    home.client.post("/admin/offline-alarm/pause", json={"hours": 1})
+    until(lambda: page()["state"] == "paused")
+    time.sleep(2)
+    close_app()
+    silent_home(home, True)
+    time.sleep(30)
+    shell(f"cmd jobscheduler run -f {APP} 4")
+    time.sleep(8)
+    report("a pause holds the alarm back", "Your home has gone silent" not in notifications(), seen())
+    silent_home(home, False)
+
+
+def run_asleep(home):
+    """Only the app's own question can find the silence, and the phone stays in deep sleep all the time."""
+    page = lambda: home.client.get("/admin/offline-alarm").json()
+    pair_and_turn_on(home)
+    shell(f"dumpsys deviceidle whitelist +{APP}")
+    close_app()
+    open_app()
+    until(lambda: "SilenceReceiver" in shell("dumpsys alarm"), 30, 1)
+    until(lambda: page()["state"] == "watching", 20)
+    alarm = home.app.state.home_alarm
+    real = alarm.seal
+    alarm.seal = lambda *parts: {**(sealed := real(*parts)), "address": sealed["address"][:60] + "x" * 60}
+    alarm.sync()
+    close_app()
+    shell("dumpsys battery unplug; input keyevent SLEEP")
+    time.sleep(2)
+    shell("dumpsys deviceidle force-idle deep")
+    began = time.monotonic()
+    silent_home(home, True)
+    found = until(lambda: "Your home has gone silent" in notifications(), 50 * 60, 20)
+    report("the app finds the silence in deep sleep without Google", bool(found), f"{(time.monotonic() - began) / 60:.0f} min, {shell('dumpsys deviceidle get deep').strip()}")
+
+
 def pair_and_turn_on(home):
     adb("install", "-r", "-g", APK)
     shell(f"pm clear {APP}")
     shell(f"pm revoke {APP} android.permission.POST_NOTIFICATIONS 2>/dev/null")
     for port in (HOME, INTRODUCER):
         adb("reverse", f"tcp:{port}", f"tcp:{port}")
-    open_app()
-    field = until(lambda: next((node for node in nodes() if "EditText" in node[2]), None))
+    # Clearing the data can still end the app after its first start
+    for _ in range(3):
+        time.sleep(1)
+        open_app()
+        field = until(lambda: next((node for node in nodes() if "EditText" in node[2]), None), 10)
+        if field:
+            break
     a, b, c, d = field[1]
     shell(f"input tap {(a + c) // 2} {(b + d) // 2}; input text 127.0.0.1:{HOME}; input keyevent BACK")
     press("Connect")
@@ -237,11 +360,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     home.sql("INSERT OR REPLACE INTO settings (key, value) VALUES ('telegram_bot_token', '1:x'), ('telegram_chat_id', '42')")
     setup = home.client.post("/outside/begin", json={"code": home.client.post("/admin/outside/code").json()["code"]}).json()
     command = ["node", str(ROOT / "introducer" / "test" / "local.js"), setup["public_key"], str(Path(folder) / "introducer"), str(INTRODUCER)]
+    if PART:
+        command.append("test/quick.js")
+        outside.ALIVE_EVERY_S = 1
     introducer = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         introducer.stdout.readline()
         home.client.post("/outside/finish", json={"ticket": setup["ticket"], "host": f"127.0.0.1:{INTRODUCER}"})
-        run(home)
+        {"": run, "offline": run_offline, "asleep": run_asleep}[PART](home)
     finally:
         shell("dumpsys deviceidle unforce; dumpsys battery reset")
         home.app.state.outside_connection.stop()

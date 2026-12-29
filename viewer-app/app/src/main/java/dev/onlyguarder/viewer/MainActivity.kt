@@ -1,6 +1,7 @@
 package dev.onlyguarder.viewer
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
@@ -352,6 +353,8 @@ class MainActivity : Activity(), PageHost {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         if (request == SCAN && result == RESULT_OK) data?.getStringExtra(ScanActivity.LINK)?.let(::pair)
+        if (request == BACKGROUND && AlertStore(this).isOn) Silence.plan(this)
+        if (request == BACKGROUND && panel.visibility == View.VISIBLE && problem == null && statusLine != null) showHomePanel()
     }
 
     /** The viewer stays usable during this, because Add may have to be pressed on this same phone. */
@@ -397,9 +400,27 @@ class MainActivity : Activity(), PageHost {
             if (pairedHome.isPaired && !store.offeredAlerts) offerAlerts("Alerts from your home can now reach this phone.")
             return
         }
+        offerBackground()
         thread(name = "alert-check", isDaemon = true) {
+            runCatching { Silence.ask(app) }
             val error = runCatching { Alerts.checkNow(app) }.exceptionOrNull() ?: return@thread
             runOnUiThread { say(if (error is AlertProblem) "Alerts do not work: ${error.message}" else "The alerts could not be checked.") }
+        }
+    }
+
+    private fun offerBackground(before: String = "") {
+        if (store.offeredBackground || Silence.mayAskWhileAsleep(this)) return
+        store.offeredBackground = true
+        say("${before}The app can also look by itself whether your home is still there, even while the phone sleeps.", stays = true, action = "Allow") { allowBackground() }
+        line.postDelayed(hideLine, 30_000)
+    }
+
+    /** Android asks the person itself. Only an app outside Google's shop may do this for such a purpose. */
+    @SuppressLint("BatteryLife")
+    private fun allowBackground() {
+        val question = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+        runCatching { startActivityForResult(question, BACKGROUND) }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         }
     }
 
@@ -429,6 +450,7 @@ class MainActivity : Activity(), PageHost {
                 isChangingAlerts = false
                 if (isDestroyed) return@runOnUiThread
                 say(if (error == null) after else (error as? AlertProblem)?.message ?: "That did not work. Try again later.")
+                if (error == null && AlertStore(app).isOn) offerBackground("$after ")
                 if (panel.visibility == View.VISIBLE && problem == null && statusLine != null) showHomePanel()
             }
         }
@@ -466,6 +488,12 @@ class MainActivity : Activity(), PageHost {
                         button("Turn on alerts") { turnOnAlerts() }
                     } else {
                         if (!Alerts.canShow(this@MainActivity)) button("Allow notifications") { openNotificationSettings() }
+                        if (Silence.mayAskWhileAsleep(this@MainActivity)) {
+                            text("The app also looks by itself, about every 15 minutes, whether your home is still there. While the phone sleeps, this can take longer.")
+                        } else {
+                            text("While this phone sleeps, Android lets the app look only rarely whether your home is still there.")
+                            button("Allow it in the background") { allowBackground() }
+                        }
                         button("Turn off alerts", quiet = true) { changeAlerts("Turning off alerts…", "Alerts are off on this phone.") { Alerts.turnOff(it) } }
                     }
                 }
@@ -629,5 +657,6 @@ class MainActivity : Activity(), PageHost {
     private companion object {
         const val SCAN = 2
         const val ALERTS = 3
+        const val BACKGROUND = 4
     }
 }

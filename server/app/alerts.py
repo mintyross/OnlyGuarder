@@ -6,13 +6,15 @@ Every morning each phone gets a test that shows nothing, so a phone that no long
 An alert is JSON, {"body": TEXT, "signature": SIGNATURE}, encrypted as RFC 8291 describes. The body is JSON too:
 
     id        a random text, which the phone sends back
-    kind      "alert", "try" for a test that a person asked for, or "test", which shows nothing
+    kind      "alert", "try" for a test that a person asked for, "test", which shows nothing, or "silent" for the
+              offline alarm, which offline_alarm.py describes
     title, text, sent_at in milliseconds, and confirm, which says whether the phone should answer
 
 The phone and the server also send each other messages through the introducer, {"name", "body", "signature"}:
 
     NAME      from      body
-    ask       phone     {"time"}                              what this phone needs to turn alerts on
+    ask       phone     {"time", "alarm"}                     what this phone needs to turn alerts on. alarm is true
+                                                              when the app understands the offline alarm
     info      server    {"key", "wanted", "on"}               the key for Google, and whether this account gets alerts
     on        phone     {"time", "address", "key", "secret"}  the phone's address at Google and its own new key
     saved     server    {} or {"refused", "newer_than"}
@@ -67,6 +69,8 @@ TRY_PAUSE_S = 10
 # Confirmations count only once, and only from the phone that the message was sent to
 IDS_KEPT = 5000
 TITLE_MAX, TEXT_MAX = 120, 500
+# How long the push service accepts a finished request. The standard allows no more than a day
+REQUEST_LASTS_S = 12 * 3600
 NOT_CONFIRMED = "No phone has confirmed this alert."
 
 # The tests switch this off, and then everything happens at once and in order
@@ -98,6 +102,16 @@ class Alert(NamedTuple):
     title: str
     message: str
     kept_s: int
+
+
+class Request(NamedTuple):
+    """A finished message for the push service, which can also be sent later by somebody who cannot read it."""
+
+    address: str
+    authorization: str
+    ttl: int
+    urgency: str
+    body: bytes
 
 
 class Refused(Exception):
@@ -150,13 +164,13 @@ def encrypt(text: bytes, public_key: str, secret: str, salt: Optional[bytes] = N
     return header + AESGCM(key).encrypt(nonce, text + b"\x02", None)
 
 
-def authorization(key, now: float) -> str:
+def authorization(key, now: float, lasts_s: int = REQUEST_LASTS_S) -> str:
     """Tells the push service which server sends (RFC 8292)."""
 
     def part(value: dict) -> str:
         return pairing.to_text(json.dumps(value, separators=(",", ":")).encode())
 
-    claims = {"aud": PUSH_SERVICE, "exp": int(now) + 12 * 3600, "sub": CONTACT}
+    claims = {"aud": PUSH_SERVICE, "exp": int(now) + lasts_s, "sub": CONTACT}
     unsigned = f"{part({'typ': 'JWT', 'alg': 'ES256'})}.{part(claims)}"
     return f"vapid t={unsigned}.{pairing.to_text(keys.short_signature(key, unsigned.encode()))}, k={keys.public_key_text(key)}"
 
@@ -182,6 +196,19 @@ def at_hour(now: float, hour: int) -> float:
     return datetime.datetime.fromtimestamp(now).replace(hour=hour, minute=0, second=0, microsecond=0).timestamp()
 
 
+def next_step(tested_at: float, is_open: bool, was_warned: bool, outage_at: float, now: float) -> Optional[str]:
+    """
+    What the daily test of one phone needs now: "warn", "test" or nothing. is_open says that the last test was not
+    confirmed. An outage after it means that it could not be confirmed, so the phone is not blamed.
+    """
+    begins, ends = at_hour(now, TEST_HOUR), at_hour(now, WARN_HOUR)
+    was_cut_off = outage_at > tested_at
+    due = max(at_hour(tested_at, WARN_HOUR), tested_at + TEST_WAIT_S)
+    if is_open and not was_cut_off and not was_warned and now >= max(due, begins):
+        return "warn"
+    return "test" if begins <= now < ends and (tested_at < begins or (is_open and was_cut_off)) else None
+
+
 def shorten(text: str, longest: int) -> str:
     return text if len(text) <= longest else text[: longest - 1] + "…"
 
@@ -190,6 +217,7 @@ class Alerts:
     """
     open_db opens the database and commits at its end. tell gives a message to the introducer, and can_confirm says
     whether phones can answer through it at the moment. backup sends in the older way, and warn tells the admins.
+    right_time gives the time in seconds, also when the clock of this server is wrong.
     """
 
     def __init__(
@@ -199,12 +227,19 @@ class Alerts:
         can_confirm: Callable[[], bool],
         backup: Callable[[str, str], object],
         warn: Callable[[str, str], object],
+        right_time: Callable[[], float] = lambda: time.time(),
     ) -> None:
         self.open_db = open_db
         self.tell = tell
         self.can_confirm = can_confirm
         self.backup = backup
         self.warn = warn
+        self.right_time = right_time
+        # Set by offline_alarm.py: called every minute, when phones have changed, and with the phone and the id when
+        # a phone has confirmed something
+        self.each_minute: Callable[[float], object] = lambda now: None
+        self.phones_changed: Callable[[], object] = lambda: None
+        self.on_shown: Callable[[int, str], object] = lambda row_id, id: None
         self.jobs: "queue.Queue[Callable[[], object]]" = queue.Queue()
         # The alerts that nobody has confirmed yet, each with the time for the backup and whether phones were asked
         self.waiting: dict[str, list] = {}
@@ -265,12 +300,19 @@ class Alerts:
             try:
                 job = self.jobs.get(timeout=max(0.0, check_at - time.monotonic()))
             except queue.Empty:
-                job = lambda: self.check_phones(time.time())
+                job = self.check
                 check_at = time.monotonic() + CHECK_EVERY_S
             try:
                 job()
             except Exception as error:
                 log.warning("Could not do a job for the alerts (%s)", type(error).__name__)
+
+    def check(self) -> None:
+        now = time.time()
+        try:
+            self.check_phones(now)
+        finally:
+            self.each_minute(now)
 
     def run_backup(self) -> None:
         while True:
@@ -332,32 +374,40 @@ class Alerts:
             if not accepted:
                 self.use_backup_now(alert)
 
-    def push(
-        self, phone: Phone, kind: str, title: str, text: str, kept_s: int, id: Optional[str] = None, confirm: bool = True
-    ) -> str:
-        """Returns accepted, gone when Google no longer knows the address, later for a passing problem, or failed."""
-        id = id or secrets.token_urlsafe(9)
+    def prepare(
+        self, phone: Phone, kind: str, title: str, text: str, kept_s: int, id: str, confirm: bool, lasts_s: int = REQUEST_LASTS_S
+    ) -> Request:
         with self.changed:
             self.sent_ids[(phone.id, id)] = None
             while len(self.sent_ids) > IDS_KEPT:
                 self.sent_ids.popitem(last=False)
+        with self.open_db() as db:
+            server_key, push_key = keys.server_key(db), keys.web_push_key(db)
+        body = {
+            "id": id, "kind": kind, "title": shorten(title, TITLE_MAX), "text": shorten(text, TEXT_MAX),
+            "sent_at": int(time.time() * 1000), "confirm": confirm,
+        }
+        message = json.dumps(sign(server_key, "alert", phone.device_id, body), ensure_ascii=False).encode()
+        # Google lowers the priority of apps whose urgent messages show nothing
+        urgency = "normal" if kind == "test" else "high"
+        return Request(
+            phone.address, authorization(push_key, self.right_time(), lasts_s), kept_s, urgency, encrypt(message, phone.key, phone.secret)
+        )
+
+    def push(
+        self, phone: Phone, kind: str, title: str, text: str, kept_s: int, id: Optional[str] = None, confirm: bool = True
+    ) -> str:
+        """Returns accepted, gone when Google no longer knows the address, later for a passing problem, or failed."""
         try:
-            with self.open_db() as db:
-                server_key, push_key = keys.server_key(db), keys.web_push_key(db)
-            body = {
-                "id": id, "kind": kind, "title": shorten(title, TITLE_MAX), "text": shorten(text, TEXT_MAX),
-                "sent_at": int(time.time() * 1000), "confirm": confirm,
-            }
-            message = json.dumps(sign(server_key, "alert", phone.device_id, body), ensure_ascii=False).encode()
+            request = self.prepare(phone, kind, title, text, kept_s, id or secrets.token_urlsafe(9), confirm)
             headers = {
-                "Authorization": authorization(push_key, time.time()),
+                "Authorization": request.authorization,
                 "Content-Encoding": "aes128gcm",
                 "Content-Type": "application/octet-stream",
-                "TTL": str(kept_s),
-                # Google lowers the priority of apps whose urgent messages show nothing
-                "Urgency": "normal" if kind == "test" else "high",
+                "TTL": str(request.ttl),
+                "Urgency": request.urgency,
             }
-            status = post(phone.address, headers, encrypt(message, phone.key, phone.secret))
+            status = post(request.address, headers, request.body)
         except OSError as error:
             log.warning("Google could not be reached for an alert (%s)", type(error).__name__)
             return "later"
@@ -399,14 +449,12 @@ class Alerts:
             # This has its own warning, and no phone is blamed for it
             self.outage_at = now
             return
-        begins, ends = at_hour(now, TEST_HOUR), at_hour(now, WARN_HOUR)
         for phone in phones:
             is_open = phone.confirmed_at < phone.tested_at
-            was_cut_off = self.outage_at > phone.tested_at
-            due = max(at_hour(phone.tested_at, WARN_HOUR), phone.tested_at + TEST_WAIT_S)
-            if is_open and not was_cut_off and phone.warned_at is None and now >= max(due, begins):
+            step = next_step(phone.tested_at, is_open, phone.warned_at is not None, self.outage_at, now)
+            if step == "warn":
                 self.warn_about(phone, now)
-            if begins <= now < ends and (phone.tested_at < begins or (is_open and was_cut_off)):
+            elif step == "test":
                 with self.open_db() as db:
                     db.execute("UPDATE paired_devices SET push_tested_at = ? WHERE id = ?", (now, phone.id))
                 self.push(phone, "test", "", "", TEST_KEPT_S)
@@ -445,8 +493,13 @@ class Alerts:
             return
         if name == "ask":
             with self.open_db() as db:
+                changed = db.execute(
+                    "UPDATE paired_devices SET alarm_app = ?1 WHERE id = ?2 AND alarm_app IS NOT ?1", (int(body.get("alarm") is True), row_id)
+                ).rowcount
                 key = keys.public_key_text(keys.web_push_key(db))
             self.answer(device_id, "info", {"key": key, "wanted": bool(is_admin) and kind == "phone", "on": address is not None})
+            if changed:
+                self.phones_changed()
         elif name == "shown":
             self.shown(row_id, body.get("ids"))
         elif name in ("on", "off"):
@@ -487,6 +540,7 @@ class Alerts:
                 "push_tested_at = ?, push_failed_at = NULL, push_warned_at = NULL WHERE id = ?",
                 (*(address or (None, None, None)), reported_at, time.time() if address else None, row_id),
             )
+        self.phones_changed()
 
     def shown(self, row_id: int, ids: object) -> None:
         with self.changed:
@@ -497,6 +551,8 @@ class Alerts:
         if known:
             with self.open_db() as db:
                 db.execute("UPDATE paired_devices SET push_confirmed_at = ?, push_warned_at = NULL WHERE id = ?", (time.time(), row_id))
+            for id in known:
+                self.on_shown(row_id, id)
 
     def answer(self, device_id: str, name: str, body: dict) -> None:
         with self.open_db() as db:

@@ -1,3 +1,22 @@
+## 2026-12-29, the alarm when home goes silent, step 5 of Stage 3 (this commit, after a1b3d19)
+
+Done, plan: `docs/OFFLINE_ALARM_STEP_5_PLAN.md`, approved by the owner with all four recommendations.
+Done, introducer version 4 (`alarms.js`): it keeps a sealed alarm for each phone and sends it through Google after three minutes without a sign of life. It repeats after 10 minutes and after 1 hour while no phone confirms. **It needs a new run of the setup.**
+Done, server (`offline_alarm.py`): seals the alarms every six hours and after every change, tells the admins *Your home is back* with the likely cause, and tests the way every day at 9:00. In the first five minutes of a break it tries again after 20 seconds at most, because longer pauses could cause false alarms.
+Done, Viewer app (`Silence.kt`): shows the alarm with the time of the silence, confirms it to the introducer, asks by itself about every 15 minutes, and asks for the exemption from battery saving.
+Done, viewer: *Offline alarm* in Settings, Outside connection: state, waiting time, test, pause and the last silences. A pause and *Disconnect* send an alert to all admins. Part 5.4 of `docs/SETUP.md` explains it.
+Decided by the owner (2026-12-29): no trials of a week now. They are noted in Notion. A test of ten minutes with the owner's phone replaces the power cut of an hour as the condition.
+Verified on an emulator (Android 17) with `viewer-app/device-test/alerts.py`, with the real Google in between and a quicker clock: a visible test, the alarm with the app closed and in deep sleep, the app's own question without Google, the corrected notification, the *back* message, and the pause. The older test of the alerts passed too.
+Verified on this computer: the tests of the introducer (55) and the Viewer app (55), and the parts of the server tests that changed, one of them with the real introducer code. The settings page was looked at in a browser, wide and narrow.
+Not verified: a real phone, the real home server and introducer, a real power or internet failure, the real waiting time of three minutes, and Xiaomi's battery saving.
+Found: in deep sleep Android runs no jobs, also with the exemption. The app uses an alarm there, and its question then comes less often than every 15 minutes.
+Pending, owner, in this order: *Update* on the server, `node introducer/setup.js`, the update of the app, opening it once on each phone and allowing the background, *Test the offline alarm*, then the ten minutes: phone on mobile data, router and server off, wait for the alarm, both on again, wait for *Your home is back*.
+Pending, other: the release of the Viewer app for this commit, the phone tests of part F of step 4, and the open points of the entries below.
+Next step: the ten minutes with the owner.
+Open question: may the README say that phones need the app?
+
+---
+
 ## 2026-12-29, alerts reach the owner, phone tests of part F postponed (commit d92e4e3)
 
 Done: no code was changed in this session. A session beside it repaired the test that failed in CI, see the entry below.

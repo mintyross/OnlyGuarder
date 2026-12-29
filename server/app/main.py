@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
-from app import alerts, cloud_limits, keys, outside, pairing
+from app import alerts, cloud_limits, keys, offline_alarm, outside, pairing
 
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -331,6 +331,15 @@ class MovementEvent(BaseModel):
 
 class AlertsModeRequest(BaseModel):
     mode: Literal["home", "away"]
+
+
+class OfflineAlarmSettings(BaseModel):
+    wait_minutes: Literal[3, 5, 10, 30]
+
+
+class OfflineAlarmPause(BaseModel):
+    # 0 ends the pause
+    hours: Literal[0, 1, 4, 12, 24]
 
 
 class NotificationSeenRequest(BaseModel):
@@ -969,7 +978,7 @@ def create_app(
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "onlyguarder.sqlite3"
     setup = sqlite3.connect(db_path)
-    setup.executescript(SCHEMA + pairing.SCHEMA)
+    setup.executescript(SCHEMA + pairing.SCHEMA + offline_alarm.SCHEMA)
     # Databases created before a column existed get it added
     migrations = {
         "heartbeats": {
@@ -1019,6 +1028,10 @@ def create_app(
             "push_tested_at": "REAL",
             "push_warned_at": "REAL",
             "push_reported_at": "INTEGER",
+            "alarm_app": "INTEGER",
+            "alarm_tested_at": "REAL",
+            "alarm_confirmed_at": "REAL",
+            "alarm_warned_at": "REAL",
         },
     }
     for table, columns in migrations.items():
@@ -1623,16 +1636,22 @@ def create_app(
     cloud_use = cloud_limits.CloudLimits(
         connect, lambda message: record_notification("cloud", "", None, "Cloud limits", message)
     )
+
+    def outside_is_down() -> None:
+        message = "The outside connection has been down for ten minutes."
+        if home_alarm.is_used():
+            message += " Phones may say that your home is silent, and until it is back they cannot notice a real failure."
+        record_notification("outside", "", None, "Outside connection", message)
+
     outside_connection = outside.OutsideConnection(
         connect,
-        lambda: record_notification(
-            "outside", "", None, "Outside connection", "The outside connection has been down for ten minutes."
-        ),
+        outside_is_down,
         allow_local=local_introducer,
         note_usage=cloud_use.note_report,
-        on_connected=lambda: paired_devices.connected(),
-        on_message=lambda message: (paired_devices.received(message), phone_alerts.received(message)),
-        on_lost=lambda: paired_devices.lost(),
+        # The introducer keeps an alarm only for a phone that it knows, so the list comes first
+        on_connected=lambda: (paired_devices.connected(), home_alarm.connected()),
+        on_message=lambda message: (paired_devices.received(message), phone_alerts.received(message), home_alarm.received(message)),
+        on_lost=lambda: (paired_devices.lost(), home_alarm.lost()),
     )
     paired_devices = pairing.PairedDevices(connect, outside_connection.send)
     phone_alerts = alerts.Alerts(
@@ -1641,8 +1660,18 @@ def create_app(
         can_confirm=lambda: outside_connection.passes_messages() and not cloud_use.must_save(outside_connection.right_time()),
         backup=send_backup,
         warn=lambda title, message: record_notification("alerts", "", None, title, message, push=True),
+        right_time=outside_connection.right_time,
+    )
+    home_alarm = offline_alarm.OfflineAlarm(
+        connect,
+        phone_alerts,
+        outside_connection.send,
+        has_alarm=outside_connection.has_alarm,
+        can_test=lambda: not cloud_use.must_save(outside_connection.right_time()),
+        warn=lambda title, message: record_notification("alerts", "", None, title, message, push=True),
     )
     app.state.phone_alerts = phone_alerts
+    app.state.home_alarm = home_alarm
     phone_alerts.start()
     app.state.outside_connection = outside_connection
     outside_connection.start_if_set_up()
@@ -2249,14 +2278,55 @@ def create_app(
         return {"code": code, "expires_in_seconds": OUTSIDE_CODE_S}
 
     @app.delete("/admin/outside", dependencies=[Depends(require_admin), Depends(require_recent_check)])
-    def disconnect_outside():
+    def disconnect_outside(admin: dict = Depends(require_admin)):
         with login_lock:
             outside_codes.clear()
             outside_tickets.clear()
         with connect() as db:
+            was_set_up = outside.saved_host(db) is not None
+        if was_set_up:
+            # This also ends the offline alarm
+            record_change(admin, "Outside connection off", "No phone is told any more when your home goes silent.", push=True)
+        with connect() as db:
             outside.forget_host(db)
+        # Otherwise the introducer would take the goodbye for a silence
+        was_told = home_alarm.turn_off()
         outside_connection.address_changed()
-        return {"ok": True}
+        return {"ok": True, "alarm_stays": not was_told}
+
+    @app.get("/admin/offline-alarm", dependencies=[Depends(require_admin)])
+    def get_offline_alarm():
+        return home_alarm.describe()
+
+    @app.put("/admin/offline-alarm", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def put_offline_alarm(body: OfflineAlarmSettings, admin: dict = Depends(require_admin)):
+        if body.wait_minutes != home_alarm.describe()["wait_minutes"]:
+            record_change(admin, "Offline alarm changed", f"It now goes out after {body.wait_minutes} minutes of silence.", push=True)
+            home_alarm.save_wait(body.wait_minutes)
+        return home_alarm.describe()
+
+    @app.post("/admin/offline-alarm/pause", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def pause_offline_alarm(body: OfflineAlarmPause, admin: dict = Depends(require_admin)):
+        try:
+            home_alarm.need_introducer()
+        except alerts.Refused as reason:
+            raise HTTPException(status_code=409, detail=str(reason))
+        if body.hours:
+            until = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + body.hours * 3600))
+            # Always pushed, so nobody can switch the alarm off unnoticed
+            record_change(admin, "Offline alarm paused", f"Until {until}, no phone is told when your home goes silent.", push=True)
+        elif home_alarm.describe()["paused_until"]:
+            record_change(admin, "Offline alarm resumed", "It is watching your home again.", push=True)
+        home_alarm.pause(body.hours, admin["username"])
+        return home_alarm.describe()
+
+    @app.post("/admin/offline-alarm/test", dependencies=[Depends(require_admin)])
+    def test_offline_alarm():
+        try:
+            home_alarm.try_out()
+        except alerts.Refused as reason:
+            raise HTTPException(status_code=409, detail=str(reason))
+        return home_alarm.describe()
 
     @app.post("/outside/begin")
     def begin_outside_setup(body: OutsideSetupStart):
@@ -2663,7 +2733,10 @@ def create_app(
                 raise HTTPException(status_code=409, detail="that username already exists")
             if body.password is not None:
                 set_password(db, request, user_id, hash_password(body.password))
-            return user_rows(db, "WHERE id = ?", (user_id,))[0]
+            changed = user_rows(db, "WHERE id = ?", (user_id,))[0]
+        # Only phones of admins get the offline alarm
+        home_alarm.refresh()
+        return changed
 
     @app.delete("/admin/users/{user_id}", dependencies=[Depends(require_admin), Depends(require_recent_check)])
     def delete_user(user_id: int):

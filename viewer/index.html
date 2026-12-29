@@ -5199,11 +5199,14 @@ function renderSettings(section) {
     const help = el("p", "settings-help", "");
     const row = el("div", "row");
     group.append(help, row);
-    box.append(card, group);
+    const alarm = offlineAlarmGroup(say);
+    box.append(card, alarm.group, group);
 
     const load = async () => {
-      const outside = await api("GET", "/admin/outside");
+      const [outside, offline] = await Promise.all([api("GET", "/admin/outside"), api("GET", "/admin/offline-alarm")]);
       if (token !== renderToken) return;
+      alarm.group.hidden = outside.state === "off";
+      alarm.show(offline);
       const off = outside.state === "off";
       dot.classList.toggle("online", outside.state === "connected");
       stateText.textContent = {
@@ -5234,9 +5237,10 @@ function renderSettings(section) {
           message: "The server forgets the address and stops connecting. The introducer stays in your Cloudflare account until you delete it there.",
           confirmLabel: "Disconnect",
           onConfirm: async () => {
-            await apiWithCheck("DELETE", "/admin/outside");
+            const reply = await apiWithCheck("DELETE", "/admin/outside");
             await load();
-            say("The outside connection is off.", true);
+            if (reply.alarm_stays) say("The outside connection is off. The introducer could not be told, so phones may still get one alarm that your home is silent.");
+            else say("The outside connection is off.", true);
           },
         })));
       }
@@ -5252,6 +5256,105 @@ function renderSettings(section) {
       else if (!document.hidden) load().catch(failed);
     }, 3000);
     await load().catch(failed);
+  }
+
+  // The alarm that phones get when home goes silent
+  function offlineAlarmGroup(say) {
+    const group = settingsGroup("Offline alarm");
+    const stateText = el("p", "", "");
+    stateText.setAttribute("role", "status");
+    const phones = el("div");
+    const wait = el("select");
+    wait.id = "offline-wait";
+    for (const minutes of [3, 5, 10, 30]) wait.append(option(minutes, `${minutes} minutes`));
+    wait.addEventListener("change", () => change(
+      () => apiWithCheck("PUT", "/admin/offline-alarm", { wait_minutes: Number(wait.value) }), "The waiting time is saved.",
+    ));
+    const waitRow = settingsRow("Waiting time", "How long your home must be silent before the alarm goes out.", wait, wait.id);
+    waitRow.style.gridTemplateColumns = "minmax(0, 1fr) auto";
+    const test = button("Test the offline alarm", "secondary", () => change(() => api("POST", "/admin/offline-alarm/test"), "The test is on its way through the introducer."));
+    const pause = button("Pause", "secondary", () => (shown.paused_until ? endPause() : pauseDialog()));
+    const row = el("div", "row");
+    row.append(test, pause);
+    const past = el("div");
+    group.append(
+      el("p", "settings-help", "When the power, the internet or the server fails, the introducer tells the phones of all admins. They need the newest Viewer app with alerts turned on."),
+      stateText, phones, waitRow, row, past,
+    );
+    let shown = {};
+
+    const show = (offline) => {
+      shown = offline;
+      const text = {
+        "not connected": "Not watching right now, because the outside connection is down.",
+        "old introducer": "Your introducer is too old for this. Run the setup again.",
+        "no phones": "Not watching yet, because no phone can get the alarm.",
+        paused: offline.paused_until ? `Paused until ${timeText(offline.paused_until)} by ${offline.paused_by}.` : "",
+        starting: "Starting…",
+        failed: "Not watching, because the introducer accepted no alarm. Turn alerts off and on again on the phone.",
+        watching: `Watching your home for ${offline.watched} ${offline.watched === 1 ? "phone" : "phones"}.`,
+      }[offline.state];
+      // Only a change is read aloud
+      if (stateText.textContent !== text) stateText.textContent = text;
+      phones.textContent = "";
+      for (const phone of offline.phones) phones.append(el("p", "settings-help", `${phone.name} (${phone.username}): ${offlineTestText(phone)}`));
+      for (const phone of offline.other_phones) phones.append(el("p", "settings-help", `${phone.name} (${phone.username}): Open the newest Viewer app there once.`));
+      if (document.activeElement !== wait) wait.value = String(offline.wait_minutes);
+      test.disabled = !offline.phones.length || ["not connected", "old introducer"].includes(offline.state);
+      pause.disabled = ["not connected", "old introducer"].includes(offline.state);
+      pause.textContent = offline.paused_until ? "End the pause" : "Pause";
+      past.textContent = "";
+      if (offline.silences.length) past.append(el("h4", "", "When your home was silent"));
+      for (const silence of offline.silences) {
+        const alarm = silence.confirmed ? "A phone showed the alarm." : silence.sent ? "The alarm went out, but no phone confirmed it." : "No alarm went out.";
+        past.append(el("p", "settings-help", `${timeText(silence.since)} to ${timeText(silence.until)}. ${silence.cause} ${alarm}`));
+      }
+    };
+    const change = async (send, words) => {
+      try {
+        show(await send());
+        say(words, true);
+      } catch (error) {
+        wait.value = String(shown.wait_minutes);
+        say(error.message);
+      }
+    };
+    const endPause = () => change(() => apiWithCheck("POST", "/admin/offline-alarm/pause", { hours: 0 }), "The offline alarm is watching again.");
+    const pauseDialog = () => {
+      const hours = el("select");
+      for (const [value, label] of [[1, "1 hour"], [4, "4 hours"], [12, "12 hours"], [24, "24 hours"]]) hours.append(option(value, label));
+      const body = el("div", "settings-dialog-body");
+      body.append(
+        el("p", "settings-help", "Until the pause ends, nobody is told when your home goes silent. All admins hear about the pause. If your home is still silent when it ends, the alarm goes out then."),
+        field("Pause for", hours),
+      );
+      settingsDialog({
+        title: "Pause the offline alarm?",
+        body,
+        actions: [
+          { label: "Cancel", className: "secondary", action: (dialog) => dialog.close() },
+          {
+            label: "Pause",
+            className: "primary",
+            action: async (dialog) => {
+              show(await apiWithCheck("POST", "/admin/offline-alarm/pause", { hours: Number(hours.value) }));
+              dialog.close();
+              say("The offline alarm is paused.", true);
+            },
+          },
+        ],
+      });
+    };
+    return { group, show };
+  }
+
+  function offlineTestText(phone) {
+    if (phone.test?.confirmed_at) return `Your test arrived at ${timeText(phone.test.confirmed_at)}.`;
+    if (phone.test?.result === "accepted") return "Google has taken your test. Waiting for the phone…";
+    if (phone.test?.result) return "Your test could not be sent. Try again later.";
+    if (phone.test) return "Your test is on its way…";
+    if (phone.missed) return "The last daily test was not confirmed.";
+    return phone.confirmed_at ? `Last test arrived ${timeText(phone.confirmed_at)}.` : "Not tested yet.";
   }
 
   function outsideSetupDialog() {

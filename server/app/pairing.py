@@ -74,7 +74,12 @@ CREATE TABLE IF NOT EXISTS paired_devices (
     push_tested_at REAL,
     push_warned_at REAL,
     -- The time in milliseconds that the phone signed when it turned alerts on or off
-    push_reported_at INTEGER
+    push_reported_at INTEGER,
+    -- For the offline alarm, see offline_alarm.py: whether the app understands it, and its own daily test
+    alarm_app INTEGER,
+    alarm_tested_at REAL,
+    alarm_confirmed_at REAL,
+    alarm_warned_at REAL
 );
 """
 

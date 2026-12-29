@@ -42,6 +42,11 @@ class HomeStore(context: Context) {
         get() = values.getBoolean("offered_alerts", false)
         set(done) = values.edit().putBoolean("offered_alerts", done).apply()
 
+    /** Whether this phone was asked once if the app may look for home while the phone sleeps */
+    var offeredBackground: Boolean
+        get() = values.getBoolean("offered_background", false)
+        set(done) = values.edit().putBoolean("offered_background", done).apply()
+
     /** The viewer page that the home server signed last */
     var screens: ByteArray?
         get() = if (screensFile.exists()) screensFile.readBytes() else null

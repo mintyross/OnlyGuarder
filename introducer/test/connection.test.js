@@ -18,7 +18,7 @@ async function alive(connection) {
 test("a sign of life is answered with today's use", async (t) => {
   const introducer = await startIntroducer(t, home.publicKey);
   const connection = await connect(introducer, proof(introducer, home.privateKey));
-  assert.deepEqual(await connection.next(), { type: "hello", version: 3 });
+  assert.deepEqual(await connection.next(), { type: "hello", version: 4 });
   const day = new Date().toISOString().slice(0, 10);
   // A connection writes two rows, its own and the next check
   assert.deepEqual(await alive(connection), { day, connections: 1, messages: 1, checks: 0, rows_written: 3 });

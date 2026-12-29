@@ -53,20 +53,32 @@ object Alerts {
 
     // Showing and confirming
 
-    /** Reads a message of the push service. Returns whether home must be told about it. */
-    fun receive(context: Context, message: ByteArray): Boolean {
+    /** Reads a message of the push service. Returns what must still be done over the internet, if anything. */
+    fun receive(context: Context, message: ByteArray): (() -> Unit)? {
         val home = HomeStore(context)
         val store = AlertStore(context)
-        val (alert, keys) = AlertMessages.open(message, store.keys, home.key ?: return false, home.pairedId ?: return false) ?: run {
+        val (alert, keys) = AlertMessages.open(message, store.keys, home.key ?: return null, home.pairedId ?: return null) ?: run {
             Log.w(TAG, "a message that is not from home")
-            return false
+            return null
         }
         // Without permission nobody sees the alert, so home must use its other way
         val isShown = canShow(context)
+        // This one was made hours ago, so it is no sign that home is there
+        if (alert.kind == "silent") {
+            if (isShown) Silence.arrived(context, alert)
+            return { Silence.ask(context, CONFIRM_S) }
+        }
         if (isShown && alert.kind != "test") show(context, alert.id, alert.title, alert.text, alert.sentAt, alert.id)
         store.heard(alert, isShown)
         trying?.let { (tried, arrived) -> if (tried.publicKey == keys.publicKey) arrived.countDown() }
-        return isShown && alert.wantsAnswer
+        val mustConfirm = isShown && alert.wantsAnswer
+        // Home speaks again, so the notification about its silence is out of date
+        val mustCorrect = store.silence != 0L
+        if (!mustConfirm && !mustCorrect) return null
+        return {
+            if (mustConfirm) confirm(context)
+            if (mustCorrect) Silence.ask(context, CONFIRM_S)
+        }
     }
 
     /** Tells home what was shown. What does not get through is told with the next alert or check. */
@@ -91,7 +103,14 @@ object Alerts {
         areNotificationsEnabled() && getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    private fun show(context: Context, tag: String, title: String, text: String, time: Long = System.currentTimeMillis(), alertId: String? = null) {
+    fun isShowing(context: Context, tag: String): Boolean = channel(context).activeNotifications.any { it.tag == tag }
+
+    /** With [isUpdate], a notification that is already there changes without a sound. */
+    fun show(
+        context: Context, tag: String, title: String, text: String, time: Long = System.currentTimeMillis(), alertId: String? = null,
+        isUpdate: Boolean = false,
+    ) {
+        if (tag == alertId) AlertStore(context).keepText(tag, title, text)
         // The number keeps the intents of two notifications apart
         val open = PendingIntent.getActivity(
             context, tag.hashCode(), Intent(context, MainActivity::class.java).putExtra(ALERT_ID, alertId),
@@ -100,6 +119,7 @@ object Alerts {
         val build = {
             Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_alert).setColor(context.getColor(R.color.accent))
                 .setWhen(time).setShowWhen(true).setContentIntent(open).setAutoCancel(true)
+                .setOnlyAlertOnce(isUpdate)
         }
         // On the lock screen, Android shows only the public one if the person has chosen to hide private texts
         val hidden = build().setContentTitle("Alert from your home").build()
@@ -126,7 +146,7 @@ object Alerts {
                 throw problem
             }
         }
-        planDailyCheck(context)
+        planChecks(context)
     }
 
     fun turnOff(context: Context) = synchronized(changes) {
@@ -140,6 +160,7 @@ object Alerts {
     private fun forget(context: Context) {
         AlertStore(context).clear()
         context.getSystemService(JobScheduler::class.java).cancel(DAILY_JOB)
+        Silence.cancel(context)
     }
 
     private fun waitForHome(talk: HomeTalk) {
@@ -147,9 +168,13 @@ object Alerts {
         if (home.optBoolean("silent")) throw AlertProblem(HomeTalk.HOME_MISSING, isPassing = true)
     }
 
+    /** Home learns with every question that this app understands the offline alarm. */
+    private fun askHome(context: Context, talk: HomeTalk): JSONObject =
+        talk.ask("ask", JSONObject().put("alarm", true), "info").also { AlertStore(context).hasToldAboutAlarm = true }
+
     /** Gets a new address from Google, gives it to home, and waits until the first message has arrived there. */
     private fun renew(context: Context, talk: HomeTalk) {
-        val info = talk.ask("ask", JSONObject(), "info")
+        val info = askHome(context, talk)
         if (!info.getBoolean("wanted")) throw AlertProblem("Alerts go only to admins. This phone is paired with another account.")
         val store = AlertStore(context)
         repeat(2) {
@@ -185,7 +210,7 @@ object Alerts {
         return token ?: throw AlertProblem("Google Play services gave this phone no address for alerts ($error).")
     }
 
-    private fun <T> talk(context: Context, block: (HomeTalk) -> T): T {
+    fun <T> talk(context: Context, block: (HomeTalk) -> T): T {
         val home = HomeStore(context)
         val key = home.pairedKey?.let(PhoneKey::load)
         val serverKey = home.key
@@ -206,12 +231,12 @@ object Alerts {
     /** When the app is opened: tells home what is still missing, and gets a new address if home lost the old one. */
     fun checkNow(context: Context) = synchronized(changes) {
         if (!AlertStore(context).isOn) return@synchronized
-        planDailyCheck(context)
+        planChecks(context)
         talk(context) { talk ->
             try {
                 waitForHome(talk)
                 confirmIn(context, talk, 0)
-                val info = talk.ask("ask", JSONObject(), "info")
+                val info = askHome(context, talk)
                 if (!info.getBoolean("wanted")) {
                     forget(context)
                     throw AlertProblem("Alerts are off on this phone, because they go only to admins.")
@@ -225,7 +250,8 @@ object Alerts {
         }
     }
 
-    private fun planDailyCheck(context: Context) {
+    private fun planChecks(context: Context) {
+        Silence.plan(context)
         val jobs = context.getSystemService(JobScheduler::class.java)
         if (jobs.getPendingJob(DAILY_JOB) != null) return
         jobs.schedule(
@@ -235,11 +261,13 @@ object Alerts {
     }
 
     /** Once a day, also while the app is closed. The phone itself finds out why nothing has arrived. */
-    fun dailyCheck(context: Context) = synchronized(changes) {
+    fun dailyCheck(context: Context, isRemoved: Boolean = false) = synchronized(changes) {
         val store = AlertStore(context)
         if (!store.isOn) return@synchronized
+        // After an update of the app this may be the first thing that runs
+        planChecks(context)
         val isLate = System.currentTimeMillis() - store.heardAt > SILENT_AFTER_MS
-        if (!isLate && store.unconfirmed.isEmpty()) return@synchronized
+        if (!isRemoved && !isLate && store.unconfirmed.isEmpty() && store.hasToldAboutAlarm) return@synchronized
         try {
             talk(context) { talk ->
                 // Without internet, the next check tries again
@@ -249,7 +277,7 @@ object Alerts {
                     return@talk
                 }
                 confirmIn(context, talk, 0)
-                if (isLate) renew(context, talk)
+                if (isLate) renew(context, talk) else if (!store.hasToldAboutAlarm) askHome(context, talk)
             }
         } catch (problem: AlertProblem) {
             when {
@@ -284,7 +312,7 @@ class AlertReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         val awake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OnlyGuarder:alert")
         awake.acquire(AWAKE_MS)
-        val isWanted = runCatching { Alerts.receive(app, message) }.onFailure { Log.w("ViewerAlerts", "an alert was not shown", it) }.getOrDefault(false)
+        val stillToDo = runCatching { Alerts.receive(app, message) }.onFailure { Log.w("ViewerAlerts", "an alert was not shown", it) }.getOrNull()
         val pending = goAsync()
         val isFinished = AtomicBoolean()
         val finish = {
@@ -299,7 +327,7 @@ class AlertReceiver : BroadcastReceiver() {
         GoogleMessaging.confirm(app, intent.extras ?: Bundle()) { left.countDown() }
         thread(name = "alert") {
             try {
-                if (isWanted) Alerts.confirm(app)
+                stillToDo?.invoke()
             } catch (error: Exception) {
                 Log.w("ViewerAlerts", "home was not told: ${error.message}")
             }

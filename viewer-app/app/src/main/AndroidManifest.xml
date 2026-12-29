@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
+    <!-- Lets the app look for a silent home while the phone sleeps. The person decides it -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <queries>
         <package android:name="com.google.android.gms" />
     </queries>
@@ -56,6 +58,14 @@
 
         <service
             android:name=".AlertJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+
+        <receiver
+            android:name=".SilenceReceiver"
+            android:exported="false" />
+        <service
+            android:name=".SilenceJob"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
 

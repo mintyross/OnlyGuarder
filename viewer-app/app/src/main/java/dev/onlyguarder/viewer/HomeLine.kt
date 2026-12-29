@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * The only connection of the app to the introducer. The open app, alerts and the daily check share it, because the
+ * The only connection of the app to the introducer. The open app, alerts and the checks share it, because the
  * introducer closes a connection when the same phone makes another one.
  */
 object HomeLine {
@@ -72,6 +72,9 @@ object HomeLine {
     }
 
     fun send(data: String): Boolean = synchronized(this) { connection }?.send(data) ?: false
+
+    /** Says something to the introducer itself. */
+    fun tell(message: JSONObject): Boolean = synchronized(this) { connection }?.tellIntroducer(message) ?: false
 
     private fun begin(store: HomeStore) {
         val next = HomeConnection(

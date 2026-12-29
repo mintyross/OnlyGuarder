@@ -13,6 +13,20 @@ class AlertStore(context: Context) {
     /** When the last message from home arrived, in milliseconds */
     val heardAt: Long get() = values.getLong("heard_at", 0)
 
+    /** The silence of home that this phone has shown last, see [Silence.next] */
+    var silence: Long
+        get() = values.getLong("silence", 0)
+        set(since) {
+            values.edit().putLong("silence", since).commit()
+        }
+
+    /** Whether home knows that this app understands the offline alarm */
+    var hasToldAboutAlarm: Boolean
+        get() = values.getBoolean("told_about_alarm", false)
+        set(done) {
+            values.edit().putBoolean("told_about_alarm", done).commit()
+        }
+
     /** The newest keys first. The ones before them stay until the new address has worked. */
     val keys: List<PushKeys>
         get() = JSONArray(values.getString("keys", "[]")).let { list -> (0 until list.length()).map { PushKeys.ofJson(list.getJSONObject(it)) } }
@@ -40,11 +54,13 @@ class AlertStore(context: Context) {
     fun heard(alert: Alert, isShown: Boolean) = synchronized(LOCK) {
         val change = values.edit().putLong("heard_at", System.currentTimeMillis())
         if (isShown && alert.wantsAnswer) change.putString("unconfirmed", JSONArray((unconfirmed - alert.id + alert.id).takeLast(20)).toString())
-        if (isShown && alert.title.isNotEmpty()) {
-            val text = JSONObject().put("id", alert.id).put("title", alert.title).put("text", alert.text)
-            change.putString("shown", JSONArray((listOf(text) + shown().filter { it.getString("id") != alert.id }).take(20)).toString())
-        }
         change.commit()
+        if (isShown && alert.title.isNotEmpty()) keepText(alert.id, alert.title, alert.text)
+    }
+
+    fun keepText(id: String, title: String, text: String) = synchronized(LOCK) {
+        val kept = JSONObject().put("id", id).put("title", title).put("text", text)
+        values.edit().putString("shown", JSONArray((listOf(kept) + shown().filter { it.getString("id") != id }).take(20)).toString()).commit()
     }
 
     fun confirmed(ids: List<String>) = synchronized(LOCK) {

@@ -38,6 +38,9 @@ ANSWER_WAIT_S = 20
 OPEN_WAIT_S = 15
 # The pauses between failed tries. A connection that lasted long enough starts again with the first one
 PAUSES_S = (5, 10, 20, 40, 80, 160, 300)
+# In the first minutes of a break the pauses stay below this, because the offline alarm goes out after three minutes
+QUICK_RETURN_S = 5 * 60
+LONGEST_QUICK_PAUSE_S = 20
 # A try that does not reach Cloudflare uses nothing of the daily allowance, so home is back soon after its internet
 LONGEST_OFFLINE_PAUSE_S = 30
 STABLE_S = 60
@@ -51,6 +54,8 @@ CLOSED_REPLACED = 4000
 DEVICES_VERSION = 2
 # The first version that passes on what paired devices and this server say to each other
 MESSAGES_VERSION = 3
+# The first version with the offline alarm
+ALARM_VERSION = 4
 MAX_MESSAGE_BYTES = 64 * 1024
 # Cloudflare refuses the standard names of some programs
 USER_AGENT = "OnlyGuarder"
@@ -225,6 +230,10 @@ class OutsideConnection:
         """Whether paired devices can answer at the moment."""
         return self.connection is not None and self.version >= MESSAGES_VERSION
 
+    def has_alarm(self) -> Optional[bool]:
+        """Whether the connected introducer knows the offline alarm, or None without a connection."""
+        return None if self.connection is None else self.version >= ALARM_VERSION
+
     def send(self, message: dict) -> bool:
         """Can be called from every thread. Returns whether the message was sent, not whether it arrived."""
         connection = self.connection
@@ -294,6 +303,8 @@ class OutsideConnection:
             else:
                 # The other server would be pushed out again at once, and then push back
                 pause = PAUSES_S[-1] if was_replaced(failure) else PAUSES_S[min(failures, len(PAUSES_S) - 1)]
+                if now - down_since < QUICK_RETURN_S and not was_replaced(failure):
+                    pause = min(pause, LONGEST_QUICK_PAUSE_S)
                 failures += 1
                 offline_tries = 0
             self.wait_after_failure(pause, down_since)
