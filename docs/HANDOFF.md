@@ -1,3 +1,19 @@
+## 2026-12-29, phone browsers closed, quicker return after an internet break (this commit, after 72e4538)
+
+Done, viewer: a phone browser shows only where to get the Viewer app and which address to type there. It sends no request to the server. iPhones read that there is no app for them. Computers and the app are unchanged. `docs/SETUP.md` says the same. **Step 3 of Stage 3 is built.**
+Done, server (`outside.py`): while no try reaches Cloudflare, the server tries again after 30 seconds at most, before it was five minutes. Refusals by Cloudflare or the introducer keep the long pauses, because each of those tries uses the daily allowance.
+Decided by the owner (2026-12-29): everybody who watches on a phone has the Viewer app, so phone browsers are closed.
+Verified: 46 tests of the connection and the app proof. In the desktop app's browser: a computer gets the login, a phone gets the notice also with an old link. The real app on an emulator (Android 17) passed all 30 checks of `run.mjs viewer` with the new page.
+Not verified: real phone browsers, a real iPhone (tried only with its name), and the shorter pauses with a pulled cable.
+Found: the page goes by the name that the browser gives. *Desktop site* on a phone, and most iPads, still get the viewer. This is guidance and no protection, which the login gives.
+Found: the setup page `/admin` still opens in phone browsers. It shows no footage.
+Pending, owner: press Update on the server.
+Pending, other: `README.md` still says that the viewer opens on any device with a browser, and a change there needs the owner's confirmation. The update to Viewer 0.2.2 on a phone and the open points of the two entries below.
+Next step: plan step 4 of Stage 3, Web Push alerts with confirmation and backup, with the owner before building.
+Open question: may the README say that phones need the app?
+
+---
+
 ## 2026-12-29, Viewer 0.2.1 and 0.2.2, trial of pairing passed, new way of working (this commit, after 25efe97)
 
 Done, Viewer app: 0.2.1 (5f2a44d) keeps an old connection away from the next one. 0.2.2 (25efe97) asks at once when an update is tapped, shows progress and names every refusal. Both are published with their APK; `v0.1.10` is still the latest release.

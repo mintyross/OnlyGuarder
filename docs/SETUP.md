@@ -24,7 +24,7 @@ This guide is for someone who has never set up a server or an Android app. Follo
 | 🖥️ | **A server computer** | Tested on a Dell Inspiron 3537 with Debian stable. It stays on, so keep it plugged in and use a good power source. |
 | 📱 | **One Android phone per camera** | Android 7.0 or newer. Tested on a Samsung Galaxy J5 (2017) with LineageOS 7.1.2. Tests on a Poco M4 Pro 4G are in progress. |
 | 📶 | **Your Wi-Fi router** | Phones and server must be on the same home network. |
-| 💻 | **Any device with a browser** | For first-time setup and the viewer. |
+| 💻 | **A computer with a browser** | For first-time setup and the viewer. Android phones show the viewer in an app of their own (part 5). |
 | ⌨️ | **A keyboard and a screen** | For the server computer during installation. You can unplug them afterwards. |
 
 ### What you need to know
@@ -106,7 +106,7 @@ The code is the last word on the line.
 
 ### 1.5 Set the admin password
 
-1. On another device on your network, open the admin address from the installer, for example `http://192.168.1.50:8000/admin`.
+1. On a computer on your network, open the admin address from the installer, for example `http://192.168.1.50:8000/admin`.
 2. You should see the heading **OnlyGuarder admin** and the sentence *Create the admin account.*
 3. Type the **setup code** into **Setup code**.
 4. Choose a password of at least 8 characters and type it twice.
@@ -159,7 +159,7 @@ Tailscale lets you open the viewer from outside your home, without opening anyth
    tailscale ip -4
    ```
 
-5. On the watching device, open `http://<tailscale address>:8000/`. The viewer should load as it does at home.
+5. On a watching computer, open `http://<tailscale address>:8000/`. The viewer should load as it does at home. On a phone, type `<tailscale address>:8000` in the Viewer app as the second address of your home.
 
 > [!NOTE]
 > The Tailscale address works only while both devices are online and signed in to the same account.
@@ -292,7 +292,7 @@ The label and the room are stamped on every live picture and shown as subtitles 
 
 ## ✅ Part 4: Test it
 
-1. Open the viewer on any device on your network: `http://192.168.1.50:8000/`.
+1. Open the viewer on a computer on your network: `http://192.168.1.50:8000/`. On an Android phone, use the Viewer app (part 5).
 2. You should see the **Cameras** page, with a heading for each room and a tile for each camera.
 3. Walk in front of a camera.
 4. Give it a few seconds, then click the camera's tile. Its page shows the live picture, with **Motion events** and **Footage** below it.
@@ -312,6 +312,8 @@ The label and the room are stamped on every live picture and shown as subtitles 
 ### 5.1 Install the Viewer app
 
 The **OnlyGuarder Viewer** shows everything that the website shows, on Android 8 or newer. It is a different app from the Guard, and both can be on the same phone.
+
+**On phones, the viewer opens only in this app.** A phone's browser shows just where to get it. There is no app for iPhones, so use a computer instead.
 
 1. On the phone, open the [releases](https://github.com/mintyross/OnlyGuarder/releases) and take `OnlyGuarder-Viewer.apk` from the newest release named *OnlyGuarder Viewer*.
 2. Open the file and allow the installation.
@@ -376,7 +378,7 @@ For the phones, install the newest APK over the old one. Your pairing stays in p
 <details>
 <summary><b>The phone says "Server unreachable"</b></summary>
 
-- The server must be on and reachable from the phone's network. Test by opening the viewer address in the phone's browser.
+- The server must be on and reachable from the phone's network. Test by opening the viewer address in the phone's browser. If you see *Use the app on this phone*, the phone reaches the server.
 - If the phone says "Server refused the change (HTTP …)", the server is older than the app. Run the install script again on the server, as described in *Updating later*.
 
 </details>

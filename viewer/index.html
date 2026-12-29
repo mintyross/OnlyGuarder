@@ -519,6 +519,7 @@ const SESSION_PROMPT_MS = 30 * 60 * 1000;   // the extend prompt appears in the 
 const SENSITIVITY_LABELS = { low: "Low", medium: "Medium", high: "High", maximum: "Maximum" };
 const RESOLUTION_LABELS = { "": "Keep the current size", SD: "480p", HD: "720p", FULL_HD: "1080p" };
 const PRE_ROLL_S = 2;
+const APP_RELEASES = "https://github.com/mintyross/OnlyGuarder/releases?q=%22OnlyGuarder+Viewer%22";
 
 const $ = (id) => document.getElementById(id);
 const view = $("view");
@@ -2836,7 +2837,6 @@ async function pairDeviceDialog(reload, user = null) {
   const showCode = () => {
     const body = el("div", "settings-dialog-body");
     const app = window.OnlyGuarderApp;
-    const phoneBrowser = !app && /Android|iPhone|iPad|Mobile/.test(navigator.userAgent);
     body.append(
       el("p", "settings-help", app ? "Pair the phone you are holding:" : "Scan this with the OnlyGuarder Viewer app, under App settings:"),
     );
@@ -2848,7 +2848,7 @@ async function pairDeviceDialog(reload, user = null) {
       body.append(el("p", "settings-help", "Or scan this with the app on another phone, under App settings:"));
     }
     body.append(qrPicture(code.link, "QR code for the new device"));
-    if (!app && !phoneBrowser) {
+    if (!app) {
       const link = el("a", "btn btn-secondary", "Pair this computer");
       link.href = code.link;
       link.target = "_blank";
@@ -5822,13 +5822,39 @@ async function start() {
   }
 }
 
-start();
-setInterval(() => { if (me) loadLayout(); }, LAYOUT_POLL_MS);
-setInterval(() => { if (me) refreshSnapshots(); }, SNAPSHOT_POLL_MS);
-setInterval(updateSessionText, SESSION_TICK_MS);
-dashboardTimer = setInterval(() => {
-  if (me && dashboardRefresh && route().name === "dashboard") dashboardRefresh().catch(() => {});
-}, DASHBOARD_POLL_MS);
+// Phones use the app, which shows this same page. This only guides people: the login protects the footage
+function showPhoneBrowser() {
+  const box = el("section", "login panel");
+  if (/Android/.test(navigator.userAgent)) {
+    const link = el("a", "btn btn-primary login-help", "Get the app");
+    link.href = APP_RELEASES;
+    box.append(
+      el("h2", "", "Use the app on this phone"),
+      el("p", "", "On phones, OnlyGuarder opens only in the OnlyGuarder Viewer app."),
+      el("p", "muted", "Install OnlyGuarder-Viewer.apk from the newest version, open the app and type this address:"),
+      el("code", "login-command", location.host),
+      link,
+    );
+  } else {
+    box.append(
+      el("h2", "", "Use a computer or an Android phone"),
+      el("p", "", "On phones, OnlyGuarder opens only in its own app, and there is no app for this phone."),
+    );
+  }
+  view.replaceChildren(box);
+}
+
+if (!window.OnlyGuarderApp && /Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) {
+  showPhoneBrowser();
+} else {
+  start();
+  setInterval(() => { if (me) loadLayout(); }, LAYOUT_POLL_MS);
+  setInterval(() => { if (me) refreshSnapshots(); }, SNAPSHOT_POLL_MS);
+  setInterval(updateSessionText, SESSION_TICK_MS);
+  dashboardTimer = setInterval(() => {
+    if (me && dashboardRefresh && route().name === "dashboard") dashboardRefresh().catch(() => {});
+  }, DASHBOARD_POLL_MS);
+}
 </script>
 </body>
 </html>
