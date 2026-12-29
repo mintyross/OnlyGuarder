@@ -235,9 +235,9 @@ def test_a_device_is_paired_connects_and_is_removed(start, quick, run_introducer
     state = lambda: client.get(f"/admin/pairings/{code['id']}").json()["state"]
 
     device = NewDevice(code["link"])
-    with connect(f"ws://{address}/device?pairing={device.shared.number}") as pairing_line:
-        pairing_line.send(json.dumps({"type": "pairing", "data": device.request()}))
-        assert device.read("waiting", json.loads(pairing_line.recv(10))["data"], setup["public_key"]) == {"key": setup["public_key"]}
+    pairing_line, waiting = ask_with_code(address, device)
+    with pairing_line:
+        assert device.read("waiting", waiting["data"], setup["public_key"]) == {"key": setup["public_key"]}
         eventually(lambda: state() == "asked")
         # Somebody else with the same code
         with connect(f"ws://{address}/device?pairing={device.shared.number}") as late:
@@ -270,15 +270,35 @@ def test_a_device_is_paired_connects_and_is_removed(start, quick, run_introducer
         assert json.loads(line.recv(10)) == {"type": "refused", "error": "unknown"}
 
 
-def pair(client, address, setup):
+def ask_with_code(address, device):
+    """
+    Home does not wait until the introducer has heard of a new code. A person needs seconds to scan it, but this
+    device can be there earlier than the code.
+    """
+    from websockets.exceptions import ConnectionClosed
     from websockets.sync.client import connect
 
+    ends = time.monotonic() + 15
+    while time.monotonic() < ends:
+        line = connect(f"ws://{address}/device?pairing={device.shared.number}")
+        try:
+            line.send(json.dumps({"type": "pairing", "data": device.request()}))
+        except ConnectionClosed:
+            pass
+        answer = json.loads(line.recv(10))
+        if answer != {"type": "refused", "error": "code unknown"}:
+            return line, answer
+        line.close()
+        time.sleep(0.05)
+    pytest.fail("the introducer never heard of the code")
+
+
+def pair(client, address, setup):
     eventually(lambda: client.post("/admin/pairings").status_code == 200)
     code = client.post("/admin/pairings").json()
     device = NewDevice(code["link"])
-    with connect(f"ws://{address}/device?pairing={device.shared.number}") as line:
-        line.send(json.dumps({"type": "pairing", "data": device.request()}))
-        line.recv(10)
+    line, _ = ask_with_code(address, device)
+    with line:
         eventually(lambda: client.get(f"/admin/pairings/{code['id']}").json()["state"] == "asked")
         client.post(f"/admin/pairings/{code['id']}/add")
         return device, device.read("result", json.loads(line.recv(10))["data"], setup["public_key"])["id"]

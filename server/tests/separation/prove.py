@@ -45,20 +45,27 @@ def check(name, good, reason=""):
     if good:
         passed += 1
     else:
-        failures.append(name)
-        # GitHub shows only ten of them for each step
-        note("error", name, str(reason) or "it did not hold")
+        failures.append(f"{name}  ({str(reason)[-700:]})" if reason else name)
+
+
+def finish(summary=""):
+    # One message for all, because GitHub shows only ten for each step
+    title = f"Separation with {run('systemctl', '--version').stdout.splitlines()[0]}"
+    if failures:
+        note("error", title, "\n".join(failures))
+    note("notice", title, f"{passed} checks held, {len(failures)} failed.{summary}")
+    sys.exit(1 if failures else 0)
 
 
 def run(*words, **options):
-    return subprocess.run([str(word) for word in words], capture_output=True, text=True, **options)
+    return subprocess.run([str(word) for word in words], capture_output=True, text=True, timeout=400, **options)
 
 
 def must(*words, **options):
     done = run(*words, **options)
     if done.returncode != 0:
-        note("error", f"could not run {words[0]}", (done.stdout + done.stderr)[-1500:])
-        sys.exit(1)
+        check(f"could run {' '.join(str(word) for word in words)[:80]}", False, done.stdout + done.stderr)
+        finish()
     return done.stdout.strip()
 
 
@@ -97,8 +104,18 @@ def wait_until(ready, seconds):
     return False
 
 
-def is_over():
-    return shown(UNIT, "ActiveState") in ("inactive", "failed")
+def wait_for_end(seconds):
+    """The service is started without waiting, so only a longer rest means that it has ended."""
+    ends, rests_since = time.monotonic() + seconds, None
+    while time.monotonic() < ends:
+        if shown(UNIT, "ActiveState") not in ("inactive", "failed"):
+            rests_since = None
+        elif rests_since is None:
+            rests_since = time.monotonic()
+        elif time.monotonic() - rests_since > 2:
+            return True
+        time.sleep(0.3)
+    return False
 
 
 def leftovers(run_id):
@@ -126,14 +143,15 @@ def service(mode, seconds=60, during=None):
     check(f"{mode}: the server can start the service", done.returncode == 0, done.stderr)
     if during:
         during(run_id)
-    ended = wait_until(lambda: any(e["kind"] == "logout" for e in said(run_id)) and is_over(), seconds)
+    ended = wait_for_end(seconds)
     found = said(run_id)
-    if not ended:
-        log = run("journalctl", "-u", UNIT, "--no-pager", "-n", "40").stdout
-        check(f"{mode}: the service ends", False, log[-3000:])
     logout = [entry for entry in found if entry["kind"] == "logout"]
-    check(f"{mode}: the logout runs once and still has the login and the tools",
-          len(logout) == 1 and logout[0]["login"] and logout[0]["tools"], logout)
+    if not ended or not logout:
+        # Everything after this would only fail for the same reason
+        log = run("journalctl", "-u", UNIT, "--no-pager", "-o", "cat", "-n", "12").stdout
+        check(f"{mode}: the service runs and ends with the logout", False, log)
+        finish()
+    check(f"{mode}: the logout runs once and still has the tools", len(logout) == 1 and logout[0]["tools"], logout)
     left = leftovers(run_id)
     check(f"{mode}: nothing is left", not left, left)
     check(f"{mode}: the server kept running", shown("onlyguarder.service", "MainPID") == server)
@@ -187,7 +205,7 @@ program.chmod(0o644)
 done = register()
 check("the service is registered", done.returncode == 0 and UNIT_FILE.exists() and RULE.exists(), done.stdout + done.stderr)
 if not UNIT_FILE.exists():
-    sys.exit(1)
+    finish()
 check("it can be registered again", register().returncode == 0)
 check("it ends after 20 minutes", shown(UNIT, "RuntimeMaxUSec") == "20min", shown(UNIT, "RuntimeMaxUSec"))
 check("it does not start with the system", run("systemctl", "is-enabled", UNIT).stdout.strip() == "static")
@@ -269,8 +287,4 @@ if (NODE / "bin" / "node").exists():
 else:
     check("Node.js is there for the real tool", False, f"{NODE} is missing")
 
-summary = f"{passed} checks held, {len(failures)} failed."
-if use:
-    summary += f" The real tool used {use.get('memory_mb')} MB of memory and {use.get('disk_mb')} MB of disk."
-note("notice", f"Separation with {must('systemctl', '--version').splitlines()[0]}", summary)
-sys.exit(1 if failures else 0)
+finish(f" The real tool used {use.get('memory_mb')} MB of memory and {use.get('disk_mb')} MB of disk." if use else "")

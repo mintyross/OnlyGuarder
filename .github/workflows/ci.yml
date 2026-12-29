@@ -64,24 +64,34 @@ jobs:
   # installer and systemd that they cannot reach the footage, here and on the Debian of a home server
   separation:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: sudo cp -rL "$(dirname "$(dirname "$(command -v node)")")" /opt/node-for-the-proof
-      - run: docker build -t home server/tests/separation
-      - name: Prove it on Debian
+      - run: sudo cp -a "$(dirname "$(dirname "$(command -v node)")")" /opt/node-for-the-proof
+      - name: Prove it on Ubuntu
+        if: matrix.system == 'ubuntu'
+        run: sudo ONLYGUARDER_THROWAWAY_MACHINE=yes python3 -u server/tests/separation/prove.py
+      - name: Start Debian
+        if: matrix.system == 'debian'
         run: |
+          docker build -t home server/tests/separation
           docker run -d --name home --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v /opt/node-for-the-proof:/opt/node-for-the-proof:ro home
           docker cp . home:/root/clone
           docker exec home chown -R root:root /root/clone
           docker exec home bash -c 'for i in $(seq 60); do systemctl is-system-running 2>&1 | grep -qE "running|degraded" && exit; sleep 1; done; exit 1'
-          docker exec -e ONLYGUARDER_THROWAWAY_MACHINE=yes home python3 -u /root/clone/server/tests/separation/prove.py
-      - name: Prove it on Ubuntu
-        if: always()
-        run: sudo ONLYGUARDER_THROWAWAY_MACHINE=yes python3 -u server/tests/separation/prove.py
+          # As on a real computer. In a container, systemd leaves this out, and a service does not get its credentials
+          docker exec home mount --make-rshared /
+      - name: Prove it on Debian
+        if: matrix.system == 'debian'
+        run: docker exec -e ONLYGUARDER_THROWAWAY_MACHINE=yes home python3 -u /root/clone/server/tests/separation/prove.py
 
   guard:
     runs-on: ubuntu-latest

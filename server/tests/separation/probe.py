@@ -226,13 +226,15 @@ def main(action):
         server = int(os.environ["PROOF_SERVER_PID"])
         attempt("outside", "forbidden", forbidden(server))
         return
-    text = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "code").read_text().strip()
-    mode, run, server, uid = text.split(" ")
     login = Path(os.environ["RUNTIME_DIRECTORY"]) / "login"
     if action == "logout":
-        # The real program needs the login and its tools here to end the login at Cloudflare
-        say(run, kind="logout", login=login.is_file(), tools=Path(f"/var/tmp/left-{run}").is_file())
+        # The real program needs the login and its tools here to end the login at Cloudflare. systemd gives the
+        # code only to the program itself and not to this last command
+        left = login.read_text()
+        say(left.removeprefix("left-"), kind="logout", tools=(Path("/var/tmp") / left).is_file())
         return
+    text = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "code").read_text().strip()
+    mode, run, server, uid = text.split(" ")
     os.environ["PROOF_SERVER_UID"] = uid
     login.write_text(f"left-{run}")
     for folder in ("/tmp", "/var/tmp", "/dev/shm"):
