@@ -1,6 +1,6 @@
 # Plan for step 6: the button, the setup guide and the 30-day chart
 
-Status: written on 2026-12-29 against commit `55f41e9`. **Approved by the owner on 2026-12-29 with all five recommendations of section 9. Release 1 (parts A to C) is built and installed. Of release 2, part D is built, and the separation held in CI.** Changed the same day after the owner asked for as few steps as possible. It details step 6 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. It replaces sections 1 to 8 of `INTRODUCER_BUTTON_PLAN.md`, which stays as the record of the trial. Section 2 lists what changed.
+Status: written on 2026-12-29 against commit `55f41e9`. **Approved by the owner on 2026-12-29 with all five recommendations of section 9. Release 1 (parts A to C) is built and installed. Of release 2, part D is on main, and the separation held in CI. Part E is built on the branch `part-e-service-program`.** Changed the same day after the owner asked for as few steps as possible. It details step 6 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`, section 10. It replaces sections 1 to 8 of `INTRODUCER_BUTTON_PLAN.md`, which stays as the record of the trial. Section 2 lists what changed.
 
 ## The plan in short
 
@@ -218,7 +218,7 @@ Whoever controls the Cloudflare account can still do what `PAIRING_AND_OFFLINE_A
 
 The trial of 2026-12-28 ran as a normal user from a temporary folder. In CI, the real tools were installed and built the introducer inside the separate service, and private addresses were blocked. A login and an upload from there, and the block on the real network at home, have not been tried. The page for the name of a new Cloudflare account cannot be tried with the present account, which already has one. What Cloudflare's approval page lists was not written down in the trial, so part G records it.
 
-How Wrangler behaves without a terminal was read in the code of version 4.177.0 and not tried. The facts about systemd come from the manual of version 257 on the home server.
+How Wrangler behaves without a terminal was read in the code of version 4.177.0. The login code was tried without approving it: eight letters and digits, at `https://dash.cloudflare.com/oauth2/device/verify`. The questions for an account and for a name were not tried, and neither were an approval, an upload and a logout with a real login. The facts about systemd come from the manual of version 257 on the home server.
 
 ## Summary
 

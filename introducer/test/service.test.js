@@ -183,8 +183,10 @@ test("a logout is tried again, and an unconfirmed one is told", async (t) => {
 
 test("without the server the setup ends, and the login too", async (t) => {
   for (const how of ["away", "refused"]) {
-    const all = await start(t, { refuses: { "/outside/progress": how } });
+    // Both, because a quick computer can reach the last request before the server counts as away
+    const all = await start(t, { refuses: { "/outside/progress": how, "/outside/finish": how } });
     await all.service().run();
+    assert.deepEqual(all.finished, []);
     assert.equal(JSON.parse(readFileSync(join(all.folder, "outcome.json"))).reason, "server");
     assert.equal(await all.service().logOut(), true);
     assert.equal(all.calls().at(-1).args[0], "logout");

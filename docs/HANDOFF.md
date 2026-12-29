@@ -1,3 +1,18 @@
+## 2026-12-30, part E: the program that sets up the introducer inside the service (this commit, on the branch `part-e-service-program`)
+
+Before: part D went to main as ddb6921, and all CI jobs passed there.
+**The branch must not go to main before part F.** `introducer/service.py` exists on it, so an *Update* would register the service although the viewer has no button.
+Done, program: `introducer/service.py` begins the setup with the one-time code, fetches Node.js 24.24.0 and the packages with their checksums, and hands over to `service.js`. That one logs in with a code, finds the account of the present introducer, uploads and tells the server the address. The logout is always the last command of the service. `steps.js` holds what `setup.js` and `service.js` have in common. `service.js` describes the steps, the answers and the reasons.
+Done, checksum: the upload gives the introducer a checksum of its code, and the introducer reports it with every connection. `outside.py` keeps it in `build`, and `introducer_build.py` makes the same checksum of the server's copy. Nothing compares the two yet.
+Found while building: `wrangler whoami` also asks for the email, which the two permissions may not allow, so `deployments status` is used. Wrangler starts a second process, so a stop must end both. Its logout reports a success without looking at Cloudflare's answer. The login code has eight letters and digits, and the page is `https://dash.cloudflare.com/oauth2/device/verify`.
+Verified: 15 tests in `service.test.js` and 30 in `test_introducer_service.py`. In CI for 9523eaa, 148 checks of the separation held on each system. There the real program ran in the real service with a home that is played. It got a real login code from Cloudflare, was stopped, and left nothing. This asks Cloudflare for one code in each run, which nobody approves.
+Failed in CI for 9523eaa: one test in `service.test.js`, which let the last request through although the server was meant to be away. The program was right, and the test is repaired in this commit.
+Not verified: an approval, an upload and a logout with a real login, and Cloudflare's real answers for several accounts and for a missing `workers.dev` name. They are played with the texts of Wrangler 4.177.0, and a test looks whether the installed version still has these texts. Once, `service.test.js` did not end by itself on Windows. It did not come back in five more full runs, and the cause is not proven.
+For part F: `/outside/progress` gets the ticket of `/outside/begin`, and must still take it after `/outside/finish`, because the logout and the end are told after that. A second `/outside/finish` with the same ticket and address should be accepted, because the answer to the first one can be lost. The setup can end without a word when it has no valid code, so the server must notice the silence.
+Next step: part F of the plan: the page, `/outside/progress`, the way from *Update* to the introducer, the alerts and the change in the Viewer app.
+
+---
+
 ## 2026-12-29, part D: the separate service, and the proof that it cannot reach the footage (this commit, on the branch `part-d-separate-service`)
 
 Before: 195a94a passed CI in all four jobs, and the owner installed it with *Update*. The home server has the updater folder that only root can change.
