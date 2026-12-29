@@ -312,7 +312,7 @@ The label and the room are stamped on every live picture and shown as subtitles 
 3. Walk in front of a camera.
 4. Give it a few seconds, then click the camera's tile. Its page shows the live picture, with **Motion events** and **Footage** below it.
 5. On the same page, the admin can change the sensitivity and the recording size, and pause or resume recording.
-6. Optional: set up **alerts**. The Viewer app gets them once a phone is paired (part 5.3). As a second way, or without the app, open **Settings**, then **Storage and alerts**, and enter an **ntfy topic address**, or a **Telegram chat id** and **bot token**. Walk in front of the camera again and check that the alert arrives.
+6. Optional: set up **alerts**. The Viewer app gets them once a phone is paired (part 5.3). As a second way, or without the app, set up **Telegram** (part 5.5). Walk in front of the camera again and check that the alert arrives.
 
 > [!IMPORTANT]
 > If a camera shows **Waiting for the first picture from this camera**, the phone has not sent its first picture yet. Give it a minute, then check *Trouble?* below.
@@ -368,7 +368,7 @@ The phone must be paired, belong to an **admin**, and have the Google Play servi
 
 Alerts are encrypted for your phone, so Google cannot read them. Google sees that a message is sent, and when.
 
-**The phone confirms every alert it has shown.** When no phone does that within 30 seconds, the alert also goes out through ntfy or Telegram, if one of them is set up, with the line *No phone has confirmed this alert*. **Keep one of them as the second way.**
+**The phone confirms every alert it has shown.** When no phone does that within 30 seconds, the alert also goes out through Telegram, if it is set up (part 5.5), with the line *No phone has confirmed this alert*. **Set it up as the second way.**
 
 **Your home tests every phone each morning at nine**, without a sound or a notification. If a phone has not confirmed anything by 18:00, the admins get a notification that names it. The phone also checks itself: when it has heard nothing from home for a day and a half, it tries to repair the alerts and tells you if that does not work. After **Force stop** in Android's settings, a phone gets no alerts until you open the app again.
 
@@ -385,6 +385,24 @@ It works by itself on every phone from part 5.3, once three things are up to dat
 **Waiting time** sets how long your home must be silent first. Before you switch something off on purpose, use **Pause**. All admins hear about a pause, and it ends by itself.
 
 The alarm is sealed at home in advance, so neither the introducer nor Google can read or change it. It can be used for less than a day after your home went silent. Your home tests this way every morning too, without a sound, and tells the admins when it does not work.
+
+### 5.5 Telegram as the second way (recommended)
+
+Your phone can be off or without internet. Then **Telegram** brings the alert, also to a second phone or a computer. You need Telegram on your phone, and about two minutes. It is easiest in the Viewer app, because you copy a text from Telegram.
+
+1. In the viewer, open **Settings**, **Storage and alerts**, and tap **Set up Telegram**. The page leads you through the rest.
+2. Tap **Open BotFather**, the helper of Telegram for making bots. A *bot* is a small account that sends you the alerts. Send it `/newbot`.
+3. BotFather asks for two names. The first one can be anything. For the second one, the page suggests a name that you can copy.
+4. BotFather answers with a long message that contains a **token**. Copy the whole message, paste it into the page and tap **Next**.
+5. Tap **Open your bot** and press **Start** in Telegram. A first message arrives there, and the page says **Telegram works**.
+
+> [!IMPORTANT]
+> The token is like a password for the bot. Do not show it to anybody else.
+
+**Send a test message** checks it at any time. To use another chat or another bot, tap **Set up again**. Alerts through Telegram are text only, and Telegram can read them.
+
+> [!NOTE]
+> Older versions could also send alerts through ntfy. That has ended. If you used it and have not set up Telegram, all admins get one notification about this.
 
 ---
 

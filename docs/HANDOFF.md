@@ -1,3 +1,20 @@
+## 2026-12-30, ntfy is gone, and Telegram has a guided setup (this commit, after 0a9e1d5)
+
+Before: CI passed for 0a9e1d5 in all six jobs. This is step 7, the last one of `docs/PAIRING_AND_OFFLINE_ALARM_PLAN.md`.
+Decided by the owner (2026-12-30): ntfy is removed, admins without Telegram are warned, the README changes, and the setup of Telegram becomes clear and easy.
+Done, Telegram: `server/app/telegram.py`. The page *Storage and alerts* leads through it: make a bot with BotFather, paste its whole message, press *Start*. The server finds the token in the text and the chat by a code that works once for 15 minutes, so nobody needs a chat number. It saves only after a first message has arrived, and an older bot works until then. New are a test message and *Remove*. A bot that another program uses is refused.
+Done, ntfy: the setting, the sender and its tests are gone. Five minutes after its start, the server deletes a saved address, so that the updater can still go back before. If Telegram is not set up then, all admins get one alert.
+Done, Viewer app: it opens BotFather and the person's own bot in Telegram, and no other address (`Telegram.kt`). An older app shows the address to copy.
+Done, README: alerts, the Viewer app that phones need, and a new picture of the settings. This answers the open question of the entries below.
+Verified on this computer: the server tests of the changed parts, with a Telegram that is played over real HTTP. The Viewer app's unit tests. Every state of the page in a browser, wide and 360 wide.
+Verified on an emulator (Android 17) with `viewer-app/device-test/alerts.py`, with the real Google in between: all 22 checks, two of them new for the links to Telegram.
+Not verified: the real Telegram, with a real bot. A real phone. The server tests on Linux, which CI runs.
+Found, left alone: `temp_script.js` in the main folder is an old copy of the viewer's script and seems to be a leftover.
+Pending, owner: *Update*, then *Set up Telegram*. The phone tests of part F of step 4. The 13 old releases on GitHub.
+Next step: the small experiment with a WebRTC library on the home server, for video from anywhere.
+
+---
+
 ## 2026-12-30, release 2 of step 6 is installed, and part G at home (this commit, after cfa2e99)
 
 Done: part F went to main as cfa2e99. CI passed for it in all six jobs, on the branch and on main. `app-v0.5.0` is published from it, and its APK has the same signature as 0.4.0.

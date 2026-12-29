@@ -27,6 +27,7 @@ interface PageHost {
     fun download(path: String)
     fun openOutside(uri: Uri)
     fun openCloudflare(page: String)
+    fun openTelegram(bot: String, code: String)
     fun openedSetupPage()
     fun openSettings()
     fun pair(link: String)
@@ -160,6 +161,9 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
 
         @JavascriptInterface
         fun openCloudflare(page: String) { post { host.openCloudflare(page) } }
+
+        @JavascriptInterface
+        fun openTelegram(bot: String, code: String) { post { host.openTelegram(bot, code) } }
 
         @JavascriptInterface
         fun copy(text: String) { post { host.copy(text) } }

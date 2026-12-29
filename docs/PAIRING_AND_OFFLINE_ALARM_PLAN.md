@@ -1,6 +1,6 @@
 # Pairing, introducer and offline alarm plan
 
-Written 2026-12-28 against commit `02d16ed`. **Approved by the owner on 2026-12-28, with the five recommendations in section 11, the simpler setup and the risk overview in section 12.** Steps 1 and 2 are built. Step 3 has its own plan, `PAIRING_STEP_3_PLAN.md`, and the places it changed are corrected here.
+Written 2026-12-28 against commit `02d16ed`. **Approved by the owner on 2026-12-28, with the five recommendations in section 11, the simpler setup and the risk overview in section 12.** **All seven steps are built, the last one on 2026-12-30.** Step 3 has its own plan, `PAIRING_STEP_3_PLAN.md`, and the places it changed are corrected here.
 
 Decided by the owner on 2026-12-28: WebRTC with paired devices is the official plan for remote access. Web Push replaces ntfy, including the earlier wish for ntfy in the install script. The existing ntfy setting is removed only after Web Push has proven itself on real devices.
 

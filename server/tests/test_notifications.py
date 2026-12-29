@@ -1,5 +1,6 @@
 import sqlite3
 import time
+from contextlib import closing
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,6 +35,7 @@ def make_client(tmp_path, monkeypatch):
         }
         options.update(kwargs)
         app = create_app(**options)
+        app.state.database = options["data_dir"] / "onlyguarder.sqlite3"
         created.append(app)
         return app
 
@@ -55,10 +57,9 @@ def admin(app):
 
 
 def configure_alerts(client):
-    return client.put(
-        "/admin/settings",
-        json={"telegram_bot_token": "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdef", "telegram_chat_id": "42"},
-    )
+    with closing(sqlite3.connect(client.app.state.database)) as db, db:
+        rows = [("telegram_bot_token", "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdef"), ("telegram_chat_id", "42")]
+        db.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", rows)
 
 
 def camera_messages(client):
@@ -99,8 +100,7 @@ def test_motion_above_alert_score_records_notification_and_pushes(admin, sent):
     assert "Motion: guard-1" in sent[0][2]
 
     result = admin.get("/notifications").json()
-    # The other one says that the alert settings were changed
-    assert result["unread"] == 2
+    assert result["unread"] == 1
     [item] = camera_messages(admin)
     assert item["kind"] == "motion"
     assert item["guard_id"] == "guard-1"

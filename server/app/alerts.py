@@ -1,6 +1,6 @@
 """
 Alerts for the Viewer app. Each one goes to all phones of admins through Google, encrypted for every phone. When
-no phone says within 30 seconds that it has shown the alert, it goes out in the older way, through ntfy or Telegram.
+no phone says within 30 seconds that it has shown the alert, it goes out through Telegram.
 Every morning each phone gets a test that shows nothing, so a phone that no longer gets alerts is noticed.
 
 An alert is JSON, {"body": TEXT, "signature": SIGNATURE}, encrypted as RFC 8291 describes. The body is JSON too:

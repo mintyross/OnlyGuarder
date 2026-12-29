@@ -2,18 +2,15 @@
 import io
 import re
 import sqlite3
-import threading
 import time
 from contextlib import closing
-from email.header import decode_header, make_header
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.main import create_app, ntfy_sender
+from app.main import create_app
 
 ADMIN = "correct-horse-battery"
 VIEWER_PAGE = Path(__file__).parents[2] / "viewer" / "index.html"
@@ -53,7 +50,7 @@ def titles(client):
 
 def settings(client, **changes):
     known = client.get("/admin/settings").json()
-    body = {key: known[key] for key in ("quota_bytes", "ntfy_url", "alert_min_score", "incident_gap_seconds", "telegram_chat_id")}
+    body = {key: known[key] for key in ("quota_bytes", "alert_min_score", "incident_gap_seconds")}
     return {**body, **changes}
 
 
@@ -169,29 +166,15 @@ def test_home_and_away_need_no_check_but_are_recorded(home):
     assert home.pushed == []
 
 
-def test_changed_alerts_are_reported_through_the_old_way_and_also_in_home_mode(home):
+def test_changed_alerts_are_reported_also_in_home_mode(home):
     home.put("/admin/alerts-mode", json={"mode": "home"})
     assert home.put("/admin/settings", json=settings(home, quota_bytes=5 * 10**9)).status_code == 200
     # The storage limit has nothing to do with alerts, so Home mode keeps it quiet
     assert home.pushed == []
-    secret = "https://ntfy.example.net/secret-topic"
-    assert home.put("/admin/settings", json=settings(home, ntfy_url=secret, telegram_chat_id="123")).status_code == 200
+    assert home.put("/admin/settings", json=settings(home, alert_min_score=0.9)).status_code == 200
     [(title, message)] = home.pushed
     assert title == "Settings changed"
-    assert "the push alert address, the Telegram chat" in message and "secret-topic" not in message
-
-
-def test_the_report_leaves_before_the_new_address_is_saved(tmp_path):
-    saved = []
-
-    def notify(title, message):
-        with closing(sqlite3.connect(tmp_path / "onlyguarder.sqlite3")) as db:
-            saved.append(db.execute("SELECT value FROM settings WHERE key = 'ntfy_url'").fetchone())
-
-    client = TestClient(create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False, notify=notify))
-    client.post("/login", json={"username": "admin", "password": ADMIN})
-    assert client.put("/admin/settings", json=settings(client, ntfy_url="https://new.example.net/x")).status_code == 200
-    assert saved == [None]
+    assert "the motion score for alerts" in message
 
 
 def test_another_phone_takes_a_camera_over_only_on_purpose_and_keeps_its_place(home):
@@ -279,29 +262,3 @@ def test_a_viewer_sees_messages_that_many_others_followed(home):
     seen = viewer.get("/notifications?limit=3").json()
     assert [item["title"] for item in seen["items"]] == ["Kitchen moved"] and seen["unread"] == 1
     assert len(home.get("/notifications?limit=3").json()["items"]) == 3
-
-
-def test_ntfy_gets_titles_in_every_script():
-    titles = []
-
-    class Topic(BaseHTTPRequestHandler):
-        def do_POST(self):
-            titles.append(self.headers["Title"])
-            self.rfile.read(int(self.headers["Content-Length"]))
-            self.send_response(200)
-            self.end_headers()
-
-        def log_message(self, *args):
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), Topic)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    names = ["Camera offline: Gate", "Camera offline: Кухня", "Camera offline: Küche", "two\nlines"]
-    try:
-        for name in names:
-            ntfy_sender(f"http://127.0.0.1:{server.server_port}/topic")(name, "text")
-    finally:
-        server.shutdown()
-        server.server_close()
-    assert titles[0] == names[0]
-    assert [str(make_header(decode_header(title))) for title in titles] == names

@@ -251,8 +251,8 @@ def test_setup_cannot_run_twice(tmp_path):
     assert client.post("/admin/setup", json={"setup_code": code, "password": "other-password-1"}).status_code == 409
 
 
-def settings_body(quota_bytes, ntfy_url="", alert_min_score=0.5):
-    return {"quota_bytes": quota_bytes, "ntfy_url": ntfy_url, "alert_min_score": alert_min_score}
+def settings_body(quota_bytes, alert_min_score=0.5):
+    return {"quota_bytes": quota_bytes, "alert_min_score": alert_min_score}
 
 
 @pytest.fixture
@@ -301,18 +301,9 @@ def test_negative_quota_is_rejected(admin_client):
     assert put_settings(admin_client, -1).status_code == 422
 
 
-def test_ntfy_address_must_be_http(admin_client):
-    response = admin_client.put("/admin/settings", json=settings_body(None, ntfy_url="ftp://example.net/x"))
-    assert response.status_code == 422
-
-
 def test_alert_settings_are_saved_and_returned(admin_client):
-    admin_client.put(
-        "/admin/settings",
-        json=settings_body(None, ntfy_url="https://ntfy.example.net/onlyguarder", alert_min_score=0.7),
-    )
+    admin_client.put("/admin/settings", json=settings_body(None, alert_min_score=0.7))
     saved = admin_client.get("/admin/settings").json()
-    assert saved["ntfy_url"] == "https://ntfy.example.net/onlyguarder"
     assert saved["alert_min_score"] == 0.7
 
 
@@ -327,7 +318,7 @@ class RecordingNotifier:
 def notifying_client(tmp_path, notifier, failing=False):
     if failing:
         def notifier(title, message):
-            raise OSError("ntfy is down")
+            raise OSError("the sender is down")
     app = create_app(
         data_dir=tmp_path,
         guard_tokens={"guard-1": TOKEN},

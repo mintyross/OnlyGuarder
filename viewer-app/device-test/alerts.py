@@ -300,6 +300,14 @@ def run(home):
     # The browser can still open a page of its own, and then the start of the app never reports its end
     time.sleep(4)
     open_app()
+    # The same for the setup of Telegram
+    in_page("OnlyGuarderApp.openTelegram('example.net/x_bot', 'ABCD2345')")
+    time.sleep(2)
+    report("the page cannot open another chat address", APP in on_top())
+    in_page("OnlyGuarderApp.openTelegram('BotFather', '')")
+    report("BotFather opens outside the app", bool(until(lambda: APP not in on_top(), 10)) and "dat=https://t.me/" in shell("dumpsys activity activities"))
+    time.sleep(4)
+    open_app()
 
     report("the app is closed", close_app())
     took = home.alert("Closed")

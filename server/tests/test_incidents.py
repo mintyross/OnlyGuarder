@@ -140,7 +140,6 @@ def test_incident_gap_setting_changes_grouping_and_is_admin_only(app, admin):
         "/admin/settings",
         json={
             "quota_bytes": settings["quota_bytes"],
-            "ntfy_url": settings["ntfy_url"],
             "alert_min_score": settings["alert_min_score"],
             "incident_gap_seconds": 60,
         },

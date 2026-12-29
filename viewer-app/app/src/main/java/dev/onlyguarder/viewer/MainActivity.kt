@@ -209,8 +209,12 @@ class MainActivity : Activity(), PageHost {
         }
     }
 
-    override fun openCloudflare(page: String) {
-        val address = Cloudflare.address(page) ?: return
+    override fun openCloudflare(page: String) = openAddress(Cloudflare.address(page))
+
+    override fun openTelegram(bot: String, code: String) = openAddress(Telegram.address(bot, code))
+
+    private fun openAddress(address: String?) {
+        if (address == null) return
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (_: ActivityNotFoundException) {

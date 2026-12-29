@@ -4,7 +4,7 @@
 
 ### Home security from old Android phones and a small server in your home
 
-Each phone watches one place. The server keeps the footage and sends you alerts when something moves. You watch every camera in a web viewer, from any device on your home network.
+Each phone watches one place. The server keeps the footage and sends you alerts when something moves. You watch every camera on your home network: in the browser of a computer, or in the OnlyGuarder Viewer app on an Android phone.
 
 It runs on hardware you own, and the footage stays in your home.
 
@@ -63,7 +63,7 @@ A still picture that refreshes about every two seconds by default, stamped with 
 <td width="50%" valign="top">
 
 ### 🔔 Alerts
-A push through [ntfy](https://ntfy.sh), with Telegram as a fallback. Switch to **Home** to silence pushes while notifications keep arriving in the viewer.
+Encrypted alerts in the Viewer app on the paired phones of all admins. When no phone confirms an alert within 30 seconds, it goes out through Telegram, if you have set that up. Switch to **Home** to silence pushes while notifications keep arriving in the viewer.
 
 ### 👥 Accounts and groups
 Viewer accounts see only the rooms of their groups. Admin accounts see everything.
@@ -94,12 +94,12 @@ flowchart LR
     P1["📱 Guard phone<br/>kitchen"] -->|home Wi-Fi| S
     P2["📱 Guard phone<br/>garage"] -->|home Wi-Fi| S
     P3["📱 Guard phone<br/>hallway"] -->|home Wi-Fi| S
-    S["🖥️ Server (Debian)<br/>footage · events · alerts"] --> V["🌐 Viewer<br/>any browser at home"]
+    S["🖥️ Server (Debian)<br/>footage · events · alerts"] --> V["🌐 Viewer<br/>computer browser or Android app"]
 ```
 
 - **Guard**: the Android app on a phone. It records one place and detects motion.
 - **Server**: a Python program that stores the footage, serves the viewer and sends alerts.
-- **Viewer**: the web page where you watch and, as an admin, set things up.
+- **Viewer**: the page where you watch and, as an admin, set things up. **Phones need the Viewer app for it**, because phone browsers do not open it. There is no app for iPhones.
 
 ---
 
@@ -114,7 +114,7 @@ The full walkthrough, with exact commands and what each screen should show, is i
 | 🖥️ | **A computer that stays on** | Tested on a Dell Inspiron 3537 with Debian stable. It needs enough disk space for the footage you want to keep. |
 | 📱 | **One Android phone per camera** | Android 7.0 or newer. Tested on a Samsung Galaxy J5 (2017) with LineageOS 7.1.2. Tests on a Poco M4 Pro 4G are in progress. Keep each phone plugged in. |
 | 📶 | **A Wi-Fi router** | Phones and server must be on the same home network. |
-| 💻 | **A device with a browser** | For the viewer. |
+| 💻 | **A computer with a browser, or an Android phone with the Viewer app** | For the viewer. The app needs Android 8.0 or newer. |
 
 ### 🗺️ The steps
 
@@ -152,7 +152,7 @@ The full walkthrough, with exact commands and what each screen should show, is i
 - 🏠 **Keep it on your home network.** Plain HTTP is acceptable only on a trusted home network. Do not open the server to the internet with port forwarding.
 - 🧪 **Tailscale is for development only.** A different solution for remote access is planned for production.
 - 🗝️ **Passwords and tokens** are set in the app and kept on the server. Viewer passwords and device tokens are stored as hashes.
-- 💾 **Footage stays on your server.** Alerts sent through ntfy or Telegram are text only. Updates are fetched from GitHub.
+- 💾 **Footage stays on your server.** Alerts are text only. Updates are fetched from GitHub.
 - 🎙️ **Audio.** Recordings include sound. That can be illegal in some places without consent, so check the law where you live.
 
 > [!TIP]
@@ -167,6 +167,7 @@ The full walkthrough, with exact commands and what each screen should show, is i
 | `guard/` | The Android app that runs on each phone (Kotlin) |
 | `server/` | The server (Python, FastAPI, SQLite), the install and update scripts |
 | `viewer/` | The web viewer |
+| `viewer-app/` | The Android app that shows the viewer on phones and gets the alerts (Kotlin) |
 | `docs/` | Setup guide, plans and screenshots |
 | `.github/` | Continuous integration and the Guard release workflow |
 

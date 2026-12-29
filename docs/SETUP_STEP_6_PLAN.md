@@ -124,7 +124,7 @@ The upload writes a short checksum of the introducer's code into the introducer,
 | 4. Alerts on the phone | The phone has confirmed its first test | None. The app starts this right after the pairing, and only Android's questions are left |
 | 5. Test alert | A visible test was confirmed | None. Home sends it as soon as step 4 is done. *Send again* if it did not arrive |
 | 6. Offline alarm | It is watching, and a test was confirmed | None. Home sends the test after step 5. *Send again* if it did not arrive |
-| 7. A second way | Telegram or ntfy is set up. Marked as recommended, not required | Opens *Storage and alerts* |
+| 7. A second way | Telegram is set up. Marked as recommended, not required | Opens *Storage and alerts* |
 
 **The guide has no rights of its own.** Its buttons open the dialogs that exist today, with the same checks. One new address, `/admin/guide`, reads the states and changes nothing.
 

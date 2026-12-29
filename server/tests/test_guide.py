@@ -203,7 +203,8 @@ def test_the_way_through_all_steps(app, admin, connected, new_phone, introducer,
     # Only the recommended step is left
     assert admin.get(PATH).json()["next"] == "backup"
     with closing(sqlite3.connect(app.state.database)) as db, db:
-        db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('ntfy_url', 'https://ntfy.example.net/x')")
+        rows = [("telegram_bot_token", "1:x"), ("telegram_chat_id", "42")]
+        db.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", rows)
     shown = admin.get(PATH).json()
     assert shown["next"] is None and all(step["done"] for step in shown["steps"])
 

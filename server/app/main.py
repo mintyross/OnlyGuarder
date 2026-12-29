@@ -20,7 +20,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator, Literal, NamedTuple, Optional
@@ -33,7 +32,8 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
-from app import alerts, cloud_limits, guide, introducer_build, introducer_setup, keys, offline_alarm, outside, pairing
+from app import alerts, cloud_limits, guide, introducer_build, introducer_setup, keys, offline_alarm, outside, pairing, telegram
+from app.telegram import send_telegram
 
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -110,6 +110,8 @@ LIVE_WATCH_S = 5.0
 DEFAULT_ALERTS_MODE = "away"
 # Offline detection checks heartbeats against ONLINE_WINDOW_S on this interval
 OFFLINE_CHECK_S = 30
+# The updater may still go back to the older version before, which would use the saved ntfy address
+NTFY_ENDS_AFTER_S = 5 * 60
 # Motion sensitivity positions the phones understand, set in the admin panel
 MotionSensitivityLevel = Literal["low", "medium", "high", "maximum"]
 DEFAULT_MOTION_SENSITIVITY = "medium"
@@ -304,14 +306,12 @@ class PairingCompletion(BaseModel):
 class AdminSettings(BaseModel):
     # None means no storage limit
     quota_bytes: Optional[int] = Field(default=None, ge=0)
-    ntfy_url: str = Field(default="", max_length=300, pattern=r"^(https?://\S+)?$")
     alert_min_score: float = Field(default=DEFAULT_ALERT_SCORE, ge=0, le=1)
     incident_gap_seconds: Optional[int] = Field(default=None, ge=0, le=3600)
-    # Omitted means keep the saved token; an empty string removes it
-    telegram_bot_token: Optional[str] = Field(
-        default=None, max_length=100, pattern=r"^(\d+:[A-Za-z0-9_-]{20,})?$"
-    )
-    telegram_chat_id: str = Field(default="", max_length=20, pattern=r"^(-?\d+)?$")
+
+
+class TelegramToken(BaseModel):
+    token: str = Field(max_length=150, pattern=telegram.TOKEN_PATTERN)
 
 
 class SensitivityRequest(BaseModel):
@@ -543,45 +543,6 @@ def describe_wait(seconds: float) -> str:
     else:
         amount, unit = math.ceil(seconds / 60), "minute"
     return f"{amount} {unit}" if amount == 1 else f"{amount} {unit}s"
-
-
-def header_text(text: str) -> str:
-    """HTTP headers carry only ASCII, so other letters are sent in the encoded form that ntfy understands."""
-    if text.isascii() and text.isprintable():
-        return text
-    return f"=?UTF-8?B?{base64.b64encode(text.encode('utf-8')).decode('ascii')}?="
-
-
-def ntfy_sender(topic_url: str) -> Callable[[str, str], None]:
-    """Posts an alert to a self-hosted ntfy topic."""
-
-    def send(title: str, message: str) -> None:
-        request = urllib.request.Request(
-            topic_url,
-            data=message.encode("utf-8"),
-            headers={"Title": header_text(title)},
-            method="POST",
-        )
-        with urllib.request.urlopen(request, timeout=10):
-            pass
-
-    return send
-
-
-TELEGRAM_API = "https://api.telegram.org"
-
-
-def send_telegram(bot_token: str, chat_id: str, text: str) -> None:
-    """Sends a text-only alert through the Telegram Bot API. Footage is never sent this way."""
-    body = json.dumps({"chat_id": chat_id, "text": text[:4000]}).encode("utf-8")
-    request = urllib.request.Request(
-        f"{TELEGRAM_API}/bot{bot_token}/sendMessage",
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=10):
-        pass
 
 
 def send_quietly(sender: Callable[[str, str], None], title: str, message: str) -> None:
@@ -1470,12 +1431,8 @@ def create_app(
         return {
             "quota_bytes": get_quota(db),
             "used_bytes": used,
-            "ntfy_url": get_setting(db, "ntfy_url") or "",
             "alert_min_score": float(get_setting(db, "alert_min_score") or DEFAULT_ALERT_SCORE),
             "incident_gap_seconds": int(gap_raw) if gap_raw not in (None, "") else DEFAULT_INCIDENT_GAP_S,
-            "telegram_chat_id": get_setting(db, "telegram_chat_id") or "",
-            # The token itself is never sent back, only whether one is saved
-            "telegram_bot_token_set": bool(get_setting(db, "telegram_bot_token")),
             "alerts_mode": get_setting(db, "alerts_mode") or DEFAULT_ALERTS_MODE,
         }
 
@@ -1543,16 +1500,8 @@ def create_app(
     def send_backup(title: str, message: str) -> None:
         """The way without the Viewer app, for alerts that no phone can get or has confirmed."""
         with connect() as db:
-            ntfy_url = get_setting(db, "ntfy_url") or ""
             bot_token = get_setting(db, "telegram_bot_token") or ""
             chat_id = get_setting(db, "telegram_chat_id") or ""
-        # ntfy comes first. Telegram is the fallback when ntfy is off or fails
-        if ntfy_url:
-            try:
-                ntfy_sender(ntfy_url)(title, message)
-                return
-            except Exception:
-                log.warning("Could not send the alert to ntfy, trying Telegram")
         if bot_token and chat_id:
             try:
                 send_telegram(bot_token, chat_id, f"{title}\n{message}")
@@ -1634,9 +1583,32 @@ def create_app(
     app.state.setup_code = setup_state["code"]
     app.state.check_online_transitions = check_online_transitions
 
+    def end_ntfy() -> None:
+        """Older versions could also send alerts through ntfy. Says once that this has ended, if nothing is left in its place."""
+        with connect() as db:
+            if not get_setting(db, "ntfy_url"):
+                return
+            db.execute("DELETE FROM settings WHERE key = 'ntfy_url'")
+            has_backup = guide.is_backup_set(db)
+        if not has_backup:
+            record_notification(
+                "alerts", "", None, "Alerts have no second way",
+                "OnlyGuarder no longer uses ntfy, and Telegram is not set up. An alert that no phone confirms is only shown "
+                "in the viewer. Open Settings, Storage and alerts, and press Set up Telegram.",
+                push=True,
+            )
+
+    app.state.end_ntfy = end_ntfy
+
     def online_watcher() -> None:
+        began = time.monotonic()
         while True:
             time.sleep(OFFLINE_CHECK_S)
+            if time.monotonic() - began > NTFY_ENDS_AFTER_S:
+                try:
+                    end_ntfy()
+                except Exception:
+                    log.exception("Could not end the use of ntfy")
             try:
                 check_online_transitions()
             except Exception:
@@ -2269,33 +2241,59 @@ def create_app(
     def put_admin_settings(body: AdminSettings, admin: dict = Depends(require_admin)):
         with connect() as db:
             before = read_settings(db)
-            old_token = get_setting(db, "telegram_bot_token") or ""
-        alerts = {
-            "the push alert address": body.ntfy_url.strip() != before["ntfy_url"],
-            "the motion score for alerts": body.alert_min_score != before["alert_min_score"],
-            "the Telegram chat": body.telegram_chat_id.strip() != before["telegram_chat_id"],
-            "the Telegram bot": body.telegram_bot_token is not None and body.telegram_bot_token.strip() != old_token,
-        }
-        others = {
+        changes_alerts = body.alert_min_score != before["alert_min_score"]
+        changes = {
             "the storage limit": body.quota_bytes != before["quota_bytes"],
             "the incident gap": body.incident_gap_seconds not in (None, before["incident_gap_seconds"]),
+            "the motion score for alerts": changes_alerts,
         }
-        changed = [name for name, is_new in {**others, **alerts}.items() if is_new]
+        changed = [name for name, is_new in changes.items() if is_new]
         if changed:
-            # Before anything is saved, so a changed address cannot keep this message from arriving
-            record_change(admin, "Settings changed", f"Changed: {', '.join(changed)}.", push=True if any(alerts.values()) else None)
+            record_change(admin, "Settings changed", f"Changed: {', '.join(changed)}.", push=True if changes_alerts else None)
         with connect() as db:
             set_setting(db, "storage_quota_bytes", "" if body.quota_bytes is None else str(body.quota_bytes))
-            set_setting(db, "ntfy_url", body.ntfy_url.strip())
             set_setting(db, "alert_min_score", str(body.alert_min_score))
             if body.incident_gap_seconds is not None:
                 set_setting(db, "incident_gap_seconds", str(body.incident_gap_seconds))
-            if body.telegram_bot_token is not None:
-                set_setting(db, "telegram_bot_token", body.telegram_bot_token.strip())
-            set_setting(db, "telegram_chat_id", body.telegram_chat_id.strip())
         enforce_quota()
         with connect() as db:
             return read_settings(db)
+
+    # Telegram, the second way for alerts
+
+    telegram_way = telegram.Telegram(
+        connect,
+        note_change=lambda username, title, message: record_change({"username": username}, title, message, push=True),
+        send=lambda *values: send_telegram(*values),
+    )
+
+    def telegram_step(action: Callable, *values: object) -> dict:
+        setup_step(action, *values)
+        return telegram_way.describe()
+
+    @app.get("/admin/telegram", dependencies=[Depends(require_admin)])
+    def get_telegram():
+        return telegram_way.describe()
+
+    @app.post("/admin/telegram/setup", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def start_telegram_setup(body: TelegramToken):
+        return telegram_step(telegram_way.start, body.token)
+
+    @app.post("/admin/telegram/setup/look")
+    def look_for_telegram_chat(admin: dict = Depends(require_admin)):
+        return telegram_step(telegram_way.look, admin["username"])
+
+    @app.delete("/admin/telegram/setup", dependencies=[Depends(require_admin)])
+    def stop_telegram_setup():
+        return telegram_step(telegram_way.stop)
+
+    @app.post("/admin/telegram/test", dependencies=[Depends(require_admin)])
+    def test_telegram():
+        return telegram_step(telegram_way.test)
+
+    @app.delete("/admin/telegram", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def remove_telegram(admin: dict = Depends(require_admin)):
+        return telegram_step(telegram_way.remove, admin["username"])
 
     # The outside connection. The setup tool has no login, only the code that an admin reads to it
 
@@ -2313,7 +2311,7 @@ def create_app(
     def setup_step(action: Callable, *values: object) -> object:
         try:
             return action(*values)
-        except introducer_setup.Refused as reason:
+        except (introducer_setup.Refused, telegram.Refused) as reason:
             raise HTTPException(status_code=reason.status, detail=str(reason))
 
     def address_of(request: Request) -> str:

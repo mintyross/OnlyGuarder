@@ -448,6 +448,9 @@
   .setup-panel .loading-bar { width: 100%; }
   .setup-panel select { max-width: 100%; }
   .setup-panel a.btn { text-decoration: none; }
+  .setup-panel textarea { width: 100%; min-height: 84px; padding: 10px 12px; resize: vertical; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 8px; }
+  .setup-panel .settings-password-value { align-self: center; }
+  .setup-panel .setup-step { color: var(--text); font-size: .95rem; }
   .settings-password-panel { display: grid; gap: 8px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
   .settings-password-value { font-family: monospace; font-size: 1.05rem; word-break: break-all; color: var(--text); }
 
@@ -3294,8 +3297,8 @@ function guideText(step, phone) {
       watching: `It is watching your home, and a test has reached ${name}.`,
     },
     backup: {
-      off: "Telegram or ntfy brings an alert when no phone confirms it. This is recommended, not required.",
-      on: "Telegram or ntfy brings an alert when no phone confirms it.",
+      off: "Telegram brings an alert when no phone confirms it. This is recommended, not required, and takes about two minutes.",
+      on: "Telegram brings an alert when no phone confirms it.",
     },
   }[step.id][step.state] || "";
 }
@@ -3321,6 +3324,9 @@ async function showGuideHint(holder, token) {
 
 // Settings: every admin tool in one place
 
+// The setup guide leads straight to the first step of Telegram
+let telegramWanted = false;
+
 const SETTINGS_SECTION_INFO = {
   guide: {
     label: "Setup guide",
@@ -3330,7 +3336,7 @@ const SETTINGS_SECTION_INFO = {
   },
   storage: {
     label: "Storage and alerts",
-    summary: "Quota, usage, ntfy and Telegram alerts",
+    summary: "Quota, usage and Telegram alerts",
     description: "Set the recording limit and choose where alerts are sent.",
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
   },
@@ -4475,7 +4481,7 @@ function renderSettings(section) {
   // ------ Storage and alerts ------
 
   async function settingsStorage(box, say, token) {
-    const settings = await api("GET", "/admin/settings");
+    const [settings, telegramState] = await Promise.all([api("GET", "/admin/settings"), api("GET", "/admin/telegram")]);
     if (token !== renderToken) return;
     box.textContent = "";
     settingsDirty = false;
@@ -4519,16 +4525,6 @@ function renderSettings(section) {
     );
     box.append(storageGroup);
 
-    const ntfy = el("input");
-    ntfy.id = "settings-ntfy";
-    ntfy.type = "url";
-    ntfy.inputMode = "url";
-    ntfy.autocomplete = "off";
-    ntfy.placeholder = "https://ntfy.example.net/onlyguarder";
-    ntfy.value = settings.ntfy_url || "";
-    const ntfyError = el("p", "settings-error", "");
-    ntfyError.hidden = true;
-
     const score = el("input");
     score.id = "settings-score";
     score.type = "number";
@@ -4553,65 +4549,27 @@ function renderSettings(section) {
     const gapError = el("p", "settings-error", "");
     gapError.hidden = true;
 
-    const chat = el("input");
-    chat.id = "settings-chat";
-    chat.type = "text";
-    chat.inputMode = "numeric";
-    chat.autocomplete = "off";
-    chat.placeholder = "123456789";
-    chat.value = settings.telegram_chat_id || "";
-    const chatError = el("p", "settings-error", "");
-    chatError.hidden = true;
-
-    const botToken = el("input");
-    botToken.id = "settings-bot-token";
-    botToken.type = "password";
-    botToken.autocomplete = "off";
-    botToken.placeholder = "Type a new token to replace the saved one";
-    const tokenHelp = el("p", "settings-help", settings.telegram_bot_token_set ? "A bot token is saved." : "No bot token saved.");
-    const clearToken = settingsSwitchRow(
-      "Remove the saved bot token",
-      "Applies immediately. The saved Telegram bot token is deleted.",
-      false,
-      async (next) => {
-        if (!next) return;
-        await apiWithCheck("PUT", "/admin/settings", {
-          quota_bytes: settings.quota_bytes,
-          ntfy_url: settings.ntfy_url,
-          alert_min_score: settings.alert_min_score,
-          incident_gap_seconds: settings.incident_gap_seconds,
-          telegram_chat_id: settings.telegram_chat_id,
-          telegram_bot_token: "",
-        });
-        settings.telegram_bot_token_set = false;
-        tokenHelp.textContent = "No bot token saved.";
-        botToken.value = "";
-      },
-    );
-
     const alertGroup = settingsGroup("Alerts");
-    alertGroup.append(el("p", "settings-help", "Alerts go to the Viewer app on the paired phones of all admins. When no phone confirms an alert within 30 seconds, or no phone has alerts on, it goes out through ntfy or Telegram."));
+    alertGroup.append(el("p", "settings-help", "Alerts go to the Viewer app on the paired phones of all admins. When no phone confirms an alert within 30 seconds, or no phone has alerts on, it goes out through Telegram, if that is set up below."));
     alertGroup.append(
-      settingsRow("Push alert address (ntfy)", "A topic address such as https://ntfy.example.net/onlyguarder. Empty turns ntfy off.", ntfy, ntfy.id),
-      ntfyError,
       settingsRow("Alert from motion score", "Send an alert when motion reaches this score, from 0 to 1.", score, score.id),
       scoreError,
       settingsRow("Incident gap", "Events closer than this are grouped into one incident.", gapWrap, gap.id),
       gapError,
-      settingsRow("Telegram chat id", "Numeric chat id, used when ntfy is off or fails. Empty turns Telegram off.", chat, chat.id),
-      chatError,
-      settingsRow("Telegram bot token", "Type a new token to replace the saved one.", botToken, botToken.id),
-      tokenHelp,
-      clearToken.row,
     );
-    box.append(alertGroup);
+    const telegram = telegramGroup();
+    telegram.show(telegramState);
+    box.append(alertGroup, telegram.group);
+    if (telegramWanted) {
+      telegramWanted = false;
+      telegram.begin();
+      telegram.group.scrollIntoView({ block: "start" });
+    }
 
     const fields = [
       { input: quota, error: quotaError, label: "Storage limit", check: (raw) => raw === "" || (!Number.isNaN(Number(raw)) && Number(raw) >= 0) ? "" : "Enter a number of 0 or more, or leave it empty for no limit." },
-      { input: ntfy, error: ntfyError, label: "Push alert address", check: (raw) => raw === "" || /^https?:\/\/\S+$/.test(raw) ? "" : "Enter an http:// or https:// address, or leave it empty." },
       { input: score, error: scoreError, label: "Alert from motion score", check: (raw) => raw !== "" && !Number.isNaN(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 1 ? "" : "Enter a number from 0 to 1." },
       { input: gap, error: gapError, label: "Incident gap", check: (raw) => raw !== "" && /^\d+$/.test(raw) && Number(raw) <= 3600 ? "" : "Enter a whole number of seconds from 0 to 3600." },
-      { input: chat, error: chatError, label: "Telegram chat id", check: (raw) => /^-?\d*$/.test(raw) ? "" : "Enter a numeric chat id, or leave it empty." },
     ];
     const validate = () => {
       let ok = true;
@@ -4643,12 +4601,9 @@ function renderSettings(section) {
       }
       const body = {
         quota_bytes: quota.value.trim() === "" ? null : Math.round(Number(quota.value) * 1e9),
-        ntfy_url: ntfy.value.trim(),
         alert_min_score: Number(score.value),
         incident_gap_seconds: Math.max(0, Math.round(Number(gap.value))),
-        telegram_chat_id: chat.value.trim(),
       };
-      if (botToken.value.trim() !== "") body.telegram_bot_token = botToken.value.trim();
       await settingsWithBusy(save, async () => {
         try {
           await apiWithCheck("PUT", "/admin/settings", body);
@@ -4671,6 +4626,195 @@ function renderSettings(section) {
       save.disabled = !settingsDirty;
     };
     updateSaveBar();
+  }
+
+  // Opens a chat in Telegram. The app makes the address itself from the name of the bot and the code
+  function telegramButton(label, bot, code = "") {
+    const address = `https://t.me/${bot}${code ? `?start=${code}` : ""}`;
+    const app = window.OnlyGuarderApp;
+    if (app && typeof app.openTelegram === "function") return button(label, "primary", () => app.openTelegram(bot, code));
+    if (app) {
+      const box = el("div", "settings-code-panel");
+      const copy = button("Copy", "secondary", () => settingsCopyText(address, copy));
+      box.append(el("p", "settings-help", "Open this address in the browser of your phone. A newer version of this app opens it by itself:"), el("div", "settings-password-value", address), copy);
+      return box;
+    }
+    const link = el("a", "btn btn-primary", label);
+    link.href = address;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+
+  // Telegram, step by step: make a bot, paste its token, press Start. The server finds the chat by the code
+  function telegramGroup() {
+    const group = settingsGroup("Telegram, the second way");
+    const words = el("p", "settings-help", "");
+    words.setAttribute("role", "status");
+    const panel = el("div", "setup-panel");
+    // The message line of the page is out of sight here
+    const note = el("p", "status", "");
+    note.setAttribute("role", "status");
+    note.hidden = true;
+    const say = (text, isGood = false) => {
+      note.textContent = text;
+      note.className = isGood ? "status" : "status alert";
+      note.hidden = !text;
+    };
+    group.append(words, panel, note);
+    const suggested = `home_${Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => "abcdefghjkmnpqrstuvwxyz23456789"[byte % 31]).join("")}_bot`;
+    let state = null;
+    let isPasting = false;
+    let shown = "";
+    let timer = null;
+
+    const line = (...nodes) => {
+      const box = el("div", "row");
+      box.append(...nodes);
+      return box;
+    };
+    const help = (text) => el("p", "settings-help", text);
+    const stepText = (text) => el("p", "setup-step", text);
+    const copyLine = (text) => {
+      const copy = button("Copy", "secondary small", () => settingsCopyText(text, copy));
+      return line(el("div", "settings-password-value", text), copy);
+    };
+    const act = (label, className, action) => {
+      const btn = button(label, className, () => settingsWithBusy(btn, async () => {
+        say("");
+        try {
+          await action();
+        } catch (error) {
+          say(error.message);
+        }
+      }));
+      return btn;
+    };
+
+    const pasteStep = () => {
+      const input = el("textarea");
+      input.id = "settings-telegram-token";
+      input.rows = 3;
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.placeholder = "Paste the message of BotFather here";
+      const error = el("p", "settings-error", "");
+      error.hidden = true;
+      input.addEventListener("input", () => { error.hidden = true; });
+      const next = act("Next", "primary", async () => {
+        // The whole message of BotFather is fine, the token is found in it
+        const token = input.value.match(/\d{3,20}:[A-Za-z0-9_-]{30,100}/);
+        error.textContent = token ? "" : "There is no token in this text. It looks like 123456789:AAH…, and BotFather sends it when the bot is made.";
+        error.hidden = Boolean(token);
+        if (!token) return;
+        let reply;
+        try {
+          reply = await apiWithCheck("POST", "/admin/telegram/setup", { token: token[0] });
+        } catch (problem) {
+          error.textContent = problem.message;
+          error.hidden = false;
+          return;
+        }
+        isPasting = false;
+        show(reply);
+      });
+      const label = el("label", "setup-step", "4. BotFather answers with a long message that contains a token. Copy the whole message and paste it here.");
+      label.htmlFor = input.id;
+      return [
+        "Alerts come from a bot, a small account in Telegram that belongs only to you. Making one is free.",
+        ...(window.OnlyGuarderApp ? [] : [help("This is easiest on your phone, in the Viewer app, because you copy a text from Telegram.")]),
+        stepText("1. Open BotFather. That is the helper of Telegram for making bots."), line(telegramButton("Open BotFather", "BotFather")),
+        stepText("2. Send it this message:"), copyLine("/newbot"),
+        stepText("3. It asks for two names. The first one can be anything, such as My home. The second one must be free in all of Telegram and end in bot. You can take this one:"), copyLine(suggested),
+        label, input, error,
+        help("The token is like a password for the bot. Do not show it to anybody else."),
+        line(next, button("Cancel", "secondary", () => { isPasting = false; show(state); })),
+      ];
+    };
+
+    const startStep = (setup) => {
+      const code = setup.code;
+      return [
+        `Almost done. Open the chat with your bot @${setup.bot} and press Start.`,
+        line(telegramButton("Open your bot", setup.bot, code)),
+        ...(window.OnlyGuarderApp ? [] : [help("Or scan this with the camera of your phone:"), qrPicture(`https://t.me/${setup.bot}?start=${code}`, "QR code that opens your bot in Telegram")]),
+        help(`If there is no Start button, send this code to @${setup.bot}:`), copyLine(code),
+        help(setup.problem || "Waiting for your message in Telegram…"), el("div", "loading-bar"),
+        line(act("Cancel", "secondary", async () => show(await api("DELETE", "/admin/telegram/setup")))),
+      ];
+    };
+
+    const onStep = () => [
+      state.bot ? `Telegram is set up. Alerts go to ${state.chat || "your chat"} through @${state.bot}.` : "Telegram is set up.",
+      line(
+        act("Send a test message", "secondary", async () => {
+          await api("POST", "/admin/telegram/test");
+          say("The test message is in Telegram.", true);
+        }),
+        button("Set up again", "secondary", begin),
+        button("Remove", "danger", () => settingsConfirm({
+          title: "Remove Telegram?",
+          message: "An alert that no phone confirms is then only shown in the viewer. The bot stays in Telegram until you delete it with BotFather.",
+          confirmLabel: "Remove",
+          onConfirm: async () => {
+            show(await apiWithCheck("DELETE", "/admin/telegram"));
+            say("Telegram is removed.", true);
+          },
+        })),
+      ),
+    ];
+
+    const offStep = () => [
+      "Your phone can be off or without internet. Then Telegram brings the alert, also to a second phone or a computer. Only text is sent, never footage. The setup takes about two minutes, and you need Telegram on your phone.",
+      line(button("Set up Telegram", "primary", begin)),
+    ];
+
+    // While the server waits for the code, the page asks it to look
+    let isLooking = false;
+    const watch = () => {
+      clearInterval(timer);
+      if (!state.setup) return;
+      timer = setInterval(async () => {
+        if (!group.isConnected) return clearInterval(timer);
+        if (isLooking) return;
+        isLooking = true;
+        try {
+          const reply = await api("POST", "/admin/telegram/setup/look");
+          // Cancel can have ended the setup in the meantime
+          if (!state.setup) return;
+          // A code that runs out leaves the older setup of the same bot, which must not look like a success
+          const isDone = reply.is_on && !reply.setup && reply.bot === state.setup.bot && state.setup.seconds_left > 5;
+          show(reply);
+          if (isDone) say("Telegram works. A first message has arrived there.", true);
+          else if (!reply.setup) say("The code has run out. Start the setup again.");
+        } catch (error) { /* the next look tries again */ } finally {
+          isLooking = false;
+        }
+      }, 3000);
+    };
+
+    function show(next) {
+      state = next;
+      const step = state.setup ? () => startStep(state.setup) : isPasting ? pasteStep : state.is_on ? onStep : offStep;
+      const key = JSON.stringify([isPasting, { ...state, setup: state.setup && { ...state.setup, seconds_left: 0 } }]);
+      // Nodes stay while nothing changes, so the pasted text and the focus are kept
+      if (key === shown) return;
+      const hadFocus = shown && panel.contains(document.activeElement);
+      shown = key;
+      const [text, ...nodes] = step();
+      words.textContent = text;
+      panel.replaceChildren(...nodes);
+      if (hadFocus) panel.querySelector("a, button")?.focus();
+      watch();
+    }
+
+    function begin() {
+      say("");
+      if (!state.setup) isPasting = true;
+      show(state);
+    }
+
+    return { group, show, begin };
   }
 
   // ------ Cameras and rooms ------
@@ -5444,7 +5588,7 @@ function renderSettings(section) {
       alarm: ["watching", "missed", "not tested"].includes(state)
         ? [state === "not tested" ? "Test the offline alarm" : "Send again", () => send("/admin/offline-alarm/test", "The test is on its way through the introducer.")]
         : ["paused", "failed"].includes(state) ? ["Open", go("outside")] : null,
-      backup: ["Open Storage and alerts", go("storage")],
+      backup: state === "off" ? ["Set up Telegram", () => { telegramWanted = true; go("storage")(); }] : ["Open Storage and alerts", go("storage")],
     }[id]);
 
     let shown = "";

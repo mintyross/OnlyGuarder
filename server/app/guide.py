@@ -11,7 +11,7 @@ import time
 from contextlib import AbstractContextManager
 from typing import Callable, Optional
 
-from app import alerts, keys, offline_alarm, outside, pairing
+from app import alerts, keys, offline_alarm, outside, pairing, telegram
 
 PHONE_COLUMNS = (
     "id", "name", "push_address", "push_failed_at", "push_warned_at", "push_confirmed_at", "guide_alert_at", "try_confirmed_at",
@@ -20,8 +20,7 @@ PHONE_COLUMNS = (
 
 
 def is_backup_set(db: sqlite3.Connection) -> bool:
-    telegram = keys.read_setting(db, "telegram_bot_token") and keys.read_setting(db, "telegram_chat_id")
-    return bool(telegram or keys.read_setting(db, "ntfy_url"))
+    return bool(keys.read_setting(db, telegram.TOKEN) and keys.read_setting(db, telegram.CHAT))
 
 
 class SetupGuide:
