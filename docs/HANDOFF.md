@@ -1,3 +1,25 @@
+## 2026-12-29, Stage 3 pairing and offline alarm, step 3 parts A to F, Viewer 0.2.0 and an inspection for gaps (commit b577131)
+
+Done, parts A to C: Guard 0.1.9 with the repaired updater, the test of the viewer inside an app, and Viewer 0.1.0 for use at home, all published.
+Done, part D (c951fda): introducer version 2 with `/device`, the list of devices and a limit on tries. Part E (15c261b): `server/app/pairing.py`, the table `paired_devices` and the requests under `/me/pairings` and `/me/paired-devices`.
+Done, part F (011cf04, 54f2450): *Paired devices* in the viewer, the page for computers in `introducer/page/`, pairing and a scanner in the Viewer app (first library: ZXing 3.5.3), `docs/SETUP.md` part 5. Report: `docs/REPORT_2026-12-29.md`.
+Done, release: the owner updated the server and ran the setup, then allowed the tag `app-v0.2.0`. The release has the APK with the same signature as 0.1.0, and v0.1.9 is still the latest release.
+Verified: CI passed for b577131. 445 server tests on Windows (5 known `flock` failures), 39 introducer tests, 35 app tests. Pairing, all refusals, a silent home, a wrong clock and removal were tried on an emulator with a local server and introducer.
+Verified on the Poco: Viewer 0.2.0 is installed. A test build paired with a throwaway home through *Pair this phone* and was removed again; it is uninstalled.
+Not verified: the scanner on a real phone, the app's connection to the owner's real introducer as seen by the agent, a pulled internet cable, and how the update to 0.2.0 went. The owner did not say whether the setup showed a warning about the rate limit.
+Found by the owner: a viewer account can pair its own phone and approve it on the same phone. The plan never said this clearly, and the agent should have asked.
+Found, pairing (tried on a throwaway server): no admin is told about a new device. A viewer's new code ends an admin's open code, and a viewer can fill the list of 200. Switching the second factor off keeps the pairing. A code can be made through Tailscale, although the plan asks for a home session. Removing a paired device leaves its login working, and *Accounts* does not say so.
+Found, admin requests (older code): these work without the recent check and leave no notification: delete footage, also protected, stop recording, remove a camera, change Telegram, ntfy, Home and Away or the storage limit, and make a camera code. A code for an existing camera lets another phone replace it, and the name and room are lost.
+Found, small: `/docs` and `/openapi.json` open without a login at home. A phone that is paired again keeps its old entry in the list. No request gave a viewer admin rights or the camera of another room.
+Not inspected: the Guard app, `admin.html`, and the paired devices on the real server. The owner was asked to look at these in Accounts.
+Proposed, **not confirmed and not built**: only admins make codes, for an account they choose and only from the home network. A notification for every new device. Switching the second factor off removes the paired devices of the account. Removing a device offers to end its logins. Dangerous admin requests need the recent check and leave a notification; Home and Away needs no check but is recorded. Expected: server and viewer only, so *Update server* is enough.
+Pending, step 3: the fixes above, then part G (pair, remove, a used code, the cable pulled for four minutes), then closing phone browsers. Steps 4 to 7 follow.
+Pending, other: the larger rework of the interface, the measurement over a full UTC day, the 24-hour test, and the power-cut test before step 5. Notion was not changed. `dev.onlyguarder.pushtest` is still on the Poco.
+Next step: get the owner's answer about the proposed fixes, then build them with a test for every gap, before part G.
+Open question: does the owner confirm all proposed fixes, including that only admins can pair devices?
+
+---
+
 ## 2026-12-28, Stage 3 pairing and offline alarm, trial of the one-button setup and plan for step 3 (commit 2c4b6fa)
 
 Done, trial: Node.js 24.24.0 (SHA-256 checked) and Wrangler 4.177.0 ran on the home server from a temporary folder. A second introducer was deployed, answered, and was deleted. The login was ended and the folder removed.
