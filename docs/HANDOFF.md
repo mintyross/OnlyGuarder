@@ -1,3 +1,12 @@
+## 2026-12-30, Viewer 0.6.0 is published, and two leftovers are gone (this commit, after 2c799d0)
+
+Done, release: CI passed for 2c799d0 in all six jobs. `app-v0.6.0` is published from it, and its APK has the same signature as 0.5.0. `v0.1.10` is still the latest release.
+Done, clean-up: `temp_script.js`, an old copy of the viewer's script that nothing used, is deleted. So is the tag `app-v0.4.0`, because only the newest two versions of each app stay. Its commit 55f41e9 is part of main.
+Pending, owner: *Update*, the new Viewer app, then *Set up Telegram*, which is the first run with the real Telegram. The phone tests of part F of step 4. The old releases on GitHub.
+Next step: the small experiment with a WebRTC library on the home server, for video from anywhere.
+
+---
+
 ## 2026-12-30, ntfy is gone, and Telegram has a guided setup (this commit, after 0a9e1d5)
 
 Before: CI passed for 0a9e1d5 in all six jobs. This is step 7, the last one of `docs/PAIRING_AND_OFFLINE_ALARM_PLAN.md`.
