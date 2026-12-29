@@ -1,3 +1,16 @@
+## 2026-12-30, release 2 of step 6 is installed, and part G at home (this commit, after cfa2e99)
+
+Done: part F went to main as cfa2e99. CI passed for it in all six jobs, on the branch and on main. `app-v0.5.0` is published from it, and its APK has the same signature as 0.4.0.
+Decided by the owner (2026-12-30): main is the only branch, and only the newest two versions of each app stay. The other branches were all contained in main and are deleted, and so are 14 old tags. `v0.1.9`, `v0.1.10`, `app-v0.4.0` and `app-v0.5.0` are left. Older entries name tags that no longer exist.
+Reported by the owner: everything works, the updates and the setup of the introducer from the viewer. The address of the introducer stayed the same, and a test alert and a test of the offline alarm arrived. **Step 6 is complete with this.**
+Verified on the home server over SSH, reading only: cfa2e99 is installed, and its tests passed there (604 passed, 10 skipped). The service was started at 00:48:59, and its temporary folders were gone at 00:49:57. No process, no user, no folder in `/run`, `/tmp` or `/var/tmp` and no login of Wrangler that a normal user can see is left. Nobody but root can change the installed program. The file with the one-time code keeps the used code, which is worthless.
+Not verified: the log of the service, which only root can read, so its logout at Cloudflare is not seen there.
+Pending, owner: the 13 old releases can be deleted on GitHub, where they should now be drafts. The phone tests of part F of step 4.
+Next step: step 7 of `docs/PAIRING_AND_OFFLINE_ALARM_PLAN.md`, the removal of the ntfy setting, once the owner confirms it. After that, the small experiment with a WebRTC library on the home server.
+Open question: may the README say that phones need the app?
+
+---
+
 ## 2026-12-30, part F: the button, the way from Update to the introducer, and the alerts after the pairing (this commit, on the branch `part-e-service-program`)
 
 Before: CI passed for 2f78a3a in all six jobs.
