@@ -151,7 +151,7 @@ def test_every_admin_route_checks_the_rule(app, admin):
         for method in methods:
             if not path.startswith("/admin") or (path in open_routes and (method, path) != ("post", "/admin/update")):
                 continue
-            url = path.format(guard_id="guard-1", user_id=1, room_id=1, group_id=1, segment_id=1)
+            url = path.format(guard_id="guard-1", user_id=1, room_id=1, group_id=1, segment_id=1, device_id=1)
             # A wrong body is refused with 422 only after the check, because the check runs first
             assert admin.request(method.upper(), url).status_code in (403, 422), (method, path)
             source = [route for route in app.routes if getattr(route, "path", None) == path and method.upper() in route.methods]

@@ -45,6 +45,8 @@ CHANGE_CHECK_S = 1
 
 ALIVE = '{"type":"alive"}'
 CLOSED_REPLACED = 4000
+# The first version of the introducer that lets paired devices connect
+DEVICES_VERSION = 2
 MAX_MESSAGE_BYTES = 64 * 1024
 # Cloudflare refuses the standard names of some programs
 USER_AGENT = "OnlyGuarder"
@@ -141,7 +143,8 @@ class OutsideConnection:
     """
     Keeps one connection to the introducer in a thread of its own. open_db opens the database and
     commits at its end, alert reports a long break, and note_usage gets what the introducer says it has
-    used, together with the time. Tests set allow_local to reach an introducer on this computer, which has
+    used, together with the time. on_connected is called after every new connection to an introducer that
+    knows paired devices, and on_message gets its other messages. Tests set allow_local to reach an introducer on this computer, which has
     no certificate.
     """
 
@@ -151,10 +154,17 @@ class OutsideConnection:
         alert: Callable[[], object],
         allow_local: bool = False,
         note_usage: Optional[Callable[[object, float], object]] = None,
+        on_connected: Optional[Callable[[], object]] = None,
+        on_message: Optional[Callable[[dict], object]] = None,
     ) -> None:
         self.open_db = open_db
         self.alert = alert
         self.note_usage = note_usage
+        self.on_connected = on_connected
+        self.on_message = on_message
+        # The open connection, for messages from other threads, and the version of its introducer
+        self.connection: Optional["ClientConnection"] = None
+        self.version = 0
         self.allow_local = allow_local
         self.changed = threading.Event()
         self.stopped = False
@@ -195,6 +205,23 @@ class OutsideConnection:
         if status.host != host:
             return {"state": "connecting", "host": host, "since": None, "reason": None}
         return {"state": status.state, "host": host, "since": status.since, "reason": status.reason}
+
+    def knows_devices(self) -> Optional[bool]:
+        """Whether the connected introducer lets paired devices in, or None without a connection."""
+        return None if self.connection is None else self.version >= DEVICES_VERSION
+
+    def send(self, message: dict) -> bool:
+        """Can be called from every thread. Returns whether the message was sent, not whether it arrived."""
+        connection = self.connection
+        if connection is None or self.version < DEVICES_VERSION:
+            return False
+        try:
+            connection.send(json.dumps(message))
+            return True
+        except Exception as error:
+            # The connection's own thread notices the same and connects again
+            log.info("A message to the introducer was not sent (%s)", type(error).__name__)
+            return False
 
     def stop(self) -> None:
         with self.thread_lock:
@@ -309,15 +336,23 @@ class OutsideConnection:
             max_size=MAX_MESSAGE_BYTES,
         ) as connection:
             self.last_signed_at = signed_at
-            while True:
-                connection.send(ALIVE)
-                sent_at = time.monotonic()
-                usage = self.wait_for_answer(connection, sent_at + ANSWER_WAIT_S)
-                self.note_answer(host)
-                self.pass_on_usage(usage)
-                # Nothing is expected until the next minute, but an end of the connection is noticed at once
-                while self.receive(connection, sent_at + ALIVE_EVERY_S) is not None:
-                    pass
+            self.version = 0
+            try:
+                while True:
+                    connection.send(ALIVE)
+                    sent_at = time.monotonic()
+                    usage = self.wait_for_answer(connection, sent_at + ANSWER_WAIT_S)
+                    self.note_answer(host)
+                    self.pass_on_usage(usage)
+                    if self.connection is None:
+                        self.connection = connection
+                        if self.version >= DEVICES_VERSION:
+                            self.pass_on(self.on_connected)
+                    # An end of the connection is noticed at once too
+                    while (message := self.receive(connection, sent_at + ALIVE_EVERY_S)) is not None:
+                        self.read(message)
+            finally:
+                self.connection = None
 
     def receive(self, connection: "ClientConnection", until: float) -> Optional[object]:
         """The next message, or None when the time is over."""
@@ -335,14 +370,35 @@ class OutsideConnection:
     def wait_for_answer(self, connection: "ClientConnection", until: float) -> object:
         """Returns the introducer's report of its use, which nobody has checked yet."""
         while (message := self.receive(connection, until)) is not None:
-            try:
-                answer = json.loads(message)
-            except (ValueError, RecursionError):
-                continue
-            # A newer introducer may send messages that this version does not know yet
-            if isinstance(answer, dict) and answer.get("type") == "alive":
+            answer = self.read(message)
+            if answer.get("type") == "alive":
                 return answer.get("usage")
         raise NoAnswer
+
+    def read(self, text: object) -> dict:
+        """Understands one message, and passes it on when it is not for the connection itself."""
+        try:
+            message = json.loads(text)
+        except (ValueError, RecursionError):
+            return {}
+        if not isinstance(message, dict):
+            return {}
+        kind = message.get("type")
+        if kind == "hello":
+            self.version = message["version"] if type(message.get("version")) is int else 0
+        elif kind != "alive":
+            # A newer introducer may send messages that this version does not know yet
+            self.pass_on(self.on_message, message)
+        return message
+
+    def pass_on(self, receiver: Optional[Callable[..., object]], *message: dict) -> None:
+        """Paired devices are less important than the connection, so no error there may end the connection."""
+        if receiver is None:
+            return
+        try:
+            receiver(*message)
+        except Exception as error:
+            log.warning("Could not handle a message about paired devices (%s)", type(error).__name__)
 
     def note_answer(self, host: str) -> None:
         if self.status.state != "connected":

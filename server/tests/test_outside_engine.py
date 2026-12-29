@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from app import keys, outside
 from app.main import create_app
+from pairing_helpers import NewDevice, log_in_with_code
 
 INTRODUCER = Path(__file__).resolve().parents[2] / "introducer"
 ADMIN = "correct-horse-battery"
@@ -218,3 +219,60 @@ def test_the_setup_tool_and_the_server_understand_each_other(start, monkeypatch,
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+
+def test_a_device_is_paired_connects_and_is_removed(start, quick, run_introducer, tmp_path):
+    from websockets.sync.client import connect
+
+    app, port, database = start(), free_port(), tmp_path / "data" / "onlyguarder.sqlite3"
+    client = log_in_with_code(app, database, "admin", ADMIN)
+    setup = begin(client)
+    process = run_introducer(setup["public_key"], port)
+    address = f"127.0.0.1:{port}"
+    client.post("/outside/finish", json={"ticket": setup["ticket"], "host": address})
+    eventually(lambda: client.post("/me/pairings").status_code == 200)
+    code = client.post("/me/pairings").json()
+    state = lambda: client.get(f"/me/pairings/{code['id']}").json()["state"]
+
+    device = NewDevice(code["link"])
+    with connect(f"ws://{address}/device?pairing={device.shared.number}") as pairing_line:
+        pairing_line.send(json.dumps({"type": "pairing", "data": device.request()}))
+        assert device.read("waiting", json.loads(pairing_line.recv(10))["data"], setup["public_key"]) == {"key": setup["public_key"]}
+        eventually(lambda: state() == "asked")
+        # Somebody else with the same code
+        with connect(f"ws://{address}/device?pairing={device.shared.number}") as late:
+            assert json.loads(late.recv(10)) == {"type": "refused", "error": "code used"}
+        added = client.post(f"/me/pairings/{code['id']}/add").json()
+        told = device.read("result", json.loads(pairing_line.recv(10))["data"], setup["public_key"])
+
+    # The new device is let in at once, and home learns when it was there
+    with connect(f"ws://{address}{device.path(address, told['id'])}") as line:
+        assert json.loads(line.recv(10)) == {"type": "home", "silent": False, "since": None}
+        eventually(lambda: client.get("/me/paired-devices").json()[0]["last_seen_at"] is not None)
+        # The device stays connected while home connects again
+        app.state.outside_connection.address_changed()
+        line.send("ping")
+        assert line.recv(10) == "pong"
+
+        # Removed while the introducer is away. The next connection tells it
+        app.state.outside_connection.stop()
+        client = log_in_with_code(start(), database, "admin", ADMIN)
+        eventually(lambda: shown(client)["state"] == "connected")
+    stop_introducer(process)
+    eventually(lambda: shown(client)["state"] == "broken")
+    assert client.delete(f"/me/paired-devices/{added['id']}").status_code == 200
+    run_introducer(setup["public_key"], port)
+    eventually(lambda: client.post("/me/pairings").status_code == 200)
+    with connect(f"ws://{address}{device.path(address, told['id'])}") as line:
+        assert json.loads(line.recv(10)) == {"type": "refused", "error": "unknown"}
+
+
+def test_an_older_introducer_says_that_the_setup_is_needed(start, quick, run_introducer, monkeypatch, tmp_path):
+    client, port = log_in_with_code(start(), tmp_path / "data" / "onlyguarder.sqlite3", "admin", ADMIN), free_port()
+    setup = begin(client)
+    run_introducer(setup["public_key"], port)
+    # As if this server came from a later time
+    monkeypatch.setattr(outside, "DEVICES_VERSION", 3)
+    client.post("/outside/finish", json={"ticket": setup["ticket"], "host": f"127.0.0.1:{port}"})
+    eventually(lambda: "Run the setup" in client.post("/me/pairings").json()["detail"])
+    assert shown(client)["state"] == "connected"

@@ -113,7 +113,7 @@ def test_keys_are_never_in_an_answer_or_in_the_log(tmp_path, caplog):
     assert "/admin/settings" in paths and "/layout" in paths
     answers = []
     for path in paths:
-        for name, value in (("guard_id", "guard-1"), ("event_id", "1"), ("segment_id", "1")):
+        for name, value in (("guard_id", "guard-1"), ("event_id", "1"), ("segment_id", "1"), ("user_id", "1"), ("pairing_id", "x")):
             path = path.replace("{" + name + "}", value)
         assert "{" not in path
         answers.append(client.get(path, params={"from_ts": 0, "to_ts": 60}).text)

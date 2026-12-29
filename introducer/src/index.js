@@ -8,12 +8,14 @@
 //
 // The other messages of the home server:
 //   {"type":"devices","devices":[{"id","key"}]}   the whole list of paired devices, after every connection and
-//                                                 every change. Answered with {"type":"devices","count"} or
-//                                                 {"type":"devices","error"}. A device that is missing is cut off
+//                                                 every change. Answered with {"type":"devices","count","seen"} or
+//                                                 {"type":"devices","error"}. A device that is missing is cut off.
+//                                                 seen has the time of the last connection for each id
 //   {"type":"open_pairing","number","seconds"}    lets one device in with this number
 //   {"type":"pairing","data"}                     for the device that is being paired
 //   {"type":"close_pairing"}
-// It receives {"type":"pairing_joined"}, {"type":"pairing","data"} and {"type":"pairing_left"}.
+// It receives {"type":"pairing_joined"}, {"type":"pairing","data"}, {"type":"pairing_left"} and, when a paired
+// device connects, {"type":"device_seen","id","at"}.
 //
 // Devices open a WebSocket at /device (see device.js). A new one may only send {"type":"pairing","data"}, which
 // is passed on unread. A paired one is told {"type":"home","silent","since"} at once and after every change.
@@ -218,7 +220,8 @@ export class Introducer extends DurableObject {
       rows += 1;
     }
     this.count("messages", { otherRows: rows });
-    send(socket, { type: "devices", count: list.length });
+    const seen = sql.exec("SELECT id, signed_at FROM devices WHERE signed_at > 0").toArray();
+    send(socket, { type: "devices", count: list.length, seen: Object.fromEntries(seen.map((row) => [row.id, row.signed_at])) });
   }
 
   // Devices
@@ -246,6 +249,7 @@ export class Introducer extends DurableObject {
     const mark = `${DEVICE}:${device.id}`;
     for (const old of this.open(mark)) old.close(CLOSED_REPLACED, "replaced");
     const { response } = this.accept([DEVICE, mark], { messages: 0, silent: null });
+    for (const server of this.open(SERVER)) send(server, { type: "device_seen", id: device.id, at: device.time });
     this.tellDevices();
     return response;
   }

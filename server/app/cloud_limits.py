@@ -16,6 +16,8 @@ KINDS = ("connections", "messages", "checks", "rows_written")
 REQUEST_KINDS = ("connections", "messages", "checks")
 FREE_PER_DAY = 100_000
 WARN_AT_PERCENT = 70
+# From here on, everything that can wait does, so that signs of life go on until midnight
+STOP_AT_PERCENT = 90
 LARGEST_AMOUNT = 10**12
 
 REPORTED_AT_SETTING = "cloud_reported_at"
@@ -98,6 +100,11 @@ class CloudLimits:
             with self.open_db() as db:
                 db.execute("DELETE FROM settings WHERE key = ?", (WARNED_DAY_SETTING,))
             raise
+
+    def must_save(self, now: float) -> bool:
+        with self.open_db() as db:
+            amounts = used(db, utc_day(now).isoformat())
+        return amounts is not None and max(amounts.values()) * 100 >= STOP_AT_PERCENT * FREE_PER_DAY
 
     def describe(self, now: float) -> dict:
         today = utc_day(now)

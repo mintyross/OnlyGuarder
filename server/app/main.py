@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
-from app import cloud_limits, keys, outside
+from app import cloud_limits, keys, outside, pairing
 
 log = logging.getLogger("onlyguarder")
 GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -428,6 +428,10 @@ class DeviceSetup(BaseModel):
     label: Optional[str] = Field(default=None, max_length=CAMERA_LABEL_MAX)
     # Null means the camera is not placed in any room. A room left out of the request keeps the saved room.
     room_id: Optional[int] = None
+
+
+class DeviceName(BaseModel):
+    name: str = Field(min_length=1, max_length=pairing.NAME_MAX)
 
 
 class OutsideSetupStart(BaseModel):
@@ -951,7 +955,7 @@ def create_app(
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "onlyguarder.sqlite3"
     setup = sqlite3.connect(db_path)
-    setup.executescript(SCHEMA)
+    setup.executescript(SCHEMA + pairing.SCHEMA)
     # Databases created before a column existed get it added
     migrations = {
         "heartbeats": {
@@ -1592,7 +1596,10 @@ def create_app(
         ),
         allow_local=local_introducer,
         note_usage=cloud_use.note_report,
+        on_connected=lambda: paired_devices.connected(),
+        on_message=lambda message: paired_devices.received(message),
     )
+    paired_devices = pairing.PairedDevices(connect, outside_connection.send)
     app.state.outside_connection = outside_connection
     outside_connection.start_if_set_up()
 
@@ -1794,9 +1801,11 @@ def create_app(
             db.execute("DELETE FROM admin_recovery WHERE user_id = ?", (user_id,))
             db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             db.execute("DELETE FROM trusted_devices WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM paired_devices WHERE user_id = ?", (user_id,))
             remove_second_factor(db, user_id)
             db.execute("DELETE FROM login_attempts WHERE name_hash = ?", (hash_token(username.lower()),))
             _, expires_at = start_session(response, db, user_id, trust_device(request, response, db, user_id))
+        paired_devices.send_list()
         log.warning("The admin account %s got a new password with a code from the recovery command.", username)
         return describe_login(username, True, expires_at, second_factor=False)
 
@@ -1927,6 +1936,78 @@ def create_app(
         if is_current:
             response.delete_cookie(SESSION_COOKIE, path="/")
         return {"removed": device_id, "logged_out": is_current}
+
+    # Paired devices. A code belongs to the session that made it, and only that session can add the device
+
+    def pairing_owner(request: Request, user: dict) -> tuple:
+        return user["id"], session_key_of(request)
+
+    def removed_paired_device(user_id: int, device_id: int) -> dict:
+        if not paired_devices.remove(user_id, device_id):
+            raise HTTPException(status_code=404, detail="unknown device")
+        return {"removed": device_id}
+
+    @app.get("/me/paired-devices")
+    def list_paired_devices(user: dict = Depends(require_session)):
+        return paired_devices.of_user(user["id"])
+
+    @app.put("/me/paired-devices/{device_id}")
+    def rename_paired_device(device_id: int, body: DeviceName, user: dict = Depends(require_session)):
+        name = pairing.clean_name(body.name)
+        if not name:
+            raise HTTPException(status_code=422, detail="Enter a name.")
+        if not paired_devices.rename(user["id"], device_id, name):
+            raise HTTPException(status_code=404, detail="unknown device")
+        return {"id": device_id, "name": name}
+
+    @app.delete("/me/paired-devices/{device_id}")
+    def remove_paired_device(device_id: int, user: dict = Depends(require_recent_check)):
+        return removed_paired_device(user["id"], device_id)
+
+    @app.post("/me/pairings")
+    def begin_pairing(request: Request, user: dict = Depends(require_recent_check)):
+        if not user["second_factor"]:
+            raise HTTPException(status_code=409, detail="Set up your second factor first. Every paired device needs it.")
+        own_public_key()
+        with connect() as db:
+            host = outside.saved_host(db)
+        if host is None:
+            raise HTTPException(status_code=409, detail="The outside connection is not set up yet. An admin can do this in the settings.")
+        knows_devices = outside_connection.knows_devices()
+        if knows_devices is None:
+            raise HTTPException(status_code=409, detail="There is no outside connection at the moment. Try again in a minute.")
+        if not knows_devices:
+            raise HTTPException(
+                status_code=409, detail="Your introducer is too old for paired devices. Run the setup of the outside connection again."
+            )
+        if cloud_use.must_save(outside_connection.right_time()):
+            raise HTTPException(
+                status_code=409, detail="Today's free allowance at Cloudflare is almost used up. Pair the device after midnight UTC."
+            )
+        try:
+            # The address in this browser is the one the phone can use at home
+            return paired_devices.begin(pairing_owner(request, user), host, str(request.base_url).rstrip("/"))
+        except pairing.Refused as reason:
+            raise HTTPException(status_code=409, detail=str(reason))
+
+    @app.get("/me/pairings/{pairing_id}")
+    def get_pairing(pairing_id: str, request: Request, user: dict = Depends(require_session)):
+        found = paired_devices.describe(pairing_owner(request, user), pairing_id)
+        if found is None:
+            raise HTTPException(status_code=404, detail="This code has ended. Make a new one.")
+        return found
+
+    @app.post("/me/pairings/{pairing_id}/add")
+    def add_paired_device(pairing_id: str, request: Request, user: dict = Depends(require_session)):
+        try:
+            return paired_devices.add(pairing_owner(request, user), pairing_id)
+        except pairing.Refused as reason:
+            raise HTTPException(status_code=409, detail=str(reason))
+
+    @app.delete("/me/pairings/{pairing_id}")
+    def stop_pairing(pairing_id: str, request: Request, user: dict = Depends(require_session)):
+        paired_devices.stop(pairing_owner(request, user), pairing_id)
+        return {"ok": True}
 
     @app.get("/me/second-factor")
     def get_second_factor(request: Request, user: dict = Depends(require_session)):
@@ -2428,7 +2509,19 @@ def create_app(
             if row[0] and admin_count(db) <= 1:
                 raise HTTPException(status_code=409, detail="the last admin user cannot be deleted")
             db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        # The database has removed the paired devices of the account too
+        paired_devices.send_list()
         return {"removed": user_id}
+
+    @app.get("/admin/users/{user_id}/paired-devices", dependencies=[Depends(require_admin)])
+    def list_paired_devices_of(user_id: int):
+        return paired_devices.of_user(user_id)
+
+    @app.delete(
+        "/admin/users/{user_id}/paired-devices/{device_id}", dependencies=[Depends(require_admin), Depends(require_recent_check)]
+    )
+    def remove_paired_device_of(user_id: int, device_id: int):
+        return removed_paired_device(user_id, device_id)
 
     @app.delete("/admin/users/{user_id}/second-factor", dependencies=[Depends(require_admin), Depends(require_recent_check)])
     def reset_second_factor(user_id: int, admin: dict = Depends(require_admin)):

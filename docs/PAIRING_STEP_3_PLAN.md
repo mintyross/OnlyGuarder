@@ -1,6 +1,6 @@
 # Plan for step 3: the Viewer app for phones, and pairing
 
-Status: written on 2026-12-29 against commit `50f2053` and **approved by the owner the same day**. Part A is published as Guard 0.1.9. Part B is done and showed that the viewer works inside an app, see `experiments/viewer-app-test/RESULT.md`. Part C is published as Viewer 0.1.0 and works at home on the Poco. Part D is built and tested on a computer, and reaches Cloudflare with the setup in part G. This version replaces the two from 2026-12-28. It details step 3 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
+Status: written on 2026-12-29 against commit `50f2053` and **approved by the owner the same day**. Part A is published as Guard 0.1.9. Part B is done and showed that the viewer works inside an app, see `experiments/viewer-app-test/RESULT.md`. Part C is published as Viewer 0.1.0 and works at home on the Poco. Part D is built and tested on a computer, and reaches Cloudflare with the setup in part G. Part E is built and tested on a computer. This version replaces the two from 2026-12-28. It details step 3 of `PAIRING_AND_OFFLINE_ALARM_PLAN.md`. Section 2 lists where it differs from that plan.
 
 ## The plan in short
 

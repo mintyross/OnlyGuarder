@@ -13,18 +13,29 @@ async function server(introducer, time) {
   const connection = await connect(introducer, proof(introducer, home.privateKey, { time }));
   assert.equal((await connection.next()).type, "hello");
   const say = (message) => connection.send(JSON.stringify(message));
+  // Which devices have connected is noted here, so the other messages stay in their order
+  const seen = [];
+  const next = async () => {
+    for (;;) {
+      const message = await connection.next();
+      if (message.type !== "device_seen") return message;
+      seen.push(message);
+    }
+  };
   return {
     ...connection,
     say,
+    seen,
+    next,
     async alive() {
       say({ type: "alive" });
-      const answer = await connection.next();
+      const answer = await next();
       assert.equal(answer.type, "alive");
       return answer.usage;
     },
     async list(...devices) {
       say({ type: "devices", devices: devices.map(asListed) });
-      return connection.next();
+      return next();
     },
     // The sign of life after it shows that the number was taken over
     async openPairing(number, seconds = 60) {
@@ -63,12 +74,17 @@ test("a listed device gets in and hears about home", async (t) => {
   const introducer = await startIntroducer(t, home.publicKey);
   const [phone, computer] = [newDevice(), newDevice()];
   const atHome = await server(introducer);
-  assert.deepEqual(await atHome.list(phone, computer), { type: "devices", count: 2 });
+  assert.deepEqual(await atHome.list(phone, computer), { type: "devices", count: 2, seen: {} });
+  const time = Date.now();
   for (const device of [phone, computer]) {
-    const connection = await come(introducer, device);
+    const connection = await come(introducer, device, { time });
     assert.deepEqual(await connection.next(), { type: "home", silent: false, since: null });
     await works(connection);
   }
+  // Home hears of each connection at once, and with every list also of those it has missed
+  await atHome.alive();
+  assert.deepEqual(atHome.seen, [phone, computer].map(({ id }) => ({ type: "device_seen", id, at: time })));
+  assert.deepEqual((await atHome.list(phone)).seen, { [phone.id]: time });
 });
 
 test("strangers and copied proofs are refused", async (t) => {
@@ -146,7 +162,7 @@ test("devices stay connected when the home server connects again", async (t) => 
   const second = await server(introducer, time + 1);
   assert.equal(await first.closed, 4000);
   await works(connection);
-  assert.deepEqual(await second.list(phone), { type: "devices", count: 1 });
+  assert.equal((await second.list(phone)).count, 1);
   await works(connection);
 });
 
@@ -182,7 +198,7 @@ test("the next list cuts off a removed device and one with a new key", async (t)
     connections.push(connection);
   }
   const renewed = { ...newDevice(), id: changed.id };
-  assert.deepEqual(await atHome.list(kept, renewed), { type: "devices", count: 2 });
+  assert.deepEqual(await atHome.list(kept, renewed), { type: "devices", count: 2, seen: { [kept.id]: time } });
   assert.equal(await connections[0].closed, 4004);
   assert.equal(await connections[1].closed, 4004);
   await works(connections[2]);
@@ -192,7 +208,7 @@ test("the next list cuts off a removed device and one with a new key", async (t)
   await (await come(introducer, renewed, { time: time + 1 })).next();
   // A kept device keeps its last time, so an old proof stays worthless
   assert.equal((await refusal(await come(introducer, kept, { time }))).error, "used");
-  assert.deepEqual(await atHome.list(), { type: "devices", count: 0 });
+  assert.deepEqual(await atHome.list(), { type: "devices", count: 0, seen: {} });
   assert.equal(await connections[2].closed, 4004);
 });
 

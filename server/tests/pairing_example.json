@@ -1,0 +1,27 @@
+{
+  "introducer": "introducer-0123456789abcdef0123.example.workers.dev",
+  "link": "https://introducer-0123456789abcdef0123.example.workers.dev/#DxDds9wmGAwipS-2wcVlYAlk_3F7DnfvgqaCaP9pRRQg",
+  "secret": "DxDds9wmGAwipS-2wcVlYA",
+  "number": "gB0fUjxzrIFd-XfgMNU4MQ",
+  "to_server": "5Df8W0AF2FzkHb0c4pAiuxGo4BuUVGZdNSwR6945mJI",
+  "to_device": "RE5WnWMcwVrdFBgKXqEcGCKVzhb7UdmIU5bGvQHP6E4",
+  "server_key": "BI_jS99hKgZv6ggeu8CzEPNb16WseBSeUet2F_qymd0AvMgM9HS3PayXr3QfXvhOXx0oyBHEbHbiKmQ_My4nOpM",
+  "device_key": "BLJDVQxCr0D75jVYnVMFm0KFvNGADFVt088_qK33yYrOF_M0tfgSjIM8QejdwyJbeP4XXLtM2mly3NnGsHnTNPo",
+  "request": {
+    "body": "{\"key\": \"BLJDVQxCr0D75jVYnVMFm0KFvNGADFVt088_qK33yYrOF_M0tfgSjIM8QejdwyJbeP4XXLtM2mly3NnGsHnTNPo\", \"kind\": \"phone\", \"name\": \"Test phone\"}",
+    "sealed": "aXNX14Zqi5l2X2PBXM09jitdbCLcs0Lo5MjhzOVqzoNbrzzAiZhvhIwB2wahUFeFiyxxFjG_8KOMkMc9pRZBQMeOoszS_V7mtkUGR4bndR3rgFQzUcqG5DTIYxYblheHo5x44gICrUlBHRhvWVSzMK8vmmYWL8LUsY2dukvPXBg5cDT3z-5wRAf5BNvMgFngOPw0WD_ya1WqQq23gULJANPz0Oh88_FcBJX4P4DMqVgzTX5EZ4w-T0f_N8o0k9SX9c5nU4fg8y7YAUb05na5Eu1F0-p72frYYmKxzoae819Bf_B0H_mVXMYGR1_cFcVtRTFR-47xodmGmo4J7K5YNs3nGYgs4V0cHUJgAxtI9XSUfoBEOrEjL_BlZ7SUqbiANwqUtA"
+  },
+  "waiting": {
+    "body": "{\"key\": \"BI_jS99hKgZv6ggeu8CzEPNb16WseBSeUet2F_qymd0AvMgM9HS3PayXr3QfXvhOXx0oyBHEbHbiKmQ_My4nOpM\"}",
+    "sealed": "q2ABir7etgasT_8gwfl9u8T7SRKfMs6ItUzBXjryCgxtJVZEivEXQDCjUajIr-CIhtYOYfojh-yVaA3YME6wVMT7lRccWbd0B5tVtBF0tHf8fCXKmtTMFGA7G2FTLxuTuwxzTyE6yF9j6XoqlNr4v6reHp7WzNcTlPTve6TQsS-py1e7R0yNUDYgXffHIhsNgb3wPFsOMnWwVx4Wd_Jbr_m-AxYnpfjdzDaBN0lHVvGXx2zSNREXimulNTNt4m2p7uepNRDZ3oGIt0PvzE7UgQ1pYG5dA7ex6fo1oGuXx6c0MB9K5uq6tmNUt8zLvUM5M33JAHU"
+  },
+  "result": {
+    "body": "{\"id\": \"AAECAwQFBgcICQoLDA0ODw\", \"home\": [\"http://192.168.1.50:8000\"]}",
+    "sealed": "zKPOUJtVagPW8o3U7pvANopVEcVFYTnh1haY74NXmXLX-oQLMBowA9rlufAysn0sV0bcYicrARbH2ZgmaVTnXxmj0w5TMS_O4erKyiwSkJmWnGd_i-5sBItP5YZCTj4nsKU3FIvJZyMytrcuwffxkFhs2Hp2goRcggh-FXpsin4hyU_-qIm9-bONfR2OVHpVsvxlcNfqS57lo7fTRodgqwMDKBfHyX01mstrUg2bJkqbmymxP484sbfspYIz2QKQfhQSJBeYUm8XqgX8OYte2RX_0iBku7KJteQdvEY"
+  },
+  "connect": {
+    "id": "AAECAwQFBgcICQoLDA0ODw",
+    "time": 1790000000000,
+    "signature": "tESzl7IB8f_S2XiCuk3jYQh3_VzgWDFvbxzaSTsAaqjnpXPzaVbRBXq0GLGwsnZQnf1ZWnEEDmXnSC-oCwii6g"
+  }
+}
