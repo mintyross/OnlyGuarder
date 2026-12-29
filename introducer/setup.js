@@ -7,51 +7,20 @@
 // Cloudflare's own tool, Wrangler, does the login and the upload. Its login is kept in a temporary folder
 // and is ended and deleted at the end, also after an error. Nothing is written into the repository.
 
-import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-const FOLDER = fileURLToPath(new URL(".", import.meta.url));
-const WRANGLER = join(FOLDER, "node_modules", "wrangler", "bin", "wrangler.js");
-export const PERMISSIONS = ["account:read", "workers_scripts:write"];
-
-// Wrangler gets only these variables. Others could hold a login for a different account, or tell Wrangler
-// that a program started it, and it would then choose the public name of the account without asking
-const PASSED_ON = new Set([
-  "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
-  "HOMEDRIVE", "HOMEPATH", "USERNAME", "USER", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
-  "PROGRAMFILES(X86)", "LANG", "TERM", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
-]);
+import { pathToFileURL } from "node:url";
+import {
+  deployCommand, FOLDER, introducerName, isBegun, PERMISSIONS, post, readDeployedHost, startWrangler, WRANGLER, wranglerEnvironment,
+} from "./steps.js";
 
 export class Stopped extends Error {}
 
-function wranglerEnvironment(loginFolder) {
-  const passedOn = Object.entries(process.env).filter(([name]) => PASSED_ON.has(name.toUpperCase()));
-  return {
-    ...Object.fromEntries(passedOn),
-    XDG_CONFIG_HOME: loginFolder,
-    XDG_CACHE_HOME: loginFolder,
-    WRANGLER_CACHE_DIR: join(loginFolder, "cache"),
-    WRANGLER_LOG_PATH: join(loginFolder, "logs"),
-    WRANGLER_OUTPUT_FILE_PATH: join(loginFolder, "output"),
-    WRANGLER_SEND_METRICS: "false",
-    WRANGLER_SEND_ERROR_REPORTS: "false",
-    WRANGLER_HIDE_BANNER: "true",
-    WRANGLER_NO_SKILLS_UPDATE_PROMPTS: "true",
-    CLOUDFLARE_AUTH_USE_KEYRING: "false",
-  };
-}
-
 function runWrangler(program, loginFolder, args) {
-  const child = spawn(process.execPath, [program, ...args], {
-    cwd: FOLDER,
-    env: wranglerEnvironment(loginFolder),
-    stdio: "inherit",
-  });
+  const child = startWrangler(program, loginFolder, args);
   return new Promise((resolve, reject) => {
     child.on("error", reject);
     child.on("exit", (code) => resolve(code === 0));
@@ -66,27 +35,6 @@ export function serverAddress(text) {
   } catch {
     return null;
   }
-}
-
-// A refusal has the server's own words, and refused tells it from a server that cannot be reached
-async function post(server, path, body) {
-  let response;
-  let reply;
-  try {
-    response = await fetch(`${server}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      redirect: "error",
-      signal: AbortSignal.timeout(20_000),
-    });
-    reply = await response.json();
-  } catch {
-    throw new Error(`The home server does not answer at ${server}.`);
-  }
-  if (response.ok) return reply;
-  const text = typeof reply.detail === "string" ? reply.detail : `The home server answered with error ${response.status}.`;
-  throw Object.assign(new Error(text), { refused: true });
 }
 
 async function logIn(wrangler, { ask, say }) {
@@ -109,11 +57,9 @@ async function begin({ ask, say }) {
     }
     const code = (await ask("Code: ")).trim();
     try {
-      const { public_key: publicKey, ticket, host } = await post(server, "/outside/begin", { code });
-      if (!/^[A-Za-z0-9_-]{87}$/.test(publicKey) || typeof ticket !== "string") {
-        throw new Error("The home server gave an answer that this tool does not understand.");
-      }
-      return { server, publicKey, ticket, host };
+      const begun = await post(server, "/outside/begin", { code });
+      if (!isBegun(begun)) throw new Error("The home server gave an answer that this tool does not understand.");
+      return { server, publicKey: begun.public_key, ticket: begun.ticket, host: begun.host };
     } catch (error) {
       say(error.message);
       if (!error.refused) server = null;
@@ -121,28 +67,16 @@ async function begin({ ask, say }) {
   }
 }
 
-// The address of the uploaded introducer, from the file in which Wrangler reports its results
-export function deployedHost(output, name) {
-  const lines = output.split("\n").filter(Boolean).map((line) => JSON.parse(line));
-  const targets = lines.filter(({ type }) => type === "deploy").at(-1)?.targets ?? [];
-  const hosts = targets.map((target) => target.replace(/^https:\/\//, "").replace(/\/$/, ""));
-  return hosts.find((host) => host.startsWith(`${name}.`) && host.endsWith(".workers.dev")) ?? null;
-}
-
 async function deploy(wrangler, loginFolder, { publicKey, host }, { say }) {
-  // The random part keeps strangers from finding the introducer
-  const present = host?.split(".")[0];
-  const name = present ?? `introducer-${randomBytes(10).toString("hex")}`;
-  say(present ? "\nStep 3 of 3: updating your introducer.\n" : "\nStep 3 of 3: creating your introducer.");
-  if (!present) {
+  const name = introducerName(host);
+  say(host ? "\nStep 3 of 3: updating your introducer.\n" : "\nStep 3 of 3: creating your introducer.");
+  if (!host) {
     say("A new Cloudflare account first asks for a workers.dev subdomain. Answer yes and type a neutral name.");
     say("It is part of a public address, so do not use your own name, your address or the name of this project.\n");
   }
-  const uploaded = await wrangler([
-    "deploy", "--config", join(FOLDER, "wrangler.jsonc"), "--name", name, "--var", `SERVER_PUBLIC_KEY:${publicKey}`,
-  ]);
+  const uploaded = await wrangler(deployCommand(name, publicKey));
   if (!uploaded) throw new Error("The upload to Cloudflare did not work. The lines above show why. Start again with a new code.");
-  const uploadedHost = deployedHost(readFileSync(join(loginFolder, "output"), "utf8"), name);
+  const uploadedHost = readDeployedHost(loginFolder, name);
   if (!uploadedHost) {
     throw new Error(`The introducer "${name}" was uploaded, but it has no workers.dev address. Delete it at Cloudflare and start again.`);
   }

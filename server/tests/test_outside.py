@@ -39,6 +39,7 @@ class StandIn:
         # Refusals to give, one for each try, and whether signs of life stay without an answer
         self.refusals = []
         self.silent = False
+        self.more = {}
         self.server = serve(self.talk, "127.0.0.1", port, process_request=self.check)
         self.host = "127.0.0.1:%d" % self.server.socket.getsockname()[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -66,7 +67,7 @@ class StandIn:
 
     def talk(self, connection):
         self.connections.append(connection)
-        connection.send('{"type":"hello","version":1}')
+        connection.send(json.dumps({"type": "hello", "version": 1, **self.more}))
         for message in connection:
             assert json.loads(message) == {"type": "alive"}
             self.alive_at.append(time.monotonic())
@@ -330,6 +331,17 @@ def test_it_connects_and_sends_signs_of_life(start, quick, stand_in):
 
 
 @connects
+def test_the_introducer_tells_its_build(start, quick, stand_in):
+    app, introducer = start(), stand_in()
+    client = log_in(app)
+    for more, build in (({"build": "0123456789abcdef"}, "0123456789abcdef"), ({"build": "<b>x</b>"}, None), ({}, None)):
+        introducer.more, before = more, len(introducer.connections)
+        set_up(client, introducer)
+        eventually(lambda: len(introducer.connections) > before and state(client) == "connected")
+        assert app.state.outside_connection.build == build
+        assert client.delete("/admin/outside").status_code == 200
+
+
 def test_the_first_sign_of_life_does_not_wait_for_a_minute(start, stand_in):
     client, introducer = log_in(start()), stand_in()
     set_up(client, introducer)

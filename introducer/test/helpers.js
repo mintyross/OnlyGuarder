@@ -21,14 +21,14 @@ export function newKey() {
   return { privateKey, publicKey: point.toString("base64url") };
 }
 
-export async function startIntroducer(t, publicKey, { entry = "src/index.js", folder, port, limits, google } = {}) {
+export async function startIntroducer(t, publicKey, { entry = "src/index.js", folder, port, limits, google, bindings = {} } = {}) {
   const introducer = new Miniflare(convertV4MiniflareOptions({
     name: "introducer",
     modulesRoot: ROOT,
     // The first one is the program itself
     modules: [...new Set([entry, "src/index.js", "src/alarms.js", "src/device.js", "src/proof.js"])].map((path) => ({ type: "ESModule", path: `${ROOT}${path}` })),
     compatibilityDate: "2026-12-17",
-    bindings: publicKey === undefined ? {} : { SERVER_PUBLIC_KEY: publicKey },
+    bindings: publicKey === undefined ? {} : { SERVER_PUBLIC_KEY: publicKey, ...bindings },
     durableObjects: { INTRODUCER: { className: "Introducer", useSQLite: true } },
     ratelimits: limits,
     // What the introducer sends to the internet arrives here instead

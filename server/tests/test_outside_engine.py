@@ -18,7 +18,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from app import alerts, keys, outside, pairing
+from app import alerts, introducer_build, keys, outside, pairing
 from app.main import create_app
 from pairing_helpers import NewDevice, log_in_with_code
 
@@ -212,7 +212,8 @@ def test_the_setup_tool_and_the_server_understand_each_other(start, monkeypatch,
             assert result.returncode == 0, result.stderr
             login, deploy, logout = json.loads(result.stdout)
             with closing(sqlite3.connect(tmp_path / "data" / "onlyguarder.sqlite3")) as db:
-                assert deploy[-1] == "SERVER_PUBLIC_KEY:" + keys.public_key_text(keys.server_key(db))
+                assert "SERVER_PUBLIC_KEY:" + keys.public_key_text(keys.server_key(db)) in deploy
+            assert f"BUILD:{introducer_build.of_folder(INTRODUCER)}" in deploy
             hosts.append(shown(client)["host"])
             assert hosts[-1].startswith(deploy[deploy.index("--name") + 1] + ".")
         assert hosts[0] == hosts[1]

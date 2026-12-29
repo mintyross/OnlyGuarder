@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -73,8 +74,9 @@ def shown(unit, name):
     return must("systemctl", "show", f"--property={name}", "--value", unit)
 
 
-def register():
-    return run("bash", INSTALLED / "server" / "introducer-service.sh")
+def register(port=8000):
+    script = INSTALLED / "server" / "introducer-service.sh"
+    return run("bash", script, env={**os.environ, "ONLYGUARDER_PORT": str(port)})
 
 
 def as_server(*words):
@@ -165,7 +167,12 @@ if os.environ.get("ONLYGUARDER_THROWAWAY_MACHINE") != "yes" or os.getuid() != 0:
 
 print(must("systemctl", "--version").splitlines()[0], flush=True)
 must("bash", REPOSITORY / "server" / "install.sh")
-check("without the program nothing is registered", not UNIT_FILE.exists() and not RULE.exists())
+check("the installer registers the service", UNIT_FILE.exists() and RULE.exists())
+program = INSTALLED / "introducer" / "service.py"
+real_program = program.read_bytes()
+program.unlink()
+check("without the program nothing is registered",
+      register().returncode == 0 and not UNIT_FILE.exists() and not RULE.exists())
 owners = must("find", INSTALLED / "server", INSTALLED / "viewer", INSTALLED / "introducer", "!", "-uid", "0")
 check("only root owns the installed files", not owners, owners[:300])
 
@@ -191,9 +198,7 @@ def greet():
 
 threading.Thread(target=greet, daemon=True).start()
 
-shutil.copy(HERE / "probe.py", INSTALLED / "introducer" / "probe.py")
-program = INSTALLED / "introducer" / "service.sh"
-program.write_text('exec /usr/bin/python3 -I "$(dirname "$0")/probe.py" "$1"\n')
+shutil.copy(HERE / "probe.py", program)
 
 # The registration
 
@@ -286,5 +291,53 @@ if (NODE / "bin" / "node").exists():
     use = steps[-1] if steps else {}
 else:
     check("Node.js is there for the real tool", False, f"{NODE} is missing")
+
+# The real program, with a home that is played here. It stops the setup when the login code is there, so nobody logs in
+# at Cloudflare and nothing is uploaded
+
+steps = []
+
+
+class Played(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/outside/begin":
+            good = body == {"code": "ABCD-EFGH-JKMN-PQRS"}
+            reply = {"ticket": "a ticket", "public_key": "A" * 87, "host": None}
+        else:
+            good = self.path == "/outside/progress" and body.pop("ticket") == "a ticket"
+            if not steps or steps[-1] != body:
+                steps.append(body)
+            reply = {"stop": body["step"] == "code"}
+        answer = json.dumps(reply).encode()
+        self.send_response(200 if good else 400)
+        self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+    def log_message(self, *_):
+        pass
+
+
+threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 8098), Played).serve_forever, daemon=True).start()
+program.write_bytes(real_program)
+check("the real program is registered", register(8098).returncode == 0)
+as_server("bash", "-c", f"printf ABCD-EFGH-JKMN-PQRS > {CODE}")
+began = time.monotonic()
+as_server(*START)
+ended = wait_for_end(240)
+log = run("journalctl", "-u", UNIT, "--no-pager", "-o", "cat", "-n", "15").stdout
+check("the real program ends", ended, log)
+names = [step["step"] for step in steps]
+check("the real program gets the tools and a login code, and stops when it is told to",
+      names == ["preparing", "code", "logging_out", "failed"], f"{names} {log}")
+check("it tells the end", steps[-1:] == [{"step": "failed", "logged_out": True, "reason": "stopped"}], steps[-1:])
+left = must("find", "/tmp", "/var/tmp", "/run", "-name", "onlyguarder-introducer", "-o", "-name", "node.tar.xz")
+check("the real program leaves nothing", not left, left)
+print(f"           {round(time.monotonic() - began)} seconds")
+steps.clear()
+as_server("bash", "-c", f"printf 'root:x:0:0' > {CODE}")
+as_server(*START)
+check("something that is not a code is sent nowhere", wait_for_end(60) and not steps, steps)
 
 finish(f" The real tool used {use.get('memory_mb')} MB of memory and {use.get('disk_mb')} MB of disk." if use else "")

@@ -1,0 +1,10 @@
+{
+  "files": {
+    "wrangler.jsonc": "{ \"name\": \"example\" }\n",
+    "src/index.js": "// Grüße\nexport default {};\n",
+    "src/a.js": "const a = 1;\n",
+    "page/index.html": "<!doctype html>\n<title>Example</title>\n",
+    "page/_headers": "/*\n  X-Frame-Options: DENY\n"
+  },
+  "checksum": "07c70603c80025d0"
+}

@@ -166,7 +166,8 @@ export class Introducer extends DurableObject {
     this.count("connections", { signedAt, aliveAt: Date.now(), otherRows: 1 });
     await this.ctx.storage.setAlarm(Date.now() + this.checkEveryMs);
     this.alarms.homeIsBack(Date.now());
-    send(socket, { type: "hello", version: PROTOCOL_VERSION });
+    // The build tells home whether its copy of the introducer is a newer one
+    send(socket, { type: "hello", version: PROTOCOL_VERSION, ...(this.env.BUILD ? { build: this.env.BUILD } : {}) });
     // Repeated with every connection until home has noted them
     for (const silence of this.alarms.ended()) send(socket, { type: "silence", ...silence });
     this.tellDevices();

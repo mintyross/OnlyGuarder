@@ -5,7 +5,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { deployedHost, PERMISSIONS, serverAddress, setUp } from "../setup.js";
+import { serverAddress, setUp } from "../setup.js";
+import { buildOf, deployedHost, FOLDER, PERMISSIONS } from "../steps.js";
 import { fakeWrangler } from "./fake-wrangler.js";
 import { newKey } from "./helpers.js";
 
@@ -66,7 +67,8 @@ test("the setup logs in, uploads with the server's key, tells the server and log
   const { args } = calls[1];
   const name = args[args.indexOf("--name") + 1];
   assert.match(name, /^introducer-[0-9a-f]{20}$/);
-  assert.equal(args[args.indexOf("--var") + 1], `SERVER_PUBLIC_KEY:${publicKey}`);
+  const variables = args.filter((_, index) => args[index - 1] === "--var");
+  assert.deepEqual(variables, [`SERVER_PUBLIC_KEY:${publicKey}`, `BUILD:${buildOf(FOLDER)}`]);
   assert.deepEqual(home.requests, [
     ["/outside/begin", { code: CODE }],
     ["/outside/finish", { ticket: "a ticket", host: `${name}.example.workers.dev` }],

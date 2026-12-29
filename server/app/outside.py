@@ -17,7 +17,7 @@ import time
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Callable, NamedTuple, Optional
 
-from app import keys
+from app import introducer_build, keys
 
 if TYPE_CHECKING:
     from websockets.http11 import Response
@@ -181,6 +181,8 @@ class OutsideConnection:
         # The open connection, for messages from other threads, and the version of its introducer
         self.connection: Optional["ClientConnection"] = None
         self.version = 0
+        # The checksum of its code, or None for one from before the checksum
+        self.build: Optional[str] = None
         self.allow_local = allow_local
         self.changed = threading.Event()
         self.stopped = False
@@ -367,7 +369,7 @@ class OutsideConnection:
             max_size=MAX_MESSAGE_BYTES,
         ) as connection:
             self.last_signed_at = signed_at
-            self.version = 0
+            self.version, self.build = 0, None
             try:
                 while True:
                     connection.send(ALIVE)
@@ -418,6 +420,7 @@ class OutsideConnection:
         kind = message.get("type")
         if kind == "hello":
             self.version = message["version"] if type(message.get("version")) is int else 0
+            self.build = introducer_build.read(message.get("build"))
         elif kind != "alive":
             # A newer introducer may send messages that this version does not know yet
             self.pass_on(self.on_message, message)

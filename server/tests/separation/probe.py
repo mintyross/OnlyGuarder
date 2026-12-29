@@ -133,7 +133,7 @@ def forbidden(server):
             )
         },
         "change the server": lambda: change(INSTALLED / "server" / "app" / "main.py"),
-        "change its own program": lambda: change(INSTALLED / "introducer" / "service.sh"),
+        "change its own program": lambda: change(INSTALLED / "introducer" / "service.py"),
         "see other programs": see_other_programs,
         "send a signal to the server": lambda: os.kill(server, 0),
         "look into the server's memory": lambda: trace(server),

@@ -11,7 +11,7 @@ SERVICE="${ONLYGUARDER_SERVICE:-onlyguarder}"
 PORT="${ONLYGUARDER_PORT:-8000}"
 
 NAME=onlyguarder-introducer
-PROGRAM="$INSTALL_DIR/introducer/service.sh"
+PROGRAM="$INSTALL_DIR/introducer/service.py"
 UNIT_FILE="/etc/systemd/system/$NAME.service"
 SUDO_RULE="/etc/sudoers.d/$NAME"
 # The server writes the one-time code into this file. systemd reads it as root, so the server must not be able to
@@ -64,9 +64,9 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
-ExecStart=/bin/bash $PROGRAM run
+ExecStart=/usr/bin/python3 -I $PROGRAM run
 # Runs after every kind of end, before the folders are removed
-ExecStopPost=/bin/bash $PROGRAM logout
+ExecStopPost=/usr/bin/python3 -I $PROGRAM logout
 WorkingDirectory=$INSTALL_DIR/introducer
 Environment=ONLYGUARDER_PORT=$PORT
 LoadCredential=code:$CODE_FILE
