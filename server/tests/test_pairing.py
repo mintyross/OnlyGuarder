@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 import pairing_helpers
 from app import pairing
-from app.main import create_app, hash_recovery_code
+from app.main import create_app, hash_recovery_code, totp_code
 from pairing_helpers import NewDevice, current_code, log_in_with_code
 
 ADMIN = "correct-horse-battery"
@@ -84,8 +84,12 @@ def with_viewer(app):
     return admin, admin.post("/admin/users", json=viewer).json()["id"]
 
 
-def begin(client):
-    reply = client.post("/me/pairings")
+def notifications(app):
+    return query(app, "SELECT kind, title, message, muted FROM notifications ORDER BY id")
+
+
+def begin(client, user_id=None):
+    reply = client.post("/admin/pairings", json={"user_id": user_id})
     assert reply.status_code == 200, reply.text
     return reply.json()
 
@@ -97,16 +101,16 @@ def ask(introducer, link, **options):
     return device
 
 
-def pair(client, introducer, **options):
-    code = begin(client)
+def pair(client, introducer, user_id=None, **options):
+    code = begin(client, user_id)
     device = ask(introducer, code["link"], **options)
-    added = client.post(f"/me/pairings/{code['id']}/add")
+    added = client.post(f"/admin/pairings/{code['id']}/add")
     assert added.status_code == 200, added.text
     return device, added.json()["id"]
 
 
 def state(client, code):
-    return client.get(f"/me/pairings/{code['id']}").json()["state"]
+    return client.get(f"/admin/pairings/{code['id']}").json()["state"]
 
 
 # The rules that all three languages share
@@ -191,14 +195,14 @@ def test_a_phone_is_paired(app, introducer):
     introducer.says(type="pairing_joined")
     assert state(client, code) == "joined"
     introducer.says(type="pairing", data=device.request())
-    shown = client.get(f"/me/pairings/{code['id']}").json()
+    shown = client.get(f"/admin/pairings/{code['id']}").json()
     assert (shown["state"], shown["device"]) == ("asked", {"kind": "phone", "name": "Test phone"})
     [answer] = introducer.take()
     assert device.read("waiting", answer["data"], server_key) == {"key": server_key}
     # Nothing is stored before somebody presses Add
     assert client.get("/me/paired-devices").json() == []
 
-    added = client.post(f"/me/pairings/{code['id']}/add").json()
+    added = client.post(f"/admin/pairings/{code['id']}/add").json()
     # The list comes first, so the introducer knows the device when it connects with its number
     listed, result, closed = introducer.take()
     told = device.read("result", result["data"], server_key)
@@ -208,45 +212,45 @@ def test_a_phone_is_paired(app, introducer):
     [row] = client.get("/me/paired-devices").json()
     assert (row["id"], row["kind"], row["name"], row["last_seen_at"]) == (added["id"], "phone", "Test phone", None)
     assert state(client, code) == "added"
-    assert client.post(f"/me/pairings/{code['id']}/add").status_code == 409
+    assert client.post(f"/admin/pairings/{code['id']}/add").status_code == 409
     # The app itself never learned the random number of the device from this list
     assert told["id"] not in client.get("/me/paired-devices").text
 
 
 def test_what_pairing_needs(app, introducer, clock):
-    assert TestClient(app).post("/me/pairings").status_code == 401
-    without = TestClient(app)
+    assert TestClient(app).post("/admin/pairings").status_code == 401
+    without = TestClient(app, base_url="http://192.168.1.50:8000", client=("192.168.1.20", 50000))
     assert without.post("/login", json={"username": "admin", "password": ADMIN}).status_code == 200
-    assert "second factor" in without.post("/me/pairings").json()["detail"]
+    assert "second factor" in without.post("/admin/pairings").json()["detail"]
     client = log_in(app)
     begin(client)
 
     introducer.outside.version = 1
-    assert "Run the setup" in client.post("/me/pairings").json()["detail"]
+    assert "Run the setup" in client.post("/admin/pairings").json()["detail"]
     introducer.outside.version = 2
     introducer.broken = True
-    assert client.post("/me/pairings").status_code == 409
+    assert client.post("/admin/pairings").status_code == 409
     introducer.outside.connection = None
-    assert "no outside connection" in client.post("/me/pairings").json()["detail"]
+    assert "no outside connection" in client.post("/admin/pairings").json()["detail"]
     introducer.outside.connection, introducer.broken = introducer, False
     begin(client)
 
     day = time.strftime("%Y-%m-%d", time.gmtime())
     query(app, "INSERT INTO cloud_usage (day, kind, amount) VALUES (?, 'rows_written', 90000)", (day,))
-    assert "allowance" in client.post("/me/pairings").json()["detail"]
+    assert "allowance" in client.post("/admin/pairings").json()["detail"]
     query(app, "UPDATE cloud_usage SET amount = 89999")
     begin(client)
 
     query(app, "DELETE FROM settings WHERE key = 'outside_host'")
-    assert "not set up" in client.post("/me/pairings").json()["detail"]
+    assert "not set up" in client.post("/admin/pairings").json()["detail"]
     clock(10 * 60 + 1)
-    assert client.post("/me/pairings").status_code == 428
+    assert client.post("/admin/pairings").status_code == 428
 
 
 def test_a_code_ends_after_ten_minutes_or_with_a_new_one(app, introducer, clock):
     client = log_in(app)
     old, new = begin(client), begin(client)
-    assert client.get(f"/me/pairings/{old['id']}").status_code == 404
+    assert client.get(f"/admin/pairings/{old['id']}").status_code == 404
     ask(introducer, old["link"])
     assert state(client, new) == "failed"
 
@@ -256,7 +260,7 @@ def test_a_code_ends_after_ten_minutes_or_with_a_new_one(app, introducer, clock)
     assert state(client, code) == "asked"
     clock(1)
     assert state(client, code) == "ended"
-    assert client.post(f"/me/pairings/{code['id']}/add").status_code == 409
+    assert client.post(f"/admin/pairings/{code['id']}/add").status_code == 409
     assert query(app, "SELECT * FROM paired_devices") == []
 
 
@@ -267,7 +271,7 @@ def test_only_the_first_device_can_use_a_code(app, introducer):
     # The introducer refuses a second one. If it did not, the server would end the pairing
     ask(introducer, code["link"], name="Second")
     assert state(client, code) == "failed"
-    assert client.post(f"/me/pairings/{code['id']}/add").status_code == 409
+    assert client.post(f"/admin/pairings/{code['id']}/add").status_code == 409
 
 
 def test_a_device_cannot_change_its_request(app, introducer):
@@ -293,7 +297,7 @@ def test_nonsense_a_leaving_device_and_a_new_connection_end_the_pairing(app, int
     ask(introducer, code["link"])
     introducer.says(type="pairing_left")
     assert state(client, code) == "left"
-    assert client.post(f"/me/pairings/{code['id']}/add").status_code == 409
+    assert client.post(f"/admin/pairings/{code['id']}/add").status_code == 409
 
     code = begin(client)
     ask(introducer, code["link"])
@@ -310,7 +314,7 @@ def test_a_device_can_be_refused(app, introducer):
     code = begin(client)
     device = ask(introducer, code["link"])
     introducer.take()
-    assert client.delete(f"/me/pairings/{code['id']}").status_code == 200
+    assert client.delete(f"/admin/pairings/{code['id']}").status_code == 200
     result, closed = introducer.take()
     message = pairing.unseal(device.shared.to_device, "result", result["data"])
     assert json.loads(message["body"]) == {"refused": True}
@@ -319,21 +323,21 @@ def test_a_device_can_be_refused(app, introducer):
     assert client.get("/me/paired-devices").json() == []
     # A closed window ends an unused code
     code = begin(client)
-    client.delete(f"/me/pairings/{code['id']}")
+    client.delete(f"/admin/pairings/{code['id']}")
     assert state(client, code) == "ended"
 
 
 def test_only_the_session_that_made_the_code_can_use_it(app, introducer):
-    admin, _ = with_viewer(app)
-    viewer = log_in(app, "viewer", VIEWER)
-    code = begin(viewer)
+    admin, viewer_id = with_viewer(app)
+    assert admin.post("/admin/users", json={"username": "second", "password": VIEWER, "is_admin": True}).status_code == 200
+    code = begin(admin)
     ask(introducer, code["link"])
-    for other in (admin, log_in(app, "viewer", VIEWER)):
-        assert other.get(f"/me/pairings/{code['id']}").status_code == 404
-        assert other.post(f"/me/pairings/{code['id']}/add").status_code == 409
-        other.delete(f"/me/pairings/{code['id']}")
-    assert state(viewer, code) == "asked"
-    assert viewer.post(f"/me/pairings/{code['id']}/add").status_code == 200
+    for other in (log_in(app), log_in(app, "second", VIEWER)):
+        assert other.get(f"/admin/pairings/{code['id']}").status_code == 404
+        assert other.post(f"/admin/pairings/{code['id']}/add").status_code == 409
+        other.delete(f"/admin/pairings/{code['id']}")
+    assert state(admin, code) == "asked"
+    assert admin.post(f"/admin/pairings/{code['id']}/add").status_code == 200
 
 
 def test_a_device_is_not_added_when_it_cannot_be_told(app, introducer):
@@ -341,7 +345,7 @@ def test_a_device_is_not_added_when_it_cannot_be_told(app, introducer):
     code = begin(client)
     ask(introducer, code["link"])
     introducer.broken = True
-    reply = client.post(f"/me/pairings/{code['id']}/add")
+    reply = client.post(f"/admin/pairings/{code['id']}/add")
     assert reply.status_code == 409 and "not added" in reply.json()["detail"]
     assert client.get("/me/paired-devices").json() == []
 
@@ -350,13 +354,13 @@ def test_the_same_key_is_not_paired_twice(app, introducer):
     client = log_in(app)
     code = begin(client)
     device = ask(introducer, code["link"])
-    client.post(f"/me/pairings/{code['id']}/add")
+    client.post(f"/admin/pairings/{code['id']}/add")
     code = begin(client)
     again = NewDevice(code["link"])
     again.private_key, again.key = device.private_key, device.key
     introducer.says(type="pairing_joined")
     introducer.says(type="pairing", data=again.request())
-    assert "already paired" in client.post(f"/me/pairings/{code['id']}/add").json()["detail"]
+    assert "already paired" in client.post(f"/admin/pairings/{code['id']}/add").json()["detail"]
     assert len(client.get("/me/paired-devices").json()) == 1
 
 
@@ -390,7 +394,7 @@ def test_nobody_reaches_the_devices_of_others_except_admins(app, introducer):
     admin, viewer_id = with_viewer(app)
     viewer = log_in(app, "viewer", VIEWER)
     _, admins = pair(admin, introducer)
-    _, viewers = pair(viewer, introducer)
+    _, viewers = pair(admin, introducer, viewer_id)
     assert [device["id"] for device in viewer.get("/me/paired-devices").json()] == [viewers]
     assert viewer.put(f"/me/paired-devices/{admins}", json={"name": "x"}).status_code == 404
     assert viewer.delete(f"/me/paired-devices/{admins}").status_code == 404
@@ -408,11 +412,11 @@ def test_what_happens_to_devices_when_the_account_changes(app, introducer):
     admin, viewer_id = with_viewer(app)
     viewer = log_in(app, "viewer", VIEWER)
     pair(admin, introducer)
-    kept, _ = pair(viewer, introducer)
-    # A new password and a lost second factor leave them alone
+    kept, _ = pair(admin, introducer, viewer_id)
+    # A new password leaves them alone, also when an admin sets it
     assert viewer.put("/me/password", json={"password": "another-password-2"}).status_code == 200
-    assert admin.delete(f"/admin/users/{viewer_id}/second-factor").status_code == 200
-    assert len(viewer.get("/me/paired-devices").json()) == 1
+    assert admin.put(f"/admin/users/{viewer_id}", json={"password": VIEWER}).status_code == 200
+    assert len(admin.get(f"/admin/users/{viewer_id}/paired-devices").json()) == 1
     # The recovery command removes all of its own account
     code = "ABCD-EFGH-JKMN-PQRS"
     query(app, "INSERT INTO admin_recovery SELECT ?, id, ? FROM users WHERE username = 'admin'", (hash_recovery_code(code), time.time() + 60))
@@ -457,4 +461,143 @@ def test_there_is_a_limit_for_all_devices(app, introducer, monkeypatch):
     client = log_in(app)
     pair(client, introducer)
     monkeypatch.setattr(pairing, "MAX_DEVICES", 1)
-    assert "too many" in client.post("/me/pairings").json()["detail"]
+    assert "too many" in client.post("/admin/pairings").json()["detail"]
+
+
+# Who can pair, and where
+
+
+def test_only_admins_pair_and_they_choose_the_account(app, introducer):
+    admin, viewer_id = with_viewer(app)
+    assert "no second factor" in admin.post("/admin/pairings", json={"user_id": viewer_id}).json()["detail"]
+    viewer = log_in(app, "viewer", VIEWER)
+    code = begin(admin, viewer_id)
+    path = f"/admin/pairings/{code['id']}"
+    replies = [viewer.post("/admin/pairings"), viewer.get(path), viewer.post(f"{path}/add"), viewer.delete(path)]
+    assert [reply.status_code for reply in replies] == [403] * 4
+    # The refused viewer did not end the admin's code
+    ask(introducer, code["link"], name="Phone of the viewer")
+    assert admin.post(f"{path}/add").status_code == 200
+    assert [device["name"] for device in viewer.get("/me/paired-devices").json()] == ["Phone of the viewer"]
+    assert admin.get("/me/paired-devices").json() == []
+    assert admin.post("/admin/pairings", json={"user_id": 999}).status_code == 404
+
+
+def test_every_new_device_is_reported_also_in_home_mode(app, introducer):
+    admin, viewer_id = with_viewer(app)
+    log_in(app, "viewer", VIEWER)
+    admin.put("/admin/alerts-mode", json={"mode": "home"})
+    pair(admin, introducer, viewer_id, name="Tablet")
+    message = '"Tablet" was paired with the account viewer. Done by admin.'
+    assert notifications(app)[-1] == ("security", "New paired device", message, 0)
+
+
+def test_a_device_is_paired_only_from_the_home_network(app, introducer):
+    client = log_in(app)
+    begin(client)
+
+    def answer(address="http://192.168.1.50:8000", comes_from="192.168.1.20"):
+        same_login = TestClient(app, base_url=address, client=(comes_from, 50000), cookies=dict(client.cookies))
+        return same_login.post("/admin/pairings").json()["detail"]
+
+    for comes_from in ("100.101.102.103", "8.8.8.8", "fd7a:115c:a1e0::5", "unknown"):
+        assert "at home" in answer(comes_from=comes_from), comes_from
+    # The new phone would keep these as the address of the home, and could not open them
+    for address in ("http://127.0.0.1:8000", "http://localhost:8000", "http://100.101.102.103:8000", "http://home.example.ts.net:8000"):
+        assert "address that other devices" in answer(address=address), address
+
+
+def test_home_addresses_are_recognised():
+    for address in ("192.168.1.20", "10.0.0.5", "172.16.3.4", "127.0.0.1", "::ffff:192.168.1.20", "fe80::1%eth0", "fd12::1"):
+        assert pairing.is_at_home(address), address
+    for address in ("100.64.0.1", "::ffff:100.64.0.1", "fd7a:115c:a1e0::1", "8.8.8.8", "2001:4860::1", "", "home"):
+        assert not pairing.is_at_home(address), address
+    for host in ("192.168.1.50", "homeserver", "homeserver.local"):
+        assert pairing.works_for_others(host), host
+    for host in ("", "localhost", "127.0.0.1", "::1", "100.64.0.1", "home.example.ts.net"):
+        assert not pairing.works_for_others(host), host
+
+
+# What else belongs to a device
+
+
+def test_without_a_second_factor_no_device_stays_paired(app, introducer):
+    admin, viewer_id = with_viewer(app)
+    viewer = log_in(app, "viewer", VIEWER)
+    own, _ = pair(admin, introducer)
+    path = f"/admin/users/{viewer_id}/paired-devices"
+
+    pair(admin, introducer, viewer_id)
+    # A replaced second factor is still one
+    proof = {"password": VIEWER, "code": current_code(app.state.database, "viewer")}
+    secret = viewer.post("/me/second-factor/setup", json=proof).json()["secret"]
+    assert viewer.post("/me/second-factor/confirm", json={"code": totp_code(secret, int(time.time() // 30))}).status_code == 200
+    assert len(admin.get(path).json()) == 1
+    proof = {"password": VIEWER, "code": current_code(app.state.database, "viewer")}
+    assert viewer.post("/me/second-factor/off", json=proof).status_code == 200
+    assert admin.get(path).json() == []
+    assert [device["key"] for device in introducer.last_list()] == [own.key]
+
+    log_in(app, "viewer", VIEWER)
+    pair(admin, introducer, viewer_id)
+    assert admin.delete(f"/admin/users/{viewer_id}/second-factor").status_code == 200
+    assert admin.get(path).json() == []
+    assert [device["key"] for device in introducer.last_list()] == [own.key]
+
+
+def test_a_second_factor_switched_off_during_the_pairing_ends_it(app, introducer):
+    admin, viewer_id = with_viewer(app)
+    log_in(app, "viewer", VIEWER)
+    code = begin(admin, viewer_id)
+    ask(introducer, code["link"])
+    assert admin.delete(f"/admin/users/{viewer_id}/second-factor").status_code == 200
+    reply = admin.post(f"/admin/pairings/{code['id']}/add")
+    assert reply.status_code == 409 and "second factor" in reply.json()["detail"]
+    assert query(app, "SELECT * FROM paired_devices") == []
+
+
+def test_an_admin_can_sign_an_account_out(app, introducer, clock):
+    admin, viewer_id = with_viewer(app)
+    viewer = log_in(app, "viewer", VIEWER)
+    pair(admin, introducer, viewer_id)
+    path = f"/admin/users/{viewer_id}/logins"
+    assert viewer.delete(path).status_code == 403
+    assert admin.delete(path).status_code == 200
+    assert viewer.get("/me/paired-devices").status_code == 401
+    assert query(app, "SELECT COUNT(*) FROM trusted_devices WHERE user_id = ?", (viewer_id,)) == [(0,)]
+    assert len(admin.get(f"/admin/users/{viewer_id}/paired-devices").json()) == 1
+    [(own,)] = query(app, "SELECT id FROM users WHERE username = 'admin'")
+    assert admin.delete(f"/admin/users/{own}/logins").status_code == 409
+    assert admin.delete("/admin/users/999/logins").status_code == 404
+    clock(10 * 60 + 1)
+    assert admin.delete(path).status_code == 428
+
+
+def test_the_old_entry_of_the_same_device_is_named(app, introducer):
+    client = log_in(app)
+    _, first = pair(client, introducer, name="Android phone")
+    pair(client, introducer, name="Another phone")
+    client.put(f"/me/paired-devices/{first}", json={"name": "Kitchen phone"})
+    # An entry from a version that did not keep the device's own name
+    query(app, "INSERT INTO paired_devices (user_id, device_id, public_key, kind, name, paired_at) SELECT id, 'x', 'x', 'phone', 'Android phone', 1 FROM users")
+    code = begin(client)
+    ask(introducer, code["link"], name="Android phone")
+    older = client.post(f"/admin/pairings/{code['id']}/add").json()["older"]
+    assert [device["name"] for device in older] == ["Kitchen phone", "Android phone"]
+    code = begin(client)
+    ask(introducer, code["link"], kind="computer", name="Android phone")
+    assert client.post(f"/admin/pairings/{code['id']}/add").json()["older"] == []
+
+
+def test_a_lost_connection_ends_the_code(app, introducer):
+    client = log_in(app)
+    code = begin(client)
+    introducer.outside.on_lost()
+    assert state(client, code) == "lost"
+    assert client.post(f"/admin/pairings/{code['id']}/add").status_code == 409
+    # A finished pairing keeps its result
+    code = begin(client)
+    ask(introducer, code["link"])
+    client.post(f"/admin/pairings/{code['id']}/add")
+    introducer.outside.on_lost()
+    assert state(client, code) == "added"

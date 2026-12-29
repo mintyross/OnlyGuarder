@@ -122,6 +122,8 @@ ADMIN_CHANGES = [
     ("PUT", "/admin/guards/guard-1/control", {"recording": False}),
     ("PUT", "/admin/guards/guard-1/protect", {"from": 1, "to": 2, "protected": True}),
     ("DELETE", "/admin/guards/guard-1/segments/1", None),
+    ("POST", "/admin/pairings", None),
+    ("DELETE", "/admin/users/1/logins", None),
     ("GET", "/admin/settings", None),
     ("GET", "/admin/users", None),
     ("POST", "/admin/users", {"username": "x", "password": VIEWER}),
@@ -151,7 +153,7 @@ def test_every_admin_route_checks_the_rule(app, admin):
         for method in methods:
             if not path.startswith("/admin") or (path in open_routes and (method, path) != ("post", "/admin/update")):
                 continue
-            url = path.format(guard_id="guard-1", user_id=1, room_id=1, group_id=1, segment_id=1, device_id=1)
+            url = path.format(guard_id="guard-1", user_id=1, room_id=1, group_id=1, segment_id=1, device_id=1, pairing_id=1)
             # A wrong body is refused with 422 only after the check, because the check runs first
             assert admin.request(method.upper(), url).status_code in (403, 422), (method, path)
             source = [route for route in app.routes if getattr(route, "path", None) == path and method.upper() in route.methods]
@@ -405,8 +407,8 @@ def test_five_wrong_codes_warn_the_admins_even_in_home_mode(app, secured, alerts
     for _ in range(5):
         second_step(stranger, login_token, wrong_code(secured.secret))
     assert len(alerts) == 1
-    kinds = [(item["kind"], item["muted"]) for item in secured.get("/notifications").json()["items"]]
-    assert kinds == [("security", False)]
+    seen = [(item["title"], item["muted"]) for item in secured.get("/notifications").json()["items"]]
+    assert seen == [("Wrong login codes: admin", False), ("Alerts: Home", True)]
     assert viewer_client(app).get("/notifications").json() == {"items": [], "unread": 0}
 
 

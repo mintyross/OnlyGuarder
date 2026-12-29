@@ -31,7 +31,7 @@ On the screen you will see four new things:
 
 ## 2. Pairing a device
 
-You start at home, in the viewer, under *My security*. The server first asks for your password and code, unless you confirmed them in the last ten minutes. It then shows a QR code and a link that work once and for ten minutes.
+**Only admins pair devices.** An admin starts at home, in the viewer: under *My security* for their own account, or under *Accounts*, *Paired devices*, for another one. The server first asks for your password and code, unless you confirmed them in the last ten minutes. It then shows a QR code and a link that work once and for ten minutes.
 
 For a phone, you scan the QR code with the OnlyGuarder Viewer app. For the computer you are sitting at, you click the link, and the device page opens. The app or the page creates the device's own key. Permission to show notifications is asked in step 4, when alerts exist. The viewer then shows what has answered, for example *Android phone, OnlyGuarder Viewer*, and you press *Add this device*. There is no number to compare or type.
 
@@ -57,7 +57,9 @@ The one-time secret is in the part of the link after `#`, which browsers do not 
 
 The device's private key is created in the browser and marked so that the page's own code cannot copy it out. Only the public half goes to the server.
 
-**Pairing starts only at home.** The server creates a pairing code only for a home session. Someone who connects through Tailscale still looks like home today, as the login plan already notes.
+**Pairing starts only at home.** The server creates a pairing code only for a request from an address of the home network, and refuses the addresses of Tailscale. A router or Tailscale device that passes connections on with its own home address still looks like home. The new phone also gets the address in the admin's browser as its home address, so that address must work for other devices too.
+
+**Every new device is reported.** All admins get a notification with the name of the device, the account and the admin who added it, also in Home mode.
 
 Clearing the browser's data also deletes the key. The device must then be paired again, and the old entry can be removed.
 
@@ -80,7 +82,9 @@ These rules cover the other cases:
 | Event | What happens to paired devices |
 | --- | --- |
 | New password | They stay, because their keys do not depend on the password. The viewer offers to remove them |
-| Second factor reset by an admin | They stay and receive alerts, but remote login waits until a new second factor is set up |
+| New password set by an admin | They stay. The viewer offers the admin to remove them |
+| Second factor switched off, or reset by an admin | All paired devices of that account are removed, because each of them needs it |
+| Second factor replaced | They stay |
 | Recovery command on the server | All paired devices of that account are removed |
 | Account deleted | All its paired devices are removed |
 | Server disk lost without a copy of the database | Every device must be paired again, because the server's own key is gone |

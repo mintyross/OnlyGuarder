@@ -609,7 +609,7 @@ def test_a_short_break_and_home_mode_send_nothing(start, quick, stand_in, tmp_pa
     eventually(lambda: alerts(tmp_path) == [(ALERT, 1)])
     assert sent == []
     admin_sees = client.get("/notifications").json()["items"]
-    assert [item["message"] for item in admin_sees] == [ALERT]
+    assert [item["message"] for item in admin_sees] == [ALERT, "The alerts were switched to Home. Done by admin."]
 
 
 def test_an_alert_that_cannot_be_stored_is_tried_again(tmp_path):

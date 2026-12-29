@@ -61,6 +61,11 @@ def configure_alerts(client):
     )
 
 
+def camera_messages(client):
+    """Without the messages about changes that an admin made, which belong to no camera."""
+    return [item for item in client.get("/notifications").json()["items"] if item["guard_id"]]
+
+
 def setup_viewer(app, admin, allowed_rooms):
     user_id = admin.post(
         "/admin/users",
@@ -94,9 +99,9 @@ def test_motion_above_alert_score_records_notification_and_pushes(admin, sent):
     assert "Motion: guard-1" in sent[0][2]
 
     result = admin.get("/notifications").json()
-    assert result["unread"] == 1
-    assert len(result["items"]) == 1
-    item = result["items"][0]
+    # The other one says that the alert settings were changed
+    assert result["unread"] == 2
+    [item] = camera_messages(admin)
     assert item["kind"] == "motion"
     assert item["guard_id"] == "guard-1"
     assert item["ref_id"] == strong.json()["id"]
@@ -118,7 +123,7 @@ def test_movement_records_only_the_first_report_of_a_burst(admin, sent):
     )
     assert first.status_code == 200
     assert second.status_code == 200
-    items = admin.get("/notifications").json()["items"]
+    items = camera_messages(admin)
     assert len(items) == 1
     assert len(sent) == 1
     assert items[0]["kind"] == "movement"
@@ -134,7 +139,7 @@ def test_offline_and_online_transitions_are_recorded_once(app, admin, sent, tmp_
     )
     # The first check only records the starting state
     app.state.check_online_transitions()
-    assert admin.get("/notifications").json()["items"] == []
+    assert camera_messages(admin) == []
 
     db = sqlite3.connect(tmp_path / "onlyguarder.sqlite3")
     db.execute("UPDATE heartbeats SET last_seen = ?", (time.time() - ONLINE_WINDOW_S - 5,))
@@ -143,7 +148,7 @@ def test_offline_and_online_transitions_are_recorded_once(app, admin, sent, tmp_
 
     app.state.check_online_transitions()
     app.state.check_online_transitions()
-    items = admin.get("/notifications").json()["items"]
+    items = camera_messages(admin)
     assert len(items) == 1
     assert items[0]["kind"] == "offline"
     assert len(sent) == 1
@@ -155,7 +160,7 @@ def test_offline_and_online_transitions_are_recorded_once(app, admin, sent, tmp_
         headers={"X-Guard-Token": TOKEN_1},
     )
     app.state.check_online_transitions()
-    items = admin.get("/notifications").json()["items"]
+    items = camera_messages(admin)
     assert [item["kind"] for item in items] == ["online", "offline"]
     assert len(sent) == 2
 
@@ -170,7 +175,7 @@ def test_startup_grace_suppresses_initial_offline_reports(make_client, tmp_path,
     db.commit()
     db.close()
     app.state.check_online_transitions()
-    assert client.get("/notifications").json()["items"] == []
+    assert camera_messages(client) == []
     assert sent == []
 
 
@@ -185,7 +190,7 @@ def test_home_mode_mutes_notifications_and_pushes(make_client, admin, sent):
         json={"started_at": 1000.0, "ended_at": 1002.0, "score": 0.9},
         headers={"X-Guard-Token": TOKEN_1},
     )
-    items = admin.get("/notifications").json()["items"]
+    items = camera_messages(admin)
     assert len(items) == 1
     assert items[0]["muted"] is True
     assert sent == []
@@ -196,7 +201,7 @@ def test_home_mode_mutes_notifications_and_pushes(make_client, admin, sent):
         json={"started_at": 1010.0, "ended_at": 1012.0, "score": 0.9},
         headers={"X-Guard-Token": TOKEN_1},
     )
-    assert len(admin.get("/notifications").json()["items"]) == 2
+    assert len(camera_messages(admin)) == 2
     assert len(sent) == 1
 
 
@@ -230,10 +235,11 @@ def test_notifications_filter_by_groups_and_seen_is_per_account(app, admin):
     assert len(viewer_items["items"]) == 1
     assert viewer_items["items"][0]["guard_id"] == "guard-1"
     assert viewer_items["unread"] == 1
-    assert admin.get("/notifications").json()["unread"] == 2
+    # The two cameras, and the changed group
+    assert admin.get("/notifications").json()["unread"] == 3
 
     up_to_id = viewer_items["items"][0]["id"]
     assert viewer.post("/notifications/seen", json={"up_to_id": up_to_id}).status_code == 200
     assert viewer.get("/notifications").json()["unread"] == 0
-    # Marking seen is per account, so the admin still has both unread
-    assert admin.get("/notifications").json()["unread"] == 2
+    # Marking seen is per account, so the admin still has all of them unread
+    assert admin.get("/notifications").json()["unread"] == 3

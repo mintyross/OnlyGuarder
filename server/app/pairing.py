@@ -27,6 +27,7 @@ tests of all three.
 
 import base64
 import hashlib
+import ipaddress
 import json
 import logging
 import secrets
@@ -48,6 +49,8 @@ PAIRING_S = 10 * 60
 MAX_DEVICES = 200
 NAME_MAX = 60
 KINDS = ("phone", "computer")
+# Tailscale gives these addresses to its devices, wherever they are
+TAILSCALE = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS paired_devices (
@@ -64,9 +67,33 @@ CREATE TABLE IF NOT EXISTS paired_devices (
     push_address TEXT,
     push_public_key TEXT,
     push_secret TEXT,
-    push_failed_at REAL
+    push_failed_at REAL,
+    -- What the device called itself, which stays the same when a person renames it
+    own_name TEXT
 );
 """
+
+
+def read_address(text: str) -> "ipaddress.IPv4Address | ipaddress.IPv6Address | None":
+    try:
+        address = ipaddress.ip_address(text.strip("[]").split("%")[0])
+    except ValueError:
+        return None
+    return getattr(address, "ipv4_mapped", None) or address
+
+
+def is_at_home(client: str) -> bool:
+    """Whether a request comes from the home network. An address that cannot be read is not at home."""
+    address = read_address(client)
+    return address is not None and address.is_private and not any(address in network for network in TAILSCALE)
+
+
+def works_for_others(host: str) -> bool:
+    """Whether other devices at home can open the server under this name or address."""
+    address = read_address(host)
+    if address is None:
+        return bool(host) and host != "localhost" and not host.endswith((".localhost", ".ts.net"))
+    return not address.is_loopback and is_at_home(host)
 
 
 def to_text(data: bytes) -> str:
@@ -175,16 +202,18 @@ class Refused(Exception):
 class Pairing:
     """One code. It is kept in memory only, so a restart ends it."""
 
-    def __init__(self, owner: tuple, host: str, home: str) -> None:
+    def __init__(self, owner: tuple, user_id: int, host: str, home: str) -> None:
         self.id = secrets.token_urlsafe(16)
         # The account and the session that made the code. Nobody else can see it or add the device
         self.owner = owner
+        # The account that gets the device
+        self.user_id = user_id
         self.home = home
         self.host = host
         self.secret = to_text(secrets.token_bytes(PART_BYTES))
         self.shared = derive(self.secret, host)
         self.ends = time.time() + PAIRING_S
-        # waiting, joined, asked, added, refused, left, failed or ended
+        # waiting, joined, asked, added, refused, left, failed, lost or ended
         self.state = "waiting"
         self.device: Optional[Device] = None
 
@@ -224,6 +253,12 @@ class PairedDevices:
             if self.pairing is not None and self.pairing.is_open():
                 self.pairing.state = "ended"
         self.send_list()
+
+    def lost(self) -> None:
+        """The introducer ends an open pairing when the connection ends, so the code no longer works."""
+        with self.lock:
+            if self.pairing is not None and self.pairing.is_open():
+                self.pairing.state = "lost"
 
     def received(self, message: dict) -> None:
         kind = message.get("type")
@@ -284,7 +319,7 @@ class PairedDevices:
         self.pairing.state = state
         self.send({"type": "close_pairing"})
 
-    def begin(self, owner: tuple, host: str, home: str) -> dict:
+    def begin(self, owner: tuple, user_id: int, host: str, home: str) -> dict:
         with self.open_db() as db:
             if db.execute("SELECT COUNT(*) FROM paired_devices").fetchone()[0] >= MAX_DEVICES:
                 raise Refused("There are too many paired devices. Remove one first.")
@@ -292,7 +327,7 @@ class PairedDevices:
         with self.lock:
             if self.current() is not None:
                 self.pairing.state = "ended"
-            pairing = Pairing(owner, host, home)
+            pairing = Pairing(owner, user_id, host, home)
             # Opening a new one also ends the old one at the introducer
             if not self.send({"type": "open_pairing", "number": pairing.shared.number, "seconds": PAIRING_S}):
                 raise Refused("There is no outside connection at the moment. Try again in a minute.")
@@ -324,11 +359,21 @@ class PairedDevices:
             device, device_id = pairing.device, to_text(secrets.token_bytes(PART_BYTES))
             with self.open_db() as db:
                 key = keys.server_key(db)
+                # The account can change in the ten minutes of a code
+                account = db.execute("SELECT username, totp_confirmed_at FROM users WHERE id = ?", (pairing.user_id,)).fetchone()
+                if account is None or account[1] is None:
+                    self.end("failed")
+                    raise Refused("This account was deleted or has no second factor any more, so the device was not added.")
+                older = db.execute(
+                    "SELECT id, name, paired_at FROM paired_devices "
+                    "WHERE user_id = ? AND kind = ? AND COALESCE(own_name, name) = ? ORDER BY paired_at DESC",
+                    (pairing.user_id, device.kind, device.name),
+                ).fetchall()
                 try:
                     row_id = db.execute(
-                        "INSERT INTO paired_devices (user_id, device_id, public_key, kind, name, paired_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?)",
-                        (owner[0], device_id, device.key, device.kind, device.name, time.time()),
+                        "INSERT INTO paired_devices (user_id, device_id, public_key, kind, name, own_name, paired_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (pairing.user_id, device_id, device.key, device.kind, device.name, device.name, time.time()),
                     ).lastrowid
                 except sqlite3.IntegrityError:
                     self.end("failed")
@@ -343,7 +388,11 @@ class PairedDevices:
                 pairing.state = "ended"
                 raise Refused("The outside connection was lost, so the device was not added. Make a new code.")
             self.end("added")
-            return {"id": row_id, "name": device.name, "kind": device.kind}
+            return {
+                "id": row_id, "name": device.name, "kind": device.kind, "username": account[0],
+                # Probably the same device from an earlier pairing. Only a person can know
+                "older": [dict(zip(("id", "name", "paired_at"), row)) for row in older],
+            }
 
     def stop(self, owner: tuple, pairing_id: str) -> None:
         """Refuses the device that asks, or ends a code that nobody has used."""

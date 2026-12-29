@@ -59,7 +59,7 @@ def current_code(database, username):
 
 def log_in_with_code(app, database, username, password):
     """Sets up the second factor at the first login, and uses it at the next ones."""
-    client = TestClient(app, base_url="http://192.168.1.50:8000")
+    client = TestClient(app, base_url="http://192.168.1.50:8000", client=("192.168.1.20", 50000))
     reply = client.post("/login", json={"username": username, "password": password})
     assert reply.status_code == 200, reply.text
     if "login_token" in reply.json():

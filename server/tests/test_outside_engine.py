@@ -230,9 +230,9 @@ def test_a_device_is_paired_connects_and_is_removed(start, quick, run_introducer
     process = run_introducer(setup["public_key"], port)
     address = f"127.0.0.1:{port}"
     client.post("/outside/finish", json={"ticket": setup["ticket"], "host": address})
-    eventually(lambda: client.post("/me/pairings").status_code == 200)
-    code = client.post("/me/pairings").json()
-    state = lambda: client.get(f"/me/pairings/{code['id']}").json()["state"]
+    eventually(lambda: client.post("/admin/pairings").status_code == 200)
+    code = client.post("/admin/pairings").json()
+    state = lambda: client.get(f"/admin/pairings/{code['id']}").json()["state"]
 
     device = NewDevice(code["link"])
     with connect(f"ws://{address}/device?pairing={device.shared.number}") as pairing_line:
@@ -242,7 +242,7 @@ def test_a_device_is_paired_connects_and_is_removed(start, quick, run_introducer
         # Somebody else with the same code
         with connect(f"ws://{address}/device?pairing={device.shared.number}") as late:
             assert json.loads(late.recv(10)) == {"type": "refused", "error": "code used"}
-        added = client.post(f"/me/pairings/{code['id']}/add").json()
+        added = client.post(f"/admin/pairings/{code['id']}/add").json()
         told = device.read("result", json.loads(pairing_line.recv(10))["data"], setup["public_key"])
 
     # The new device is let in at once, and home learns when it was there
@@ -258,11 +258,14 @@ def test_a_device_is_paired_connects_and_is_removed(start, quick, run_introducer
         app.state.outside_connection.stop()
         client = log_in_with_code(start(), database, "admin", ADMIN)
         eventually(lambda: shown(client)["state"] == "connected")
+    eventually(lambda: client.post("/admin/pairings").status_code == 200)
+    unused = client.post("/admin/pairings").json()
     stop_introducer(process)
     eventually(lambda: shown(client)["state"] == "broken")
+    assert client.get(f"/admin/pairings/{unused['id']}").json()["state"] == "lost"
     assert client.delete(f"/me/paired-devices/{added['id']}").status_code == 200
     run_introducer(setup["public_key"], port)
-    eventually(lambda: client.post("/me/pairings").status_code == 200)
+    eventually(lambda: client.post("/admin/pairings").status_code == 200)
     with connect(f"ws://{address}{device.path(address, told['id'])}") as line:
         assert json.loads(line.recv(10)) == {"type": "refused", "error": "unknown"}
 
@@ -274,5 +277,5 @@ def test_an_older_introducer_says_that_the_setup_is_needed(start, quick, run_int
     # As if this server came from a later time
     monkeypatch.setattr(outside, "DEVICES_VERSION", 3)
     client.post("/outside/finish", json={"ticket": setup["ticket"], "host": f"127.0.0.1:{port}"})
-    eventually(lambda: "Run the setup" in client.post("/me/pairings").json()["detail"])
+    eventually(lambda: "Run the setup" in client.post("/admin/pairings").json()["detail"])
     assert shown(client)["state"] == "connected"

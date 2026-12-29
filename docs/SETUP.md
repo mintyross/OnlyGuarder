@@ -246,13 +246,14 @@ Where the phone sits decides what it sees, so choose the spot before you pair it
 - Plug the phone in and keep it plugged in. It records all the time.
 - Turn off battery optimization for OnlyGuarder if your phone has it. Phones made by Xiaomi, Poco and some other brands stop background apps unless you allow them to run in the background.
 - Allow OnlyGuarder to start automatically after a reboot, where your phone has that setting.
+- On Android 11 or newer, open **Device** in the Guard app after pairing, and tap **Open the Android setting** under *After a restart*. Allow **Display over other apps** for OnlyGuarder. Android blocks the camera after a restart until the app is open, and with this permission the app opens itself. Restart the phone once to check that it records again. On Xiaomi and Poco phones, also allow **Display pop-up windows while running in the background** and **Show on Lock screen**, if they are listed.
 
 ### 2.4 Pair the phone
 
 1. Open **OnlyGuarder** on the phone.
 2. Allow **camera**, **microphone** and **notifications** when the app asks.
 3. In the viewer, open **Settings**, then **Cameras and rooms**, and go to **Pair a phone**. Type a name for this phone in **Guard id, as typed on the phone**, for example `guard-1`. Tap **Create pairing code**.
-4. The page shows a six-digit **pairing code**. It is valid for 10 minutes.
+4. The page shows a six-digit **pairing code**. It is valid for 10 minutes. If a camera with this name exists already, the viewer asks first, because the new phone takes its place. The name, the room and the footage stay.
 5. On the phone, fill in the three boxes:
    - **Server**: the address of the server, such as `http://192.168.1.50:8000`.
    - **Guard id**: the same name you typed in the viewer, such as `guard-1`.
@@ -322,18 +323,20 @@ The app looks for new versions by itself. Some phones ask you to confirm an upda
 
 A paired device has its own key, and your home knows it. **Today a paired device shows whether your home is there, also when you are away.** Alerts and video from anywhere come in later versions. You still log in as before.
 
-You need the outside connection from part 1.8 and your second factor. Do this at home.
+You need the outside connection from part 1.8 and your second factor. **Only an admin can pair devices, and only at home**, not through Tailscale. Open the viewer with the address that your other devices use too, such as `http://192.168.1.50:8000`.
 
-1. In the viewer, open **Settings**, **My security**, and tap **Pair a device**.
+1. In the viewer, open **Settings**, **My security**, and tap **Pair a device**. For another person, open **Accounts and groups**, choose **Paired devices** in the menu of that account, and tap **Pair a device** there. That person needs a second factor first.
 2. **For a phone**, open the app on it and tap **Scan a code**, or **Scan a pairing code** under **App settings**. If the viewer is already open in the app on this phone, tap **Pair this phone** instead. **For the computer you are using**, click **Pair this computer**. Chrome and Edge work.
 3. The new device shows *Waiting for your home*. In the viewer, check its name and press **Add this device**.
 
 > [!IMPORTANT]
 > The code is like a key to the door until it is used. If your device shows *Code already used*, somebody else was faster: press **Refuse** and make a new code.
 
+All admins get a notification about every new device. If you see one that nobody at home added, remove the device and change your password.
+
 The state is under **App settings** in the app, and on the page that opened on the computer.
 
-**If you lose a device**, open **My security** on another one and choose **I lost a device**. It loses its access at once. If you pair the same phone again, remove its old entry from the list.
+**If you lose a device**, open **My security** on another one and choose **I lost a device**. It loses its access at once. If you pair the same phone again, the viewer offers to remove its old entry. Switching off or resetting the second factor of an account removes all its paired devices.
 
 ---
 
@@ -391,6 +394,7 @@ If the phone says **Too many wrong codes**, create a new code in the admin panel
 <summary><b>The Viewer app cannot scan or pair</b></summary>
 
 - The Guard uses the camera while it records. On a phone with both apps, log in to the viewer inside the app and tap **Pair this phone**, which needs no camera.
+- *Pair devices at home* means that the viewer is open through Tailscale or another network. Connect to your own Wi-Fi and open the viewer with the home address of the server.
 - *This code is too old or was replaced* means that ten minutes are over or that the window was closed. Make a new code.
 - *This code belongs to another home* protects you from a wrong server. To change the home, first tap **Forget this home** under **App settings**.
 
@@ -400,6 +404,13 @@ If the phone says **Too many wrong codes**, create a new code in the admin panel
 <summary><b>The phone stops recording in the background</b></summary>
 
 Turn off battery optimization for OnlyGuarder, and allow it to start automatically after a reboot. On Xiaomi, Poco and some other phones, look for **Autostart** and **Battery saver** settings.
+
+</details>
+
+<details>
+<summary><b>The phone does not record after a restart</b></summary>
+
+Open the Guard app once. It then records again. To let the app do this itself, allow **Display over other apps**, as part 2.3 describes. Without that permission, the phone shows the notification *OnlyGuarder is not recording*, and a tap on it is enough.
 
 </details>
 

@@ -291,6 +291,8 @@ class Heartbeat(BaseModel):
 
 class PairingRequest(BaseModel):
     guard_id: str
+    # Another phone takes the place of a camera that exists only when the admin was asked
+    replace: bool = False
 
 
 class PairingCompletion(BaseModel):
@@ -430,6 +432,11 @@ class DeviceSetup(BaseModel):
     room_id: Optional[int] = None
 
 
+class NewPairing(BaseModel):
+    # The account that gets the device. None means the admin's own
+    user_id: Optional[int] = None
+
+
 class DeviceName(BaseModel):
     name: str = Field(min_length=1, max_length=pairing.NAME_MAX)
 
@@ -522,6 +529,13 @@ def describe_wait(seconds: float) -> str:
     return f"{amount} {unit}" if amount == 1 else f"{amount} {unit}s"
 
 
+def header_text(text: str) -> str:
+    """HTTP headers carry only ASCII, so other letters are sent in the encoded form that ntfy understands."""
+    if text.isascii() and text.isprintable():
+        return text
+    return f"=?UTF-8?B?{base64.b64encode(text.encode('utf-8')).decode('ascii')}?="
+
+
 def ntfy_sender(topic_url: str) -> Callable[[str, str], None]:
     """Posts an alert to a self-hosted ntfy topic."""
 
@@ -529,7 +543,7 @@ def ntfy_sender(topic_url: str) -> Callable[[str, str], None]:
         request = urllib.request.Request(
             topic_url,
             data=message.encode("utf-8"),
-            headers={"Title": title},
+            headers={"Title": header_text(title)},
             method="POST",
         )
         with urllib.request.urlopen(request, timeout=10):
@@ -999,6 +1013,9 @@ def create_app(
             "code_valid_until": "REAL",
             "name": "TEXT",
         },
+        "paired_devices": {
+            "own_name": "TEXT",
+        },
     }
     for table, columns in migrations.items():
         existing = {row[1] for row in setup.execute(f"PRAGMA table_info({table})")}
@@ -1328,7 +1345,7 @@ def create_app(
                 f"Wrong login codes: {username}",
                 f"Someone entered the right password for {username}, but {WRONG_CODES_BEFORE_ALERT} or more wrong codes. "
                 "If this was not you, change the password.",
-                always_push=True,
+                push=True,
             )
 
     def recovery_codes_left(db: sqlite3.Connection, user_id: int) -> int:
@@ -1512,15 +1529,15 @@ def create_app(
                 log.warning("Could not send the alert to Telegram (%s)", type(error).__name__)
 
     def record_notification(
-        kind: str, guard_id: str, ref_id: Optional[int], title: str, message: str, always_push: bool = False
+        kind: str, guard_id: str, ref_id: Optional[int], title: str, message: str, push: Optional[bool] = None
     ) -> int:
         """
         Records a notification in the same code path as the push, and pushes unless Home mode is on.
-        A notification without a camera is shown to admins only.
+        With push=True it is always pushed, and with push=False only recorded. A notification without a camera is shown to admins only.
         """
         with connect() as db:
             home = (get_setting(db, "alerts_mode") or DEFAULT_ALERTS_MODE) == "home"
-            muted = 1 if home and not always_push else 0
+            muted = int(home if push is None else not push)
             cursor = db.execute(
                 "INSERT INTO notifications (created_at, kind, guard_id, ref_id, title, message, muted) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1530,6 +1547,14 @@ def create_app(
         if not muted:
             send_alert(title, message)
         return notif_id
+
+    def record_change(admin: dict, title: str, message: str, push: Optional[bool] = None) -> None:
+        """Tells all admins what one of them did, so nobody can do it unnoticed with a stolen login."""
+        record_notification("security", "", None, title, f"{message} Done by {admin['username']}.", push=push)
+
+    def camera_name(db: sqlite3.Connection, guard_id: str) -> str:
+        row = db.execute("SELECT label FROM devices WHERE guard_id = ?", (guard_id,)).fetchone()
+        return (row[0] if row else "") or guard_id
 
     # Offline and online transitions are recorded once each, after a start-up grace period
 
@@ -1572,7 +1597,8 @@ def create_app(
         for kind, guard_id, ref_id, title, message in transitions:
             record_notification(kind, guard_id, ref_id, title, message)
 
-    app = FastAPI(title="OnlyGuarder server")
+    # Without the pages that describe all requests, which FastAPI otherwise shows to everybody
+    app = FastAPI(title="OnlyGuarder server", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.setup_code = setup_state["code"]
     app.state.check_online_transitions = check_online_transitions
 
@@ -1598,6 +1624,7 @@ def create_app(
         note_usage=cloud_use.note_report,
         on_connected=lambda: paired_devices.connected(),
         on_message=lambda message: paired_devices.received(message),
+        on_lost=lambda: paired_devices.lost(),
     )
     paired_devices = pairing.PairedDevices(connect, outside_connection.send)
     app.state.outside_connection = outside_connection
@@ -1937,7 +1964,8 @@ def create_app(
             response.delete_cookie(SESSION_COOKIE, path="/")
         return {"removed": device_id, "logged_out": is_current}
 
-    # Paired devices. A code belongs to the session that made it, and only that session can add the device
+    # Paired devices. Only admins pair them, for any account. A code belongs to the session that made it, and
+    # only that session can add the device
 
     def pairing_owner(request: Request, user: dict) -> tuple:
         return user["id"], session_key_of(request)
@@ -1964,10 +1992,29 @@ def create_app(
     def remove_paired_device(device_id: int, user: dict = Depends(require_recent_check)):
         return removed_paired_device(user["id"], device_id)
 
-    @app.post("/me/pairings")
-    def begin_pairing(request: Request, user: dict = Depends(require_recent_check)):
-        if not user["second_factor"]:
-            raise HTTPException(status_code=409, detail="Set up your second factor first. Every paired device needs it.")
+    @app.post("/admin/pairings", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def begin_pairing(request: Request, body: Optional[NewPairing] = None, admin: dict = Depends(require_admin)):
+        if not pairing.is_at_home(request.client.host if request.client else ""):
+            raise HTTPException(
+                status_code=409, detail="Pair devices at home. This connection does not come from your home network, for example because it uses Tailscale."
+            )
+        # The new device keeps the address of this browser as the address of the home
+        if not pairing.works_for_others(request.url.hostname or ""):
+            raise HTTPException(
+                status_code=409, detail="Open the viewer with the address that other devices at home use, for example http://192.168.1.50:8000, and try again."
+            )
+        user_id = admin["id"] if body is None or body.user_id is None else body.user_id
+        with connect() as db:
+            account = db.execute("SELECT totp_confirmed_at FROM users WHERE id = ?", (user_id,)).fetchone()
+        if account is None:
+            raise HTTPException(status_code=404, detail="unknown user")
+        if account[0] is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Set up your second factor first. Every paired device needs it."
+                if user_id == admin["id"]
+                else "This account has no second factor yet, and every paired device needs it. Its owner sets it up in Settings, My security.",
+            )
         own_public_key()
         with connect() as db:
             host = outside.saved_host(db)
@@ -1985,28 +2032,29 @@ def create_app(
                 status_code=409, detail="Today's free allowance at Cloudflare is almost used up. Pair the device after midnight UTC."
             )
         try:
-            # The address in this browser is the one the phone can use at home
-            return paired_devices.begin(pairing_owner(request, user), host, str(request.base_url).rstrip("/"))
+            return paired_devices.begin(pairing_owner(request, admin), user_id, host, str(request.base_url).rstrip("/"))
         except pairing.Refused as reason:
             raise HTTPException(status_code=409, detail=str(reason))
 
-    @app.get("/me/pairings/{pairing_id}")
-    def get_pairing(pairing_id: str, request: Request, user: dict = Depends(require_session)):
-        found = paired_devices.describe(pairing_owner(request, user), pairing_id)
+    @app.get("/admin/pairings/{pairing_id}", dependencies=[Depends(require_admin)])
+    def get_pairing(pairing_id: str, request: Request, admin: dict = Depends(require_admin)):
+        found = paired_devices.describe(pairing_owner(request, admin), pairing_id)
         if found is None:
             raise HTTPException(status_code=404, detail="This code has ended. Make a new one.")
         return found
 
-    @app.post("/me/pairings/{pairing_id}/add")
-    def add_paired_device(pairing_id: str, request: Request, user: dict = Depends(require_session)):
+    @app.post("/admin/pairings/{pairing_id}/add", dependencies=[Depends(require_admin)])
+    def add_paired_device(pairing_id: str, request: Request, admin: dict = Depends(require_admin)):
         try:
-            return paired_devices.add(pairing_owner(request, user), pairing_id)
+            added = paired_devices.add(pairing_owner(request, admin), pairing_id)
         except pairing.Refused as reason:
             raise HTTPException(status_code=409, detail=str(reason))
+        record_change(admin, "New paired device", f"\"{added['name']}\" was paired with the account {added['username']}.", push=True)
+        return added
 
-    @app.delete("/me/pairings/{pairing_id}")
-    def stop_pairing(pairing_id: str, request: Request, user: dict = Depends(require_session)):
-        paired_devices.stop(pairing_owner(request, user), pairing_id)
+    @app.delete("/admin/pairings/{pairing_id}", dependencies=[Depends(require_admin)])
+    def stop_pairing(pairing_id: str, request: Request, admin: dict = Depends(require_admin)):
+        paired_devices.stop(pairing_owner(request, admin), pairing_id)
         return {"ok": True}
 
     @app.get("/me/second-factor")
@@ -2089,6 +2137,9 @@ def create_app(
         prove_identity(request, user, body, needs_code=True)
         with connect() as db:
             remove_second_factor(db, user["id"])
+            # Every paired device needs the second factor. Replacing it does not come this way
+            db.execute("DELETE FROM paired_devices WHERE user_id = ?", (user["id"],))
+        paired_devices.send_list()
         return {"ok": True}
 
     # Admin settings, guards and rooms
@@ -2098,8 +2149,25 @@ def create_app(
         with connect() as db:
             return read_settings(db)
 
-    @app.put("/admin/settings", dependencies=[Depends(require_admin)])
-    def put_admin_settings(body: AdminSettings):
+    @app.put("/admin/settings", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def put_admin_settings(body: AdminSettings, admin: dict = Depends(require_admin)):
+        with connect() as db:
+            before = read_settings(db)
+            old_token = get_setting(db, "telegram_bot_token") or ""
+        alerts = {
+            "the push alert address": body.ntfy_url.strip() != before["ntfy_url"],
+            "the motion score for alerts": body.alert_min_score != before["alert_min_score"],
+            "the Telegram chat": body.telegram_chat_id.strip() != before["telegram_chat_id"],
+            "the Telegram bot": body.telegram_bot_token is not None and body.telegram_bot_token.strip() != old_token,
+        }
+        others = {
+            "the storage limit": body.quota_bytes != before["quota_bytes"],
+            "the incident gap": body.incident_gap_seconds not in (None, before["incident_gap_seconds"]),
+        }
+        changed = [name for name, is_new in {**others, **alerts}.items() if is_new]
+        if changed:
+            # Before anything is saved, so a changed address cannot keep this message from arriving
+            record_change(admin, "Settings changed", f"Changed: {', '.join(changed)}.", push=True if any(alerts.values()) else None)
         with connect() as db:
             set_setting(db, "storage_quota_bytes", "" if body.quota_bytes is None else str(body.quota_bytes))
             set_setting(db, "ntfy_url", body.ntfy_url.strip())
@@ -2188,9 +2256,12 @@ def create_app(
         return {"ok": True}
 
     @app.put("/admin/alerts-mode", dependencies=[Depends(require_admin)])
-    def put_alerts_mode(body: AlertsModeRequest):
+    def put_alerts_mode(body: AlertsModeRequest, admin: dict = Depends(require_admin)):
         with connect() as db:
+            before = get_setting(db, "alerts_mode") or DEFAULT_ALERTS_MODE
             set_setting(db, "alerts_mode", body.mode)
+        if body.mode != before:
+            record_change(admin, f"Alerts: {body.mode.capitalize()}", f"The alerts were switched to {body.mode.capitalize()}.", push=False)
         return {"alerts_mode": body.mode}
 
     @app.get("/admin/guards", dependencies=[Depends(require_admin)])
@@ -2294,8 +2365,13 @@ def create_app(
         }
 
     @app.put("/admin/guards/{guard_id}/control", dependencies=[Depends(require_admin)])
-    def admin_control(guard_id: str, body: ControlRequest):
+    def admin_control(guard_id: str, body: ControlRequest, admin: dict = Depends(require_admin)):
         validate_guard_id(guard_id)
+        with connect() as db:
+            row = db.execute("SELECT desired_recording FROM devices WHERE guard_id = ?", (guard_id,)).fetchone()
+        stops = row is not None and bool(row[0]) and not body.recording
+        if stops:
+            require_recent_check(admin)
         with connect() as db:
             cursor = db.execute(
                 "UPDATE devices SET desired_recording = ?, desired_resolution = ?, "
@@ -2304,12 +2380,16 @@ def create_app(
             )
             if cursor.rowcount == 0:
                 raise HTTPException(status_code=404, detail="unknown guard")
+            name = camera_name(db, guard_id)
+        if stops:
+            record_change(admin, f"Recording stopped: {name}", f"{name} was told to stop recording.")
         return {"recording": body.recording, "resolution": body.resolution, "preview_fps": body.preview_fps}
 
-    @app.delete("/admin/guards/{guard_id}", dependencies=[Depends(require_admin)])
-    def remove_guard(guard_id: str):
+    @app.delete("/admin/guards/{guard_id}", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def remove_guard(guard_id: str, admin: dict = Depends(require_admin)):
         validate_guard_id(guard_id)
         with connect() as db:
+            name = camera_name(db, guard_id)
             # Deleting the device row revokes its token, so the phone is refused from now on.
             # Recorded footage stays and is removed later by the storage quota, as for any guard.
             cursor = db.execute("DELETE FROM devices WHERE guard_id = ?", (guard_id,))
@@ -2319,19 +2399,29 @@ def create_app(
             db.execute("DELETE FROM movements WHERE guard_id = ?", (guard_id,))
             db.execute("DELETE FROM camera_online_state WHERE guard_id = ?", (guard_id,))
         (data_dir / "snapshots" / f"{guard_id}.jpg").unlink(missing_ok=True)
+        record_change(admin, f"Camera removed: {name}", f"{name} was removed and can no longer upload.")
         return {"removed": guard_id}
 
-    @app.post("/admin/pairing-codes", dependencies=[Depends(require_admin)])
-    def create_pairing_code(body: PairingRequest):
+    @app.post("/admin/pairing-codes", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def create_pairing_code(body: PairingRequest, admin: dict = Depends(require_admin)):
         validate_guard_id(body.guard_id)
         code = f"{secrets.randbelow(1_000_000):06d}"
         with connect() as db:
+            exists = db.execute("SELECT 1 FROM devices WHERE guard_id = ?", (body.guard_id,)).fetchone() is not None
+            if exists and not body.replace:
+                raise HTTPException(status_code=409, detail="A camera with this id exists already. Another phone would take its place.")
+            name = camera_name(db, body.guard_id)
             db.execute("DELETE FROM pairing_codes WHERE guard_id = ?", (body.guard_id,))
             db.execute("DELETE FROM pairing_attempts WHERE guard_id = ?", (body.guard_id,))
             db.execute(
                 "INSERT INTO pairing_codes (code, guard_id, expires_at) VALUES (?, ?, ?)",
                 (code, body.guard_id, time.time() + pairing_ttl_s),
             )
+        record_change(
+            admin,
+            f"Camera code: {name}",
+            f"A code was made with which another phone can take the place of {name}." if exists else f"A code was made for the new camera {name}.",
+        )
         return {"code": code, "expires_in_seconds": pairing_ttl_s}
 
     @app.put("/admin/guards/{guard_id}/protect", dependencies=[Depends(require_admin)])
@@ -2347,22 +2437,42 @@ def create_app(
             )
         return {"updated": cursor.rowcount, "protected": body.protected}
 
-    @app.delete("/admin/guards/{guard_id}/segments/{segment_id}", dependencies=[Depends(require_admin)])
-    def delete_footage(guard_id: str, segment_id: int):
+    @app.delete("/admin/guards/{guard_id}/segments/{segment_id}", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def delete_footage(guard_id: str, segment_id: int, admin: dict = Depends(require_admin)):
         validate_guard_id(guard_id)
         with connect() as db:
             row = db.execute(
-                "SELECT path FROM segments WHERE id = ? AND guard_id = ?", (segment_id, guard_id)
+                "SELECT path, started_at, ended_at FROM segments WHERE id = ? AND guard_id = ?", (segment_id, guard_id)
             ).fetchone()
             if row is None:
                 raise HTTPException(status_code=404, detail="segment not found")
             db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
-        Path(row[0]).unlink(missing_ok=True)
+            name = camera_name(db, guard_id)
+            pictures = event_picture_files(db, guard_id, row[1], row[2])
+        for path in (Path(row[0]), *pictures):
+            path.unlink(missing_ok=True)
         # Prepared clips are copies of footage, so deleted footage must not stay in them
         shutil.rmtree(data_dir / "event_clips" / guard_id, ignore_errors=True)
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row[1]))
+        record_change(admin, f"Footage deleted: {name}", f"The recording of {name} from {when} was deleted.")
         return {"removed": segment_id}
 
     # Cleanup. The admin sees which footage goes first and confirms exactly that list.
+
+    def event_picture_files(db: sqlite3.Connection, guard_id: str, started_at: float, ended_at: float) -> list[Path]:
+        """The pictures of all events in a part of time. They are frames of its footage."""
+        files = []
+        for event_id, event_start in db.execute(
+            "SELECT id, started_at FROM events WHERE guard_id = ? AND started_at < ? AND ended_at > ?",
+            (guard_id, ended_at, started_at),
+        ):
+            phone_picture = event_picture_path(guard_id, event_start)
+            files += [
+                phone_picture,
+                phone_picture.with_name(phone_picture.stem + "_stamped.jpg"),
+                data_dir / "event_pictures" / f"event_{event_id}_stamped.jpg",
+            ]
+        return files
 
     def cleanup_candidates(db: sqlite3.Connection) -> list[dict]:
         """Returns footage that may be deleted, the lowest motion score first and the oldest first within a score."""
@@ -2414,8 +2524,8 @@ def create_app(
             "available_bytes": sum(segment["size_bytes"] for segment in candidates),
         }
 
-    @app.post("/admin/cleanup", dependencies=[Depends(require_admin)])
-    def run_cleanup(body: CleanupRequest):
+    @app.post("/admin/cleanup", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def run_cleanup(body: CleanupRequest, admin: dict = Depends(require_admin)):
         removed = 0
         freed = 0
         guards = set()
@@ -2424,19 +2534,23 @@ def create_app(
             for segment_id in set(body.segment_ids):
                 # Footage kept since the list was shown stays
                 row = db.execute(
-                    "SELECT guard_id, path, size_bytes FROM segments WHERE id = ? AND protected = 0", (segment_id,)
+                    "SELECT guard_id, path, size_bytes, started_at, ended_at FROM segments WHERE id = ? AND protected = 0",
+                    (segment_id,),
                 ).fetchone()
                 if row is None:
                     continue
                 db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
                 guards.add(row[0])
-                paths.append(row[1])
+                paths += [Path(row[1]), *event_picture_files(db, row[0], row[3], row[4])]
                 removed += 1
                 freed += row[2]
         for path in paths:
-            Path(path).unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
         for guard_id in guards:
             shutil.rmtree(data_dir / "event_clips" / guard_id, ignore_errors=True)
+        if removed:
+            what = "1 recording was" if removed == 1 else f"{removed} recordings were"
+            record_change(admin, "Footage deleted", f"{what} deleted to free space.")
         return {"removed": removed, "freed_bytes": freed}
 
     # Viewer accounts and groups, managed by admin users
@@ -2532,7 +2646,22 @@ def create_app(
             if db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
                 raise HTTPException(status_code=404, detail="unknown user")
             remove_second_factor(db, user_id)
-            return user_rows(db, "WHERE id = ?", (user_id,))[0]
+            db.execute("DELETE FROM paired_devices WHERE user_id = ?", (user_id,))
+            changed = user_rows(db, "WHERE id = ?", (user_id,))[0]
+        paired_devices.send_list()
+        return changed
+
+    @app.delete("/admin/users/{user_id}/logins", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def end_logins(user_id: int, admin: dict = Depends(require_admin)):
+        """Signs an account out everywhere. Its password and paired devices stay."""
+        if user_id == admin["id"]:
+            raise HTTPException(status_code=409, detail="Remove your own devices in Settings, My security.")
+        with connect() as db:
+            if db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
+                raise HTTPException(status_code=404, detail="unknown user")
+            db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM trusted_devices WHERE user_id = ?", (user_id,))
+        return {"ok": True}
 
     def group_rows(db: sqlite3.Connection, where: str = "", params: tuple = ()) -> list:
         groups = db.execute(
@@ -2570,6 +2699,9 @@ def create_app(
         for user_id in set(user_ids):
             db.execute("INSERT INTO viewer_group_members (group_id, user_id) VALUES (?, ?)", (group_id, user_id))
 
+    def names_of(db: sqlite3.Connection, sql: str, ids: list) -> str:
+        return ", ".join(db.execute(sql, (each,)).fetchone()[0] for each in ids) or "none"
+
     @app.get("/admin/groups", dependencies=[Depends(require_admin)])
     def list_groups():
         with connect() as db:
@@ -2584,8 +2716,8 @@ def create_app(
                 raise HTTPException(status_code=409, detail="a group with this name already exists")
             return {"id": cursor.lastrowid, "name": body.name.strip()}
 
-    @app.put("/admin/groups/{group_id}", dependencies=[Depends(require_admin)])
-    def update_group(group_id: int, body: GroupUpdate):
+    @app.put("/admin/groups/{group_id}", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def update_group(group_id: int, body: GroupUpdate, admin: dict = Depends(require_admin)):
         with connect() as db:
             if db.execute("SELECT 1 FROM viewer_groups WHERE id = ?", (group_id,)).fetchone() is None:
                 raise HTTPException(status_code=404, detail="unknown group")
@@ -2593,15 +2725,23 @@ def create_app(
                 db.execute("UPDATE viewer_groups SET name = ? WHERE id = ?", (body.name.strip(), group_id))
             except sqlite3.IntegrityError:
                 raise HTTPException(status_code=409, detail="a group with this name already exists")
+            before = group_rows(db, "WHERE id = ?", (group_id,))[0]
             replace_group_links(db, group_id, body.room_ids, body.user_ids)
-            return group_rows(db, "WHERE id = ?", (group_id,))[0]
+            group = group_rows(db, "WHERE id = ?", (group_id,))[0]
+            rooms = names_of(db, "SELECT name FROM rooms WHERE id = ?", group["room_ids"])
+            accounts = names_of(db, "SELECT username FROM users WHERE id = ?", group["user_ids"])
+        if (before["room_ids"], before["user_ids"]) != (group["room_ids"], group["user_ids"]):
+            record_change(admin, f"Group changed: {group['name']}", f"Accounts: {accounts}. Rooms they can see: {rooms}.")
+        return group
 
-    @app.delete("/admin/groups/{group_id}", dependencies=[Depends(require_admin)])
-    def delete_group(group_id: int):
+    @app.delete("/admin/groups/{group_id}", dependencies=[Depends(require_admin), Depends(require_recent_check)])
+    def delete_group(group_id: int, admin: dict = Depends(require_admin)):
         with connect() as db:
-            cursor = db.execute("DELETE FROM viewer_groups WHERE id = ?", (group_id,))
-            if cursor.rowcount == 0:
+            row = db.execute("SELECT name FROM viewer_groups WHERE id = ?", (group_id,)).fetchone()
+            if row is None:
                 raise HTTPException(status_code=404, detail="unknown group")
+            db.execute("DELETE FROM viewer_groups WHERE id = ?", (group_id,))
+        record_change(admin, f"Group deleted: {row[0]}", f"The group {row[0]} was deleted.")
         return {"removed": group_id}
 
     # Software update
@@ -2728,8 +2868,11 @@ def create_app(
             matches = hmac.compare_digest(row[0].encode("utf-8"), body.code.encode("utf-8"))
             if matches:
                 token = secrets.token_urlsafe(32)
+                # A phone that takes the place of another keeps its name, room and sensitivity, but it records
                 db.execute(
-                    "INSERT OR REPLACE INTO devices (guard_id, token_hash, created_at) VALUES (?, ?, ?)",
+                    "INSERT INTO devices (guard_id, token_hash, created_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(guard_id) DO UPDATE SET token_hash = excluded.token_hash, "
+                    "created_at = excluded.created_at, desired_recording = 1, desired_resolution = NULL",
                     (body.guard_id, hash_token(token), now),
                 )
             else:
@@ -2982,6 +3125,10 @@ def create_app(
     ):
         check_guard(guard_id, x_guard_token)
         data = await request.body()
+        # For the same reason as a snapshot
+        return await run_in_threadpool(store_event_picture, guard_id, started_at, data)
+
+    def store_event_picture(guard_id: str, started_at: float, data: bytes) -> dict:
         image = validate_jpeg_upload(data, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_SIDE, "event picture")
         with connect() as db:
             row = db.execute(
@@ -3174,10 +3321,12 @@ def create_app(
                 "SELECT last_seen_notification FROM users WHERE id = ?", (user["id"],)
             ).fetchone()[0]
             allowed = allowed_notification_guards(db, user)
+            # Chosen before the limit, so messages of other cameras cannot push out the ones this account may see
+            only = "" if allowed is None else f"WHERE guard_id IN ({','.join('?' for _ in allowed)}) "
             rows = db.execute(
                 "SELECT id, created_at, kind, guard_id, ref_id, title, message, muted "
-                "FROM notifications ORDER BY id DESC LIMIT ?",
-                (limit,),
+                f"FROM notifications {only}ORDER BY id DESC LIMIT ?",
+                (*(allowed or ()), limit),
             ).fetchall()
             if allowed is None:
                 unread = db.execute(
@@ -3203,7 +3352,6 @@ def create_app(
                 "muted": bool(r[7]),
             }
             for r in rows
-            if allowed is None or r[3] in allowed
         ]
         return {"items": items, "unread": unread}
 
@@ -3793,7 +3941,7 @@ def create_app(
         with connect() as db:
             row = db.execute(
                 "SELECT s.started_at, s.ended_at, d.label, r.name, s.watermarked "
-                "FROM segments s JOIN devices d ON d.guard_id = s.guard_id "
+                "FROM segments s LEFT JOIN devices d ON d.guard_id = s.guard_id "
                 "LEFT JOIN rooms r ON r.id = d.room_id "
                 "WHERE s.id = ? AND s.guard_id = ?",
                 (segment_id, guard_id),

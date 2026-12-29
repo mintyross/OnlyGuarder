@@ -144,8 +144,8 @@ class OutsideConnection:
     Keeps one connection to the introducer in a thread of its own. open_db opens the database and
     commits at its end, alert reports a long break, and note_usage gets what the introducer says it has
     used, together with the time. on_connected is called after every new connection to an introducer that
-    knows paired devices, and on_message gets its other messages. Tests set allow_local to reach an introducer on this computer, which has
-    no certificate.
+    knows paired devices, on_message gets its other messages, and on_lost is called when the connection has
+    ended. Tests set allow_local to reach an introducer on this computer, which has no certificate.
     """
 
     def __init__(
@@ -156,12 +156,14 @@ class OutsideConnection:
         note_usage: Optional[Callable[[object, float], object]] = None,
         on_connected: Optional[Callable[[], object]] = None,
         on_message: Optional[Callable[[dict], object]] = None,
+        on_lost: Optional[Callable[[], object]] = None,
     ) -> None:
         self.open_db = open_db
         self.alert = alert
         self.note_usage = note_usage
         self.on_connected = on_connected
         self.on_message = on_message
+        self.on_lost = on_lost
         # The open connection, for messages from other threads, and the version of its introducer
         self.connection: Optional["ClientConnection"] = None
         self.version = 0
@@ -353,6 +355,7 @@ class OutsideConnection:
                         self.read(message)
             finally:
                 self.connection = None
+                self.pass_on(self.on_lost)
 
     def receive(self, connection: "ClientConnection", until: float) -> Optional[object]:
         """The next message, or None when the time is over."""

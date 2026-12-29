@@ -131,7 +131,7 @@ From the secret, both sides calculate a pairing number, which the introducer may
 
 **Only one device can use a code.** The introducer accepts the first one and shows the others *Code already used*. The server checks this again itself. The viewer adds one sentence: *Press Add only if your device shows "Waiting for your home".* This makes it easier to notice when somebody else was faster.
 
-A code ends after ten minutes, when a new one is made, when the window is closed, and when the server restarts.
+A code ends after ten minutes, when a new one is made, when the window is closed, when the outside connection is lost, and when the server restarts.
 
 The device's key is created in Android's key store or in the browser. The app can use the key but cannot read it out. The app is excluded from backups, so a restored phone must be paired again.
 
@@ -157,11 +157,11 @@ Connections therefore get a fixed mark, *server* or *device*, when they are acce
 
 **A new table, `paired_devices`**, with the account, a name, phone or computer, the public key, and first and last contact. The columns for alerts are added now and stay empty until step 4. The name `pairing_codes` is already used for the Guard phones, so codes for devices are kept in memory under another name.
 
-**New requests**, all for the logged-in person: make a code, see who answered, add or refuse, list, rename and remove. Making a code and removing need the recent check. Making a code also needs the second factor, a session from home and a connected introducer.
+**New requests.** Admins make a code for an account, see who answered, and add or refuse. Everyone can list, rename and remove their own devices. Making a code and removing need the recent check. Making a code also needs a second factor on the account that gets the device, a connection from the home network and a connected introducer. *Until 2026-12-29 every account could pair its own devices, which allowed a stolen viewer login to pair a stranger's phone unnoticed.*
 
 **The connection in `outside.py` learns to pass on messages.** Today it only waits for the answer to its sign of life and drops everything else. It gets a list of messages to send and a place that handles received ones. An error in pairing must never end the connection.
 
-**Removal** follows the main plan: by the owner of the device, by admins under *Accounts*, with a deleted account, and with the recovery command. A new password keeps the devices, and the viewer offers to remove them.
+**Removal** follows the main plan: by the owner of the device, by admins under *Accounts*, with a deleted account, with the recovery command, and when the second factor is switched off or reset. A new password keeps the devices, and the viewer offers to remove them. After a removal the viewer also offers to end the logins of that device. When a device is paired again, the viewer offers to remove its old entry.
 
 The server treats the app and the page alike. Recording, uploads and the start of the server do not depend on any of this, also without internet and without the two packages.
 
