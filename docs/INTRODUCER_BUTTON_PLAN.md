@@ -1,6 +1,6 @@
 # Plan: one button to set up the introducer
 
-Status: the owner wants the button and decided on 2026-12-28 to build it in step 6, after pairing. Nothing is built. The steps are in `PAIRING_AND_OFFLINE_ALARM_PLAN.md`.
+Status: the owner wants the button and decided on 2026-12-28 to build it in step 6, after pairing. Nothing is built. **The present plan is `SETUP_STEP_6_PLAN.md`**, which corrects several points of this one. This page stays as the record of the trial.
 
 ## The plan in short
 

@@ -1,3 +1,17 @@
+## 2026-12-29, the offline alarm works at home, Viewer 0.4.0 published, plan for step 6 (this commit, after 55f41e9)
+
+Done, release: CI passed for 55f41e9 in all four jobs. `app-v0.4.0` (55f41e9) is published with its APK, and `v0.1.10` is still the latest release.
+Reported by the owner: the server, the introducer and the app are updated, the offline alarm arrives on mobile data, and the test of ten minutes was a success. Step 5 of Stage 3 is complete with this.
+Done, plan: `docs/SETUP_STEP_6_PLAN.md` for the button, the setup guide and the 30-day chart, in two releases. Asked for by the owner, **not approved yet, nothing is built**. No program code was changed.
+Found, for the button: the clone in the home folder of the server is from 2026-12-20, so the installer there would put an old server back. `/tmp` on the server is in memory. Without a terminal, Wrangler 4.177.0 stops at a new account without a `workers.dev` name and at several accounts (read in its code, not tried). The Viewer app opens no web page outside the home. Setting up the introducer leaves no notice for the admins.
+Not reported: the phone model, how long the alarm took, and what *Your home is back* named as the cause.
+Not verified: a phone that slept for hours before the silence, and Xiaomi's battery saving over a longer time.
+Pending, postponed by the owner: the phone tests of part F of step 4, and the longer trials noted in Notion.
+Next step: the owner's answer to the four decisions in section 9 of the plan, then parts A to C as release 1.
+Open question: may the README say that phones need the app?
+
+---
+
 ## 2026-12-29, a test of the offline alarm repaired for CI (this commit, after 1a320cc)
 
 Found: CI failed for 1a320cc in one new test, which removed columns to imitate an older database. The older SQLite on Linux cannot do that next to a comment. The program never removes columns. *Update* on 1a320cc would stop at the tests and change nothing.
