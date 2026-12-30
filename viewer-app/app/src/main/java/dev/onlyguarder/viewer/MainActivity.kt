@@ -14,9 +14,12 @@ import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.print.PrintAttributes
@@ -46,7 +49,13 @@ import kotlin.concurrent.thread
 /** The only window of the app: the viewer page, the app's own panels above it, and a line for messages below it. */
 class MainActivity : Activity(), PageHost {
     private val store by lazy { HomeStore(this) }
-    private val server by lazy { HomeServer(store, HomeLine.appName) }
+    private val server by lazy {
+        val outside = Outside(::pairedPhone, HomeLine.ForOutside(applicationContext), { LinePage(applicationContext, it) })
+        HomeServer(store, HomeLine.appName, outside, ::homeWaitMs).apply {
+            onSearchOutside = { runOnUiThread { connecting?.text = "Your home does not answer in this network. Connecting from outside…" } }
+            onOtherWay = { isOutside -> runOnUiThread { changeWay(isOutside) } }
+        }
+    }
     private val pairedHome: PairedHome by lazy { PairedHome(applicationContext, store) { runOnUiThread { statusLine?.text = pairedHome.status } } }
     private val workers = Executors.newFixedThreadPool(6)
     private lateinit var frame: FrameLayout
@@ -61,6 +70,10 @@ class MainActivity : Activity(), PageHost {
     private var runningDownloads = 0
     // Shows the state of the pairing while a panel with it is open
     private var statusLine: TextView? = null
+    // Says what is tried while the viewer opens
+    private var connecting: TextView? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var leftAt: Long? = null
     private var isPairing = false
     private var isChangingAlerts = false
     // The words of the alert that was tapped, for a place where the viewer cannot be reached
@@ -112,6 +125,11 @@ class MainActivity : Activity(), PageHost {
 
     override fun onStart() {
         super.onStart()
+        main.removeCallbacks(closeOutside)
+        // Android may have stopped the app in the meantime, and the phone may be home again
+        val away = leftAt?.let { SystemClock.elapsedRealtime() - it } ?: 0
+        if (away > RETURN_MS && runningDownloads == 0) server.forgetWay()
+        leftAt = null
         page.onResume()
         pairedHome.start()
         checkAlerts()
@@ -127,6 +145,8 @@ class MainActivity : Activity(), PageHost {
         Updates.onProblem = null
         page.onPause()
         pairedHome.stop()
+        leftAt = SystemClock.elapsedRealtime()
+        main.postDelayed(closeOutside, LEFT_MS)
         if (runningDownloads == 0 && !isChangingConfigurations) workers.execute {
             if (Updates.readyVersion(applicationContext) != null) Updates.planInstallation(applicationContext)
         }
@@ -141,6 +161,8 @@ class MainActivity : Activity(), PageHost {
     override fun onDestroy() {
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks)
         pairedHome.cancelPairing()
+        main.removeCallbacks(closeOutside)
+        closeOutside.run()
         workers.shutdown()
         page.destroy()
         super.onDestroy()
@@ -160,19 +182,52 @@ class MainActivity : Activity(), PageHost {
     /** Another network can have another device at the same address, so the server must prove itself again. */
     private val networks = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            server.networkChanged()
             HomeLine.networkChanged()
-            runOnUiThread { if (problem is NoAnswer) openViewer(page.openPart) }
+            server.networkChanged()
+            runOnUiThread { if (problem is NoAnswer || problem is OutsideProblem) openViewer(page.openPart) }
         }
 
         override fun onLost(network: Network) = server.networkChanged()
+    }
+
+    // The way to the home server
+
+    private fun pairedPhone(): PairedPhone? {
+        val key = store.pairedKey?.let(PhoneKey::load) ?: return null
+        return PairedPhone(key, store.pairedId ?: return null, store.key ?: return null)
+    }
+
+    /** How long home may take to answer before the search from outside begins. Mobile data alone never leads into the home. */
+    private fun homeWaitMs(): Int {
+        val networks = getSystemService(ConnectivityManager::class.java)
+        val current = networks.getNetworkCapabilities(networks.activeNetwork) ?: return 500
+        val isMobileOnly = current.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !current.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        return if (isMobileOnly) 500 else 2_000
+    }
+
+    /** The line from outside costs the phone and home something, so it ends soon after the app was left. */
+    private val closeOutside = object : Runnable {
+        override fun run() {
+            if (runningDownloads == 0) server.forgetWay() else main.postDelayed(this, LEFT_MS)
+        }
+    }
+
+    /** Both ways have their own login, so the page begins again in the same place. */
+    private fun changeWay(isOutside: Boolean) {
+        // A page that is just loading already comes this way
+        if (isDestroyed || connecting != null) return
+        if (problem is NoAnswer || problem is OutsideProblem) return openViewer(page.openPart)
+        if (problem != null) return
+        say(if (isOutside) "You are now connected from outside." else "You are connected in your home network again.")
+        page.beginAgain()
     }
 
     // The viewer page
 
     private fun openViewer(part: String? = null) {
         problem = null
-        showPanel { text("Connecting to your home…", muted = true) }
+        server.tryAgain()
+        showPanel { connecting = text("Connecting to your home…", muted = true) }
         page.open(part)
     }
 
@@ -190,11 +245,17 @@ class MainActivity : Activity(), PageHost {
                 text(alert.substringAfter('\n'))
             }
             title(if (problem is WrongServer) "This is not your home" else "No connection")
+            if (problem is OutsideProblem) text("Your home does not answer in this network, and the connection from outside did not work.")
             text(problem.message.orEmpty())
             if (pairedHome.isPaired && problem is NoAnswer) statusLine = text(pairedHome.status)
             button("Try again") { openViewer(page.openPart) }
             button("Change the address", quiet = true) { showHomePanel() }
         }
+    }
+
+    /** While home starts again after an update, the viewer waits by itself, so it stays open. */
+    override fun outsideProblem(problem: OutsideProblem) {
+        if (panel.visibility != View.VISIBLE && (problem.isLasting || server.pageIsOutside == true)) pageProblem(problem)
     }
 
     override fun pageCrashed() = recreate()
@@ -574,6 +635,7 @@ class MainActivity : Activity(), PageHost {
     }
 
     private fun hidePanel() {
+        connecting = null
         panel.visibility = View.GONE
         panel.removeAllViews()
     }
@@ -586,6 +648,7 @@ class MainActivity : Activity(), PageHost {
         }
         panel.removeAllViews()
         statusLine = null
+        connecting = null
         panel.addView(column)
         panel.visibility = View.VISIBLE
         Panel(column).fill()
@@ -682,5 +745,8 @@ class MainActivity : Activity(), PageHost {
         const val SCAN = 2
         const val ALERTS = 3
         const val BACKGROUND = 4
+        // A short look at another app costs no new connection
+        const val LEFT_MS = 60_000L
+        const val RETURN_MS = 20_000L
     }
 }

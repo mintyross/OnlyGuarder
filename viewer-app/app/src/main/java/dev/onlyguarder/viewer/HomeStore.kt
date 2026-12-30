@@ -4,23 +4,27 @@ import android.content.Context
 import java.io.File
 
 /** What the app remembers about the home. It lies in the app's private storage and is excluded from backups. */
-class HomeStore(context: Context) {
+class HomeStore(context: Context) : HomeMemory {
     private val values = context.getSharedPreferences("home", Context.MODE_PRIVATE)
     private val screensFile = File(context.filesDir, "viewer.html")
 
     /** The usual address first, then the second one, if there is one */
-    var addresses: List<String>
+    override var addresses: List<String>
         get() = values.getString("addresses", "").orEmpty().lines().filter { it.isNotEmpty() }
         set(list) = values.edit().putString("addresses", list.joinToString("\n")).apply()
 
     /** The public key of the home server, learned at the first contact */
-    var key: String?
+    override var key: String?
         get() = values.getString("key", null)
         set(key) = values.edit().putString("key", key).apply()
 
-    var cookies: String
+    override var cookies: String
         get() = values.getString("cookies", "").orEmpty()
         set(text) = values.edit().putString("cookies", text).apply()
+
+    override var outsideCookies: String
+        get() = values.getString("outside_cookies", "").orEmpty()
+        set(text) = values.edit().putString("outside_cookies", text).apply()
 
     // The pairing: the introducer, the number it knows this phone by, and the name of the key in the key store
 
@@ -48,7 +52,7 @@ class HomeStore(context: Context) {
         set(done) = values.edit().putBoolean("offered_background", done).apply()
 
     /** The viewer page that the home server signed last */
-    var screens: ByteArray?
+    override var screens: ByteArray?
         get() = if (screensFile.exists()) screensFile.readBytes() else null
         set(page) {
             if (page == null) screensFile.delete() else screensFile.writeBytes(page)

@@ -8,6 +8,10 @@ First build two versions with the Guard's Gradle wrapper, in the folder `viewer-
 
 Then start `experiments/viewer-app-test/server.py` as its first lines describe, and run `node run.mjs <serial> <0.0.1.apk> <0.0.2.apk>`. The names `viewer`, `trust` or `update` at the end choose single parts. With `PERSON=1`, the update part waits for you to confirm the installation on the phone.
 
+## Video from outside
+
+`outside.py` tries recordings from outside with the real app, the real server with its line service, and the introducer's code on this computer. The throwaway home server runs on a Linux computer in a temporary folder, because the line service needs Linux. The first lines of the script say how to start it. Home stops answering, the phone leaves the Wi-Fi, and the app has to find its other way. The script also breaks the line during a video, changes the network, puts a false server in the place of home, turns the switch off and removes the phone. It takes about five minutes. On a phone with a SIM card, the recordings travel through the mobile network. Only the test build is used, and its data is deleted first.
+
 ## The alerts
 
 `alerts.py` tries the alerts with the real app, the real server and introducer code on this computer, and **the real push service of Google** in between. The phone needs the Google Play services and a free USB connection. Build `app-debug.apk`, then run `../../server/.venv/Scripts/python alerts.py <serial> <app-debug.apk>`. It takes about three minutes and deletes the data of the test build, which stays installed.

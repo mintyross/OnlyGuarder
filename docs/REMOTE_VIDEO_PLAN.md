@@ -1,6 +1,6 @@
 # Plan for video from anywhere
 
-Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. The trial of step 1 **was run on 2026-12-30 on the Poco over mobile data and met every goal,** see `experiments/phone-trial/README.md`. On the same day the owner accepted all five recommendations in section 9. **Step 2, the home server, is built.** No app can use it yet, and step 3 is next.
+Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. The trial of step 1 **was run on 2026-12-30 on the Poco over mobile data and met every goal,** see `experiments/phone-trial/README.md`. On the same day the owner accepted all five recommendations in section 9. **Steps 2 and 3, the home server and the recordings in the app, are built.** Step 4, smooth live video, is next.
 
 Changed: the switch has a confirmation and alerts (section 4). HTTPS runs through the line service to the server (section 5), and live video uses it too (section 3). No second app appears on the phone (section 6).
 
@@ -239,11 +239,15 @@ The line service with its registration, the entrance for outside, remote session
 
 **For step 3:** `server/app/remote.py` describes the messages, the signatures and the login, and `server/line/service.py` the pieces inside the connections. `server/tests/phone.py` is a small working phone.
 
-### Step 3: recordings in the app
+### Step 3: recordings in the app (done)
 
 The second way in `HomeServer.kt`, the login from outside, the messages of section 7, and what the page hides from outside. Released as a new Viewer version. **This is the first step that you will notice.**
 
 **Tests.** The order and completeness of the pieces, a cut connection in the middle of a video, stopping an answer, and the change between Wi-Fi and mobile data. On the emulator the complete way with a throwaway server and introducer. On your phone, one session with real recordings.
+
+**Built differently from the plan.** When home gives no answer at all, the app cannot know whether the server is too old or just starting, so it says both. After a failed try it waits 15 seconds and later up to five minutes before the next one, because every try uses the introducer, which the alerts need too. A person who taps *Try again* does not wait. The line ends a minute after the app was left.
+
+**For step 4:** `Outside.kt` opens the line, `LinePage.kt` and `assets/line.js` hold its connections, `Tunnel.kt` orders the pieces, and `HomeHttps.kt` speaks HTTPS through them. The live view still loads single pictures. The question *Are you still watching?* belongs to step 4.
 
 ### Step 4: smooth live video
 
@@ -295,4 +299,4 @@ This plan does not include the relay, sound in the live view, a smaller copy of 
 
 ## Summary
 
-You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. The trial with your phone met its goals and the home server is ready, so the next step is the app.
+You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. Recordings are built, so the next step is smooth live video.

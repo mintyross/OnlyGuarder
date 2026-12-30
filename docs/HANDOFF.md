@@ -1,3 +1,18 @@
+## 2026-12-30, recordings from anywhere in the Viewer app (this commit, after b4117ac)
+
+Before: CI passed for b4117ac in all six jobs.
+Done, app: step 3 of `docs/REMOTE_VIDEO_PLAN.md`. When home does not answer in the network, the app asks home through the introducer, opens the direct connection in an invisible web view and speaks HTTPS through it. It accepts only the server key from the pairing. The login from outside is signed by the phone and kept apart from the one at home. The app says why it does not work, in the words of section 7. The line ends a minute after the app was left.
+Done, viewer and server: from outside, the settings are only for looking, apart from the password, lost devices and the log. The setup guide has the step *Video from outside*, recommended and not required. `docs/SETUP.md` has part 5.6.
+Fixed on the way: *Try again* and *Close* did not load the page when it was already open, because only the part behind the `#` was the same. The app then stayed on *Connecting*. The released app has this fault too, for example after a wrong Wi-Fi.
+Verified on the Poco (Android 13) over mobile data, with the test build, a throwaway home server on the home server's computer and the introducer's code on this one: every check of `viewer-app/device-test/outside.py`. The app opens in 3.3 s, and twelve starts of the closed app took 3.9 to 4.4 s each. 20 seconds of 720p played without a pause, the first picture came after 1.0 s, and jumps took less than a second. A line that broke during a video, a change of the network, coming home, a false server that learned nothing, the switch turned off, and a removed phone also passed. The test build and the test folder are removed.
+Verified on an emulator (Android 17): the same, except that 20 seconds of video had two pauses while this computer was busy. The check for coming home failed there because of a mistake in the script, which is corrected and passed on the phone.
+Verified on this computer: 99 tests of the Viewer app, the server tests of the changed parts, and the viewer in a browser with a server that treats every request as outside.
+Not verified before the push: the full server suite, which CI runs. Not verified at all: the real introducer, the installed home server, real recordings, and other mobile networks. The app opened in 21 s once, when the phone had neither Wi-Fi nor mobile data at first.
+Pending, owner: the go-ahead for the tag `app-v0.7.0`. Then one session with the phone: *Update*, install Viewer 0.7.0, turn on *Video from outside*, turn off the Wi-Fi, log in, and play a real recording. *Set up Telegram*, Guard 0.1.11 on the phones, the phone tests of part F of step 4, and the old releases on GitHub are still open.
+Next step: after the go-ahead, release Viewer 0.7.0. Then step 4 of the plan, smooth live video.
+
+---
+
 ## 2026-12-30, the separation proof removes its own file (this commit, after 526776a)
 
 Before: CI for 526776a passed in five of six jobs. On Debian all 256 checks of the separation held, on Ubuntu 255 of 256. The cause named in the entry below is confirmed: new files under `/opt` get wider rights on GitHub's Ubuntu.

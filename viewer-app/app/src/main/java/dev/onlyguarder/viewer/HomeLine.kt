@@ -71,6 +71,12 @@ object HomeLine {
         connection?.networkChanged()
     }
 
+    /** Ends a pause between two tries, for a person who waits. */
+    @Synchronized
+    fun hurry() {
+        connection?.hurry()
+    }
+
     fun send(data: String): Boolean = synchronized(this) { connection }?.send(data) ?: false
 
     /** Says something to the introducer itself. */
@@ -99,6 +105,24 @@ object HomeLine {
             }
             hasEnded(next)
         }
+    }
+
+    /** For the way from outside, see Outside.kt. */
+    class ForOutside(private val context: Context) : Introducer {
+        private var user: User? = null
+
+        override fun enter(hear: (JSONObject) -> Unit) {
+            leave()
+            user = User(onMessage = hear).also { enter(context, it) }
+            hurry()
+        }
+
+        override fun leave() {
+            user?.let(::leave)
+            user = null
+        }
+
+        override fun send(data: String): Boolean = HomeLine.send(data)
     }
 
     fun isEncrypted(introducer: String) = !(BuildConfig.DEBUG && introducer.startsWith("127.0.0.1:"))

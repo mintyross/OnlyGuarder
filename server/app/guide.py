@@ -1,5 +1,5 @@
 """
-The setup guide: every step from the second factor to the tested offline alarm, and whether it is done. It only reads.
+The setup guide: every step from the second factor to video from outside, and whether it is done. It only reads.
 What it says about a phone is about the newest one of the admin who asks.
 
 A newly paired phone is also tested here, once and without being asked: with a visible alert as soon as alerts work on
@@ -11,7 +11,7 @@ import time
 from contextlib import AbstractContextManager
 from typing import Callable, Optional
 
-from app import alerts, keys, offline_alarm, outside, pairing, telegram
+from app import alerts, keys, offline_alarm, outside, pairing, remote, telegram
 
 PHONE_COLUMNS = (
     "id", "name", "push_address", "push_failed_at", "push_warned_at", "push_confirmed_at", "guide_alert_at", "try_confirmed_at",
@@ -33,12 +33,14 @@ class SetupGuide:
         phone_alerts: alerts.Alerts,
         home_alarm: offline_alarm.OfflineAlarm,
         needs_update: Callable[[], bool],
+        remote_access: remote.RemoteAccess,
     ) -> None:
         self.open_db = open_db
         self.connection = connection
         self.phone_alerts = phone_alerts
         self.home_alarm = home_alarm
         self.needs_update = needs_update
+        self.remote_access = remote_access
         phone_alerts.test_new_phones = self.test_new_phones
 
     # The two tests of a new phone
@@ -79,6 +81,10 @@ class SetupGuide:
                 (user["id"],),
             ).fetchone()
             has_backup = is_backup_set(db)
+            # The mark of a login from outside carries the number of the phone, see trusted_hash in main.py
+            was_outside = row is not None and db.execute(
+                "SELECT 1 FROM trusted_devices WHERE user_id = ? AND token_hash LIKE ?", (user["id"], f"remote:{row[0]}:%")
+            ).fetchone() is not None
         phone = dict(zip(PHONE_COLUMNS, row)) if row else None
         outside_state = self.outside_state()
         alerts_state = self.alerts_state(phone)
@@ -86,6 +92,9 @@ class SetupGuide:
         test_state = "none" if phone is None or alerts_state in ("off", "stopped") else "sent" if phone["guide_alert_at"] else "not sent"
         if phone and phone["try_confirmed_at"]:
             test_state = "arrived"
+        remote_state = "none" if phone is None else self.remote_access.describe()["state"]
+        if remote_state == "ready" and was_outside:
+            remote_state = "used"
         steps = [
             factor,
             {"id": "outside", "done": outside_state == "connected", "state": outside_state},
@@ -94,12 +103,13 @@ class SetupGuide:
             {"id": "test", "done": test_state == "arrived", "state": test_state},
             {"id": "alarm", "done": alarm_state == "watching", "state": alarm_state},
             {"id": "backup", "done": has_backup, "state": "on" if has_backup else "off"},
+            {"id": "remote", "done": remote_state in ("ready", "used"), "state": remote_state},
         ]
         return self.finish(steps, {"id": phone["id"], "name": phone["name"]} if phone else None)
 
     @staticmethod
     def finish(steps: list[dict], phone: Optional[dict] = None) -> dict:
-        """The next step is the first open one. The last step is only recommended."""
+        """The next step is the first open one. The last two are only recommended."""
         return {"steps": steps, "next": next((step["id"] for step in steps if not step["done"]), None), "phone": phone}
 
     def outside_state(self) -> str:

@@ -142,7 +142,7 @@ From here on, **Settings**, **Setup guide** shows what is done and what comes ne
 ### 1.7 Remote access (development only)
 
 > [!WARNING]
-> Tailscale is used for **development only** for now. A different solution for remote access is planned for production and is not built yet. Do not rely on it to keep your home secure.
+> Tailscale is used for **development only** for now. To watch from outside, use the Viewer app (part 5.6). Do not rely on Tailscale to keep your home secure.
 
 Tailscale lets you open the viewer from outside your home, without opening anything on your router. It is optional, and the phones never use it. The Guard phones stay on your home Wi-Fi.
 
@@ -335,7 +335,7 @@ The app looks for new versions by itself and installs them while it is closed, i
 
 ### 5.2 Pair a phone or a computer (optional)
 
-A paired device has its own key, and your home knows it. **A paired device shows whether your home is there, also when you are away, and a paired phone of an admin can get alerts** (part 5.3). Video from anywhere comes in a later version. You still log in as before.
+A paired device has its own key, and your home knows it. **A paired device shows whether your home is there, also when you are away, and a paired phone of an admin can get alerts** (part 5.3). A paired phone can also watch from anywhere (part 5.6). You still log in as before.
 
 You need the outside connection from part 1.8 and your second factor. **Only an admin can pair devices, and only at home**, not through Tailscale. Open the viewer with the address that your other devices use too, such as `http://192.168.1.50:8000`.
 
@@ -403,6 +403,23 @@ Your phone can be off or without internet. Then **Telegram** brings the alert, a
 
 ---
 
+### 5.6 Video from outside (recommended)
+
+Away from home, the Viewer app shows the same screens as at home. It connects your phone directly to your server, encrypted all the way. Your router needs no open port, and no footage passes through Cloudflare or another service.
+
+You need a paired phone (part 5.2), a second factor for its account, and version 0.7.0 or newer of the Viewer app.
+
+1. At home, open **Settings**, **Outside connection** in the viewer. Under **Video from outside**, tap **Turn on**, and type your password and a code.
+2. Turn off the Wi-Fi of your phone and open the Viewer app. After a few seconds, it shows the login.
+3. Log in with your password and a code. This login is separate from the one at home. The code is asked for again every 30 days.
+
+**From outside you can watch, but not delete or switch off anything.** The settings are only for looking. You can still change your password, keep footage, switch between *Home* and *Away*, and remove a lost phone.
+
+> [!NOTE]
+> Some networks do not allow a direct connection. The app then says so. Try another Wi-Fi or mobile data.
+
+Everything you watch uses your mobile data, about 20 MB for each minute of video in 720p. All admins hear about every new login from outside that needed a code, and when somebody turns this on or off. It can be turned on only at home.
+
 ## 🔁 Updating later
 
 The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. A folder of its own, `/var/lib/onlyguarder-update`, holds the downloaded version and the log. If the introducer must change too, the same page goes on with it and asks you for one approval at Cloudflare (part 1.8). The page shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
@@ -460,6 +477,17 @@ If the phone says **Too many wrong codes**, create a new code in the admin panel
 - *Pair devices at home* means that the viewer is open through Tailscale or another network. Connect to your own Wi-Fi and open the viewer with the home address of the server.
 - *This code is too old or was replaced* means that ten minutes are over or that the window was closed. Make a new code.
 - *This code belongs to another home* protects you from a wrong server. To change the home, first tap **Forget this home** under **App settings**.
+
+</details>
+
+<details>
+<summary><b>The Viewer app does not connect from outside</b></summary>
+
+- *This network does not allow a direct connection*: try another Wi-Fi or mobile data. If it happens often, a different network is the only help for now.
+- *Your home did not answer*: try again after a moment. If it stays like this, the server is older than the app. Update it at home.
+- *Your home has been silent since …*: the power, the internet or the server at home has failed.
+- *From outside, your account needs a second factor*: set it up at home, under **My security**.
+- *The clock of this phone does not match the one at home*: let Android set the time by itself.
 
 </details>
 

@@ -21,6 +21,9 @@ import java.util.concurrent.ExecutorService
 interface PageHost {
     fun pageShown()
     fun pageProblem(problem: HomeProblem)
+
+    /** A request of the open page did not reach home from outside. */
+    fun outsideProblem(problem: OutsideProblem)
     fun pageCrashed()
     fun openFullScreen(view: View, close: WebChromeClient.CustomViewCallback)
     fun closeFullScreen()
@@ -53,15 +56,36 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
         setDownloadListener { url, _, _, _, _ -> if (isOurs(Uri.parse(url))) host.download(pathOf(Uri.parse(url))) }
     }
 
+    private var leavesWithoutAsking = false
+
+    /** Whether the page was loaded at least once, even if only to say that home does not answer */
+    private var isLoaded = false
+
     /** The part of the viewer that is open, for example "/settings/security" */
     val openPart: String? get() = url?.let { Uri.parse(it).encodedFragment }
 
-    fun open(part: String?) = loadUrl("$SITE/" + if (part.isNullOrEmpty()) "" else "#$part")
+    /** Always loads the page from home. An address that differs only in its part would just move inside the open page. */
+    fun open(part: String?) {
+        if (!isLoaded) return loadUrl("$SITE/" + if (part.isNullOrEmpty()) "" else "#$part")
+        leavesWithoutAsking = true
+        evaluateJavascript("location.replace(${JSONObject.quote("#" + part.orEmpty())}); location.reload()", null)
+    }
+
+    /** Loads the page again in the same place. Changes that were not saved cannot be kept, so nobody is asked about them. */
+    fun beginAgain() {
+        leavesWithoutAsking = true
+        reload()
+    }
 
     /** The web view can keep the screen on after a video was paused, so the app decides this itself. */
     private fun holdScreen(hold: Boolean) {
         keepScreenOn = hold
         if (!hold) for (index in 0 until childCount) getChildAt(index).keepScreenOn = false
+    }
+
+    private fun tell(problem: Exception) {
+        if (problem is WrongServer) post { host.pageProblem(problem) }
+        if (problem is OutsideProblem) post { host.outsideProblem(problem) }
     }
 
     private fun isOurs(uri: Uri) = uri.scheme == "https" && uri.encodedAuthority == HOST
@@ -94,7 +118,7 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
                     media(server.request("GET", path, range = range))
                 }
             } catch (problem: HomeProblem) {
-                if (request.isForMainFrame || problem is WrongServer) post { host.pageProblem(problem) }
+                if (request.isForMainFrame) post { host.pageProblem(problem) } else tell(problem)
                 refused(502, "Home does not answer")
             }
         }
@@ -127,7 +151,11 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
 
         private fun isDownload(uri: Uri) = uri.getQueryParameter("download") == "1"
 
-        override fun onPageCommitVisible(view: WebView, url: String) = host.pageShown()
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            leavesWithoutAsking = false
+            isLoaded = true
+            host.pageShown()
+        }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             host.pageCrashed()
@@ -143,7 +171,7 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
                 val (status, text) = try {
                     server.request(method, path, body).let { it.status to it.text() }
                 } catch (problem: Exception) {
-                    if (problem is WrongServer) post { host.pageProblem(problem) }
+                    tell(problem)
                     0 to ""
                 }
                 post { evaluateJavascript("onlyGuarderAnswer($id, $status, ${JSONObject.quote(text)})", null) }
@@ -179,6 +207,11 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
         override fun onShowCustomView(view: View, callback: CustomViewCallback) = host.openFullScreen(view, callback)
 
         override fun onHideCustomView() = host.closeFullScreen()
+
+        override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: JsResult): Boolean {
+            if (leavesWithoutAsking) result.confirm()
+            return leavesWithoutAsking
+        }
 
         // Without these two, Android names an address that does not exist above the question
         override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {

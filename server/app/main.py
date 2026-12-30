@@ -1749,7 +1749,7 @@ def create_app(
         build=introducer_build.of_folder(INTRODUCER_FOLDER),
     )
     app.state.introducer_setup = setup_of_introducer
-    setup_guide = guide.SetupGuide(connect, outside_connection, phone_alerts, home_alarm, setup_of_introducer.needs_update)
+    setup_guide = guide.SetupGuide(connect, outside_connection, phone_alerts, home_alarm, setup_of_introducer.needs_update, remote_access)
     app.state.phone_alerts = phone_alerts
     app.state.home_alarm = home_alarm
     phone_alerts.start()
@@ -1832,6 +1832,8 @@ def create_app(
         user = session_user(request)
         return {
             "configured": configured,
+            # The page hides what works only at home
+            "outside": remote.line_of(request) is not None,
             "logged_in": user is not None,
             **(describe_session(user) if user else {"username": None, "is_admin": False, "expires_at": None,
                                                   "extend_limit": None, "second_factor": False, "can_change": False}),

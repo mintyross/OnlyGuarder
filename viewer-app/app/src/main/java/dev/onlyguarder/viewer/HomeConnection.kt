@@ -31,6 +31,12 @@ class HomeConnection(private val onMessage: (JSONObject) -> Unit = {}, private v
         endLine()
     }
 
+    /** Somebody waits for the connection, so a pause between two tries ends now. */
+    fun hurry() = lock.withLock {
+        if (line == null) isNetworkNew = true
+        woken.signalAll()
+    }
+
     private fun endLine() {
         line?.let { runCatching { it.close() } }
         woken.signalAll()
@@ -113,16 +119,19 @@ class HomeConnection(private val onMessage: (JSONObject) -> Unit = {}, private v
 
     private fun describe(message: JSONObject): String {
         if (!message.getBoolean("silent")) return "Paired and connected to your home."
-        if (message.isNull("since")) return "Your home is silent."
-        val since = message.getLong("since")
-        val isRecent = System.currentTimeMillis() - since < 20 * 3_600_000L
-        val format = if (isRecent) DateFormat.getTimeInstance(DateFormat.SHORT) else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-        return "Your home has been silent since ${format.format(Date(since))}."
+        return silentSince(if (message.isNull("since")) null else message.getLong("since"))
     }
 
     companion object {
         private const val CLOSED_REMOVED = 4004
         const val REMOVED = "This phone was removed. To use it again, pair it again at home."
         private val PAUSES_S = longArrayOf(2, 5, 15, 60, 300)
+
+        fun silentSince(since: Long?): String {
+            if (since == null) return "Your home is silent."
+            val isRecent = System.currentTimeMillis() - since < 20 * 3_600_000L
+            val format = if (isRecent) DateFormat.getTimeInstance(DateFormat.SHORT) else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+            return "Your home has been silent since ${format.format(Date(since))}."
+        }
     }
 }

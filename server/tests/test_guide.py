@@ -25,6 +25,14 @@ def connected(app, introducer, monkeypatch):
     return status
 
 
+@pytest.fixture
+def remote_state(app, monkeypatch):
+    """The line service does not run in these tests."""
+    status = {"state": "off"}
+    monkeypatch.setattr(app.state.remote_access, "describe", lambda: status)
+    return status
+
+
 def states(client):
     return {step["id"]: step["state"] for step in client.get(PATH).json()["steps"]}
 
@@ -167,15 +175,15 @@ def test_only_a_visible_test_alert_counts_as_one(app, admin, new_phone, introduc
 # The steps
 
 
-def test_the_way_through_all_steps(app, admin, connected, new_phone, introducer, google):
+def test_the_way_through_all_steps(app, admin, connected, new_phone, introducer, google, remote_state):
     with closing(sqlite3.connect(app.state.database)) as db, db:
         db.execute("DELETE FROM settings WHERE key LIKE 'telegram%'")
     connected["state"] = "off"
     shown = admin.get(PATH).json()
-    assert [step["id"] for step in shown["steps"]] == ["factor", "outside", "phone", "alerts", "test", "alarm", "backup"]
+    assert [step["id"] for step in shown["steps"]] == ["factor", "outside", "phone", "alerts", "test", "alarm", "backup", "remote"]
     assert (shown["next"], shown["phone"]) == ("outside", None)
     assert states(admin) == {
-        "factor": "on", "outside": "off", "phone": "none", "alerts": "none", "test": "none", "alarm": "none", "backup": "off",
+        "factor": "on", "outside": "off", "phone": "none", "alerts": "none", "test": "none", "alarm": "none", "backup": "off", "remote": "none",
     }
 
     connected["state"] = "connected"
@@ -200,22 +208,45 @@ def test_the_way_through_all_steps(app, admin, connected, new_phone, introducer,
     assert states(admin)["alarm"] == "not tested"
     confirm_alarm(phone, test)
     assert states(admin)["alarm"] == "watching"
-    # Only the recommended step is left
+    # Only the recommended steps are left
     assert admin.get(PATH).json()["next"] == "backup"
     with closing(sqlite3.connect(app.state.database)) as db, db:
         rows = [("telegram_bot_token", "1:x"), ("telegram_chat_id", "42")]
         db.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", rows)
+    assert admin.get(PATH).json()["next"] == "remote"
+    remote_state["state"] = "ready"
     shown = admin.get(PATH).json()
     assert shown["next"] is None and all(step["done"] for step in shown["steps"])
 
 
-def test_a_step_that_breaks_later_loses_its_tick(app, admin, connected, new_phone, introducer, google):
+def test_video_from_outside_is_a_step(app, admin, connected, new_phone, introducer, remote_state):
+    phone = new_phone(name="Poco")
+    for state in ("off", "not installed", "loading", "failed", "starting", "down"):
+        remote_state["state"] = state
+        assert states(admin)["remote"] == state and "remote" not in done(admin)
+    remote_state["state"] = "ready"
+    assert states(admin)["remote"] == "ready" and "remote" in done(admin)
+
+    def remember(row_id):
+        with closing(sqlite3.connect(app.state.database)) as db, db:
+            sql = "INSERT INTO trusted_devices (user_id, token_hash, created_at, last_used_at) VALUES (1, ?, 1, 1)"
+            db.execute(sql, (f"remote:{row_id}:abc",))
+
+    # The login of another phone does not count
+    remember(f"{phone.row_id}1")
+    assert states(admin)["remote"] == "ready"
+    remember(phone.row_id)
+    assert states(admin)["remote"] == "used" and "remote" in done(admin)
+
+
+def test_a_step_that_breaks_later_loses_its_tick(app, admin, connected, new_phone, introducer, google, remote_state):
     phone = new_phone(name="Poco")
     set_up_phone(phone, google, introducer)
     app.state.home_alarm.sync()
     watching(app)
+    remote_state["state"] = "ready"
     everything = done(admin)
-    assert everything == ["factor", "outside", "phone", "alerts", "test", "alarm", "backup"]
+    assert everything == ["factor", "outside", "phone", "alerts", "test", "alarm", "backup", "remote"]
 
     def without(sql, step, state):
         with closing(sqlite3.connect(app.state.database)) as db, db:
@@ -268,7 +299,7 @@ def test_who_can_see_it(tmp_path):
     assert admin.get(PATH).json() == {"steps": [{"id": "factor", "done": False, "state": "off"}], "next": "factor", "phone": None}
     set_up(admin)
     shown = admin.get(PATH).json()
-    assert shown["steps"][0] == {"id": "factor", "done": True, "state": "on"} and shown["next"] == "outside" and len(shown["steps"]) == 7
+    assert shown["steps"][0] == {"id": "factor", "done": True, "state": "on"} and shown["next"] == "outside" and len(shown["steps"]) == 8
     add_viewer(admin)
     assert viewer_client(app).get(PATH).status_code == 403
     assert TestClient(app).get(PATH).status_code == 401

@@ -1,0 +1,11 @@
+{
+  "device_id": "ipVpNfrTBUzB77B-10qReQ",
+  "server_key": "BIDBHkDjS-zt5ldrqRKT5CoFDjdLHJCJC9a747AU76jtLBpQBA_HyAFwhTWXQzSeZLBUrPX_K8Rw1C_9V9Rk1wE",
+  "time": 1798650000000,
+  "connect_body": "{\"time\":1798650000000,\"offer\":\"v=0\\r\\n\"}",
+  "connect_text": "onlyguarder-remote-v1\nconnect\nipVpNfrTBUzB77B-10qReQ\n{\"time\":1798650000000,\"offer\":\"v=0\\r\\n\"}",
+  "connected": "{\"name\": \"connected\", \"body\": \"{\\\"to\\\": 1798650000000, \\\"answer\\\": \\\"v=0\\\\r\\\\n\\\"}\", \"signature\": \"8ZYxAxpQ1SWAGKD_hvOaWDoMKqU882Lt1TbQylQWvmYtaYnpNCoSObH5tfTdsxyESOddR72ffBFaett4uovmPQ\"}",
+  "answer": "v=0\r\n",
+  "challenge": "YSBjaGFsbGVuZ2Ugb2YgMzIgYnl0ZXMsIGZvciB0ZXM",
+  "login_text": "onlyguarder-remote-v1\nlogin\nipVpNfrTBUzB77B-10qReQ\nYSBjaGFsbGVuZ2Ugb2YgMzIgYnl0ZXMsIGZvciB0ZXM"
+}

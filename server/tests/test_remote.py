@@ -184,6 +184,22 @@ def outside(app, admin, introducer):
 # The list
 
 
+def test_the_page_knows_where_it_is_shown(admin, outside):
+    assert admin.get("/admin/status").json()["outside"] is False
+    assert outside.client.get("/admin/status").json()["outside"] is True
+
+
+def test_both_ends_sign_the_same_texts():
+    """OutsideTest.kt checks the same example."""
+    example = json.loads((Path(__file__).parent / "remote_example.json").read_text(encoding="utf-8"))
+    device = example["device_id"]
+    assert remote.signed_text("connect", device, example["connect_body"]).decode() == example["connect_text"]
+    assert remote.signed_text("login", device, example["challenge"]).decode() == example["login_text"]
+    message = json.loads(example["connected"])
+    pairing.check_signature(example["server_key"], message["signature"], remote.signed_text("connected", device, message["body"]))
+    assert json.loads(message["body"]) == {"to": example["time"], "answer": example["answer"]}
+
+
 def requests_of(app):
     return {(method, route.path) for route in app.routes for method in getattr(route, "methods", None) or () if method != "HEAD"}
 

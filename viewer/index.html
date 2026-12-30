@@ -326,6 +326,10 @@
     .gauge .value, .meter .fill, .compare .bar, .motion-row .strip .fill { transition: none; }
   }
 
+  /* From outside, the settings are only for looking. What works there anyway is marked in the script */
+  body.outside .settings button:not(.works-outside, .works-outside *) { display: none; }
+  body.outside .settings :is(input, select, textarea):not(.works-outside *) { pointer-events: none; opacity: .6; }
+
   /* Setup guide: one line for each step, and only the next one is unfolded */
   .guide-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   .guide-step { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -667,6 +671,13 @@ function isAdmin() {
 // An admin without a second factor can only watch
 function canChange() {
   return Boolean(me && me.can_change);
+}
+
+// The server decides what works from outside, see ALLOWED in server/app/remote.py. The page only hides the rest
+let isOutside = false;
+
+function canControl() {
+  return canChange() && !isOutside;
 }
 
 function camera(guard) {
@@ -1016,7 +1027,7 @@ function createPlayer() {
   });
 
   const attachDelete = (guard, segment) => {
-    if (!canChange() || !segment) return;
+    if (!canControl() || !segment) return;
     actions.append(button("Delete this footage", "danger small", async () => {
       if (!confirm("Delete this footage for good? It cannot be undone.")) return;
       try {
@@ -1600,15 +1611,16 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   const stopLivePicture = liveNode.tagName === "IMG" ? startLivePicture(liveNode, cam.guard_id, () => Number(fpsSlider.value)) : null;
   fpsSlider.setAttribute("aria-label", "Live preview frame rate");
   const fpsLabel = el("span", "muted", `${Number(fpsSlider.value).toFixed(1)} FPS target`);
-  const fpsStatus = el("span", "muted", canChange() ? "The phone sends at this rate while the live view is open." : "Capture rate is set by an admin.");
-  fpsSlider.disabled = !canChange();
-  fpsSlider.title = canChange() ? "Target snapshot rate for this camera" : "Only an admin can change the camera capture rate";
+  const fpsStatus = el("span", "muted", canControl() ? "The phone sends at this rate while the live view is open."
+    : isOutside ? "The rate can be changed only at home." : "Capture rate is set by an admin.");
+  fpsSlider.disabled = !canControl();
+  fpsSlider.title = canControl() ? "Target snapshot rate for this camera" : fpsStatus.textContent;
   fpsSlider.addEventListener("input", () => {
     const fps = Number(fpsSlider.value);
     fpsLabel.textContent = `${fps.toFixed(1)} FPS target`;
   });
   fpsSlider.addEventListener("change", () => {
-    if (!canChange()) return;
+    if (!canControl()) return;
     const fps = Number(fpsSlider.value);
     sendControl(cam.guard_id, {
       recording: cam.desired_recording,
@@ -1777,10 +1789,11 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   if (cam.removed) {
     side.append(el("p", "muted", "This camera was removed. Its recorded footage stays until deleted or cleared by the storage limit."));
   } else {
-    side.append(canChange()
+    side.append(canControl()
       ? controlPanel(cam)
-      : el("p", "muted", isAdmin()
-        ? "Set up your second factor to change this camera."
+      : el("p", "muted", canChange()
+        ? "You are connected from outside. This camera can be changed only at home."
+        : isAdmin() ? "Set up your second factor to change this camera."
         : "Only admin users can change this camera."));
   }
 
@@ -2153,7 +2166,7 @@ function renderDashboard() {
   lower.style.setProperty("--dash-cols", dashColumns);
   view.append(cards, lower);
   // Without a second factor, the line above the page already says what to do
-  if (canChange()) {
+  if (canControl()) {
     const hint = el("div", "watch-only");
     hint.hidden = true;
     view.prepend(hint);
@@ -2248,7 +2261,7 @@ function renderDashboard() {
     };
     const setAlertsMode = async (mode) => {
       try {
-        await api("PUT", "/admin/alerts-mode", { mode });
+        await apiWithCheck("PUT", "/admin/alerts-mode", { mode });
         showMode(mode);
         note.textContent = mode === "home"
           ? "Home: notifications are recorded without pushing alerts."
@@ -2296,7 +2309,7 @@ function renderDashboard() {
     spark.title = `Hourly incidents today: ${stats.hourly_today.join(", ")}`;
 
     if (storageUi && stats.storage) {
-      if (canChange()) promptCleanup(stats.storage);
+      if (canControl()) promptCleanup(stats.storage);
       const s = stats.storage;
       const usedRatio = s.quota_bytes ? s.used_bytes / s.quota_bytes : 0;
       storageUi.big.textContent = sizeText(s.used_bytes);
@@ -2767,7 +2780,7 @@ function pairedDeviceCards(devices, path, reload, { canRename = false, afterRemo
     if (unused) main.append(el("div", "settings-card-meta", "Not used for more than 90 days. Remove it if you do not need it any more."));
     const buttons = el("div", "row");
     // Only for the devices of the person who is logged in
-    if (say && device.alerts && ["on", "silent"].includes(device.alerts.state)) {
+    if (say && !isOutside && device.alerts && ["on", "silent"].includes(device.alerts.state)) {
       const test = button("Send a test alert", "secondary small", () => settingsWithBusy(test, async () => {
         try {
           await api("POST", `${path}/${device.id}/test-alert`);
@@ -2779,8 +2792,8 @@ function pairedDeviceCards(devices, path, reload, { canRename = false, afterRemo
       }));
       buttons.append(test);
     }
-    if (canRename) buttons.append(button("Rename", "secondary small", () => renamePairedDialog(device, path, reload)));
-    buttons.append(button("Remove", "danger small", () => settingsConfirm({
+    if (canRename && !isOutside) buttons.append(button("Rename", "secondary small", () => renamePairedDialog(device, path, reload)));
+    buttons.append(button("Remove", "danger small works-outside", () => settingsConfirm({
       title: `Remove "${device.name}"?`,
       message: "Your home no longer accepts it from outside. To use it again, it must be paired again at home.",
       confirmLabel: "Remove",
@@ -2834,7 +2847,7 @@ async function pairedDevicesOfDialog(user, say) {
   const fill = async (text) => {
     const devices = await api("GET", path);
     body.textContent = "";
-    body.append(pairedDeviceCards(devices, path, fill, { afterRemove: user.username === me.username ? null : offerToEndLogins }));
+    body.append(pairedDeviceCards(devices, path, fill, { afterRemove: isOutside || user.username === me.username ? null : offerToEndLogins }));
     if (!user.second_factor) body.append(el("p", "settings-help", `${user.username} has no second factor yet, and every paired device needs it. It is set up in that account, under My security.`));
     if (text) say(text, true);
   };
@@ -2859,7 +2872,7 @@ async function pairedDevicesOfDialog(user, say) {
     body,
     actions: [
       { label: "Close", className: "secondary", action: (dialog) => dialog.close() },
-      ...(user.second_factor ? [{
+      ...(user.second_factor && !isOutside ? [{
         label: "Pair a device",
         className: "primary",
         action: () => { pairDeviceDialog(fill, user); },
@@ -3006,7 +3019,7 @@ function offerToRemoveOlder(added, path, reload) {
 // Removing a paired device ends its own key, but not the login in its browser or app
 function offerToEndOwnLogin(removed, devices, reload) {
   const known = devices.filter((device) => !device.current);
-  if (!known.length) return;
+  if (!known.length || isOutside) return;
   const choice = choiceOf("removed-known", "The same device under Your devices", known, "None of them");
   const body = el("div", "settings-dialog-body");
   body.append(el("p", "settings-help", `"${removed.name}" may still be logged in at home. Choose it here to sign it out too.`), choice.field);
@@ -3046,7 +3059,9 @@ function lostDeviceDialog(paired, devices, reload) {
   const lost = choiceOf("lost-paired", "The device you lost", paired, "Choose a device");
   const known = choiceOf("lost-known", "The same device under Your devices, if it is there", devices.filter((device) => !device.current), "None of them");
   const body = el("div", "settings-dialog-body");
-  body.append(el("p", "settings-help", "It loses its access at once."), lost.field, known.field);
+  body.append(el("p", "settings-help", "It loses its access at once."), lost.field);
+  if (!isOutside) body.append(known.field);
+  else body.append(el("p", "settings-help", "Its login at home stays until you remove it there, under Your devices, or choose a new password."));
   settingsDialog({
     title: "I lost a device",
     body,
@@ -3217,6 +3232,7 @@ function startSecondFactorSetup(onDone) {
 }
 
 function offerSecondFactor(reply) {
+  if (isOutside) return;
   const lostPhone = reply.used_recovery_code;
   if (!lostPhone && (!reply.is_admin || reply.second_factor)) return;
   const left = reply.recovery_codes_left;
@@ -3248,8 +3264,10 @@ function updateWatchOnlyNote() {
 
 const GUIDE_TITLES = {
   factor: "Second factor", outside: "Outside connection", phone: "Your phone", alerts: "Alerts on the phone",
-  test: "Test alert", alarm: "Offline alarm", backup: "A second way for alerts",
+  test: "Test alert", alarm: "Offline alarm", backup: "A second way for alerts", remote: "Video from outside",
 };
+// These are recommended, not required
+const GUIDE_EXTRAS = ["backup", "remote"];
 
 function guideText(step, phone) {
   const name = phone ? `"${phone.name}"` : "the phone";
@@ -3300,6 +3318,17 @@ function guideText(step, phone) {
       off: "Telegram brings an alert when no phone confirms it. This is recommended, not required, and takes about two minutes.",
       on: "Telegram brings an alert when no phone confirms it.",
     },
+    remote: {
+      none: "This follows after your phone is paired. The phone can then watch your home from anywhere.",
+      off: `With this, ${name} can watch your home from anywhere, encrypted all the way to this server. It is off until you turn it on. This is recommended, not required.`,
+      "not installed": "The service for this is not installed yet. Update the server.",
+      loading: "The server is loading what it needs for this. That can take a few minutes.",
+      failed: "The server could not load what it needs for this. It tries again every ten minutes.",
+      starting: "The service for this is starting…",
+      down: "The service for this does not run at the moment, and the server keeps trying.",
+      ready: `It is on. To try it, turn off the Wi-Fi of ${name}, open the Viewer app there and log in. The app must be version 0.7.0 or newer.`,
+      used: `It is on, and ${name} has logged in from outside.`,
+    },
   }[step.id][step.state] || "";
 }
 
@@ -3307,7 +3336,7 @@ function guideText(step, phone) {
 async function showGuideHint(holder, token) {
   const guide = await api("GET", "/admin/guide");
   const step = guide.steps.find((each) => each.id === guide.next);
-  if (token !== renderToken || !step || step.id === "backup" || ["connecting", "starting"].includes(step.state)) return;
+  if (token !== renderToken || !step || GUIDE_EXTRAS.includes(step.id) || ["connecting", "starting"].includes(step.state)) return;
   if (localStorage.getItem("guideHidden") === step.id) return;
   const row = el("div", "row");
   row.append(
@@ -3810,8 +3839,9 @@ function settingsSliderRow(labelText, help, options, value, id) {
   return { row, input, value: () => keys[Number(input.value)] };
 }
 
-function settingsOverflow(label, items) {
-  const wrap = el("div", "settings-overflow");
+function settingsOverflow(label, all) {
+  const items = isOutside ? all.filter((item) => item.worksOutside) : all;
+  const wrap = el("div", `settings-overflow${items.length ? " works-outside" : ""}`);
   const btn = el("button", "settings-dots");
   btn.type = "button";
   btn.setAttribute("aria-label", `Actions for ${label}`);
@@ -4461,6 +4491,9 @@ function renderSettings(section) {
   const note = el("div", "status", "");
   note.setAttribute("role", "status");
   const box = el("div", "settings");
+  if (isOutside) {
+    content.append(el("p", "settings-help", "You are connected from outside, so the settings are only for looking. Change them at home. Under My security, you can choose a new password and remove a lost phone."));
+  }
   content.append(note, box);
   shell.append(nav, content);
   view.append(shell);
@@ -5147,7 +5180,7 @@ function renderSettings(section) {
             },
           }),
         }] : []),
-        { label: "Paired devices", action: () => pairedDevicesOfDialog(user, say) },
+        { label: "Paired devices", worksOutside: true, action: () => pairedDevicesOfDialog(user, say) },
         {
           label: "Delete account",
           danger: true,
@@ -5441,7 +5474,7 @@ function renderSettings(section) {
     const password = settingsGroup("Password");
     password.append(
       el("p", "settings-help", "A new password signs out your other devices."),
-      el("div", "row", button("Change password", "secondary",
+      el("div", "row", button("Change password", "secondary works-outside",
         () => ownPasswordDialog(async () => {
           await reload("Your password was changed. Your other devices were signed out.");
           if (paired.length) offerToRemovePaired(paired, reload);
@@ -5540,7 +5573,7 @@ function renderSettings(section) {
 
     const pairedGroup = settingsGroup("Paired devices");
     pairedGroup.append(
-      el("p", "settings-help", "Phones and computers that your home knows by their own key. A phone of an admin can get alerts, also away from home. Video from anywhere comes in a later version."),
+      el("p", "settings-help", "Phones and computers that your home knows by their own key. A phone of an admin can get alerts, also away from home. With Video from outside turned on, a phone can also watch from anywhere."),
       pairedDeviceCards(paired, "/me/paired-devices", reload, {
         canRename: true,
         say,
@@ -5551,7 +5584,7 @@ function renderSettings(section) {
     if (state.enabled && isAdmin()) pairedRow.append(button("Pair a device", "primary", () => pairDeviceDialog(reload)));
     else if (state.enabled) pairedGroup.append(el("p", "settings-help", "An admin pairs a new device for you, in Settings under Accounts."));
     else pairedGroup.append(el("p", "settings-help", "Set up your second factor first. Every paired device needs it."));
-    if (paired.length) pairedRow.append(button("I lost a device", "danger", () => lostDeviceDialog(paired, devices, reload)));
+    if (paired.length) pairedRow.append(button("I lost a device", "danger works-outside", () => lostDeviceDialog(paired, devices, reload)));
     pairedGroup.append(pairedRow);
     box.append(pairedGroup);
   }
@@ -5589,6 +5622,7 @@ function renderSettings(section) {
         ? [state === "not tested" ? "Test the offline alarm" : "Send again", () => send("/admin/offline-alarm/test", "The test is on its way through the introducer.")]
         : ["paused", "failed"].includes(state) ? ["Open", go("outside")] : null,
       backup: state === "off" ? ["Set up Telegram", () => { telegramWanted = true; go("storage")(); }] : ["Open Storage and alerts", go("storage")],
+      remote: state === "none" ? null : [state === "off" ? "Turn it on" : "Open", go("outside")],
     }[id]);
 
     let shown = "";
@@ -5596,9 +5630,10 @@ function renderSettings(section) {
       // Nodes stay while nothing changes, so an open dialog can give the focus back
       if (JSON.stringify(guide) === shown) return;
       shown = JSON.stringify(guide);
-      const open = guide.steps.filter((step) => !step.done && step.id !== "backup").length;
+      const open = guide.steps.filter((step) => !step.done && !GUIDE_EXTRAS.includes(step.id)).length;
+      const extras = guide.steps.filter((step) => !step.done).length - open;
       const text = open ? `${open} ${open === 1 ? "step is" : "steps are"} open.`
-        : guide.next ? "Everything needed works. One step is recommended." : "Everything is set up and works.";
+        : extras ? `Everything needed works. ${extras === 1 ? "One more step is" : "Two more steps are"} recommended.` : "Everything is set up and works.";
       if (summary.textContent !== text) summary.textContent = text;
       list.replaceChildren(...guide.steps.map((step, index) => {
         const isNext = step.id === guide.next;
@@ -5610,7 +5645,7 @@ function renderSettings(section) {
         mark.setAttribute("aria-hidden", "true");
         if (step.done) mark.append(healthIcon("ok"));
         else mark.textContent = String(index + 1);
-        const status = step.done ? "Done" : step.id === "backup" ? "Recommended" : isNext ? "Next" : "Open";
+        const status = step.done ? "Done" : GUIDE_EXTRAS.includes(step.id) ? "Recommended" : isNext ? "Next" : "Open";
         head.append(mark, el("span", "guide-title", GUIDE_TITLES[step.id]), el("span", "guide-status", status));
         const body = el("div", "guide-body");
         body.append(el("p", "settings-help", guideText(step, guide.phone)));
@@ -5735,7 +5770,7 @@ function renderSettings(section) {
     const row = el("div", "row");
     row.append(change);
     group.append(
-      el("p", "settings-help", "Paired phones can watch your home from anywhere, encrypted all the way between the phone and this server. The Viewer app that can do this is not released yet, so turning it on changes nothing for your phones today."),
+      el("p", "settings-help", "Paired phones can watch your home from anywhere, encrypted all the way between the phone and this server. A phone needs the OnlyGuarder Viewer app 0.7.0 or newer, and its account needs a second factor. Some networks do not allow such a connection, and the app then says so."),
       stateText, phones, row,
     );
     let shown = {};
@@ -6218,6 +6253,7 @@ function renderSettings(section) {
     loading.append(el("div", "loading-bar"), el("span", "", "Updating. This can take a few minutes."));
     const message = el("div", "status", "");
     const logsSwitch = settingsSwitchRow("Show logs", "Reveals the output of the last server update.", false, () => load());
+    logsSwitch.row.classList.add("works-outside");
     const log = el("pre", "log");
     log.hidden = true;
     let finishUpdate = null;
@@ -6280,7 +6316,7 @@ function renderSettings(section) {
     const session = settingsGroup("Session");
     session.append(
       el("p", "settings-help", `Logged in as ${me.username}. The session ends at ${timeText(sessionEndsAt / 1000)}.`),
-      el("div", "row", button("Log out", "secondary", logOut)),
+      el("div", "row", button("Log out", "secondary works-outside", logOut)),
     );
     box.append(session);
 
@@ -6463,6 +6499,7 @@ function showLogin(message, needsSetup = false) {
   const box = el("section", "login panel");
   box.append(el("h2", "", "Log in"));
   if (message) box.append(el("p", "warn", message));
+  if (isOutside) box.append(el("p", "muted", "You are connected from outside. This login is separate from the one at home, so it can ask for your code again."));
   if (needsSetup) {
     const setup = el("p", "muted", "No admin account exists yet. ");
     const link = el("a", "", "Create it on the setup page");
@@ -6566,6 +6603,11 @@ function showRecovery(name) {
     el("p", "muted", "Admins: log in on the home server itself and run this command. It shows a code that works for 15 minutes. You then choose a new password and set up your authenticator again."),
     el("code", "login-command", "sudo bash /opt/onlyguarder/server/recover.sh"),
   );
+  if (isOutside) {
+    box.append(el("p", "muted", "The code works only at home."), button("Back to login", "secondary login-help", () => showLogin("")));
+    view.append(box);
+    return;
+  }
   const form = el("form");
   const field = (label, type, id, autocomplete) => {
     const input = el("input");
@@ -6713,6 +6755,8 @@ window.addEventListener("hashchange", () => {
 async function start() {
   try {
     const status = await api("GET", "/admin/status");
+    isOutside = Boolean(status.outside);
+    document.body.classList.toggle("outside", isOutside);
     if (status.logged_in) {
       me = { username: status.username, is_admin: status.is_admin, second_factor: status.second_factor, can_change: status.can_change };
       sessionEndsAt = status.expires_at * 1000;
