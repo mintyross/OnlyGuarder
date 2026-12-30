@@ -13,6 +13,18 @@ Next step: check the release of Guard 0.1.11, then step 1 of the plan for video 
 
 ---
 
+## 2026-12-30, the trial for the phone is ready (this commit, after f8492f5)
+
+Before: CI passed for f8492f5.
+Done: `experiments/phone-trial`, a test app without an icon, the home side and `run.py`. An invisible web view holds the connections, and HTTPS runs through them to a test server at home.
+Verified on an emulator in the home network: 720p for a minute without a pause, live video with 15 pictures a second, and a false server key is refused. The numbers are in `README.md` there.
+Not verified: the phone and a mobile network, which is what the trial is for.
+Left on purpose: `/tmp/og-phone-trial` on the home server, with generated videos only. `run.py clean` removes it after the trial.
+Pending, owner: about 15 minutes with the phone on the USB cable, Wi-Fi off and mobile data on. *Update*, the new Viewer app, then *Set up Telegram*. The phone tests of part F of step 4. The old releases on GitHub.
+Next step: run the trial, then decide on step 2 of the plan.
+
+---
+
 ## 2026-12-30, the plan for video from anywhere protects live video too (this commit, after 56ed2db)
 
 Before: CI passed for 56ed2db in all six jobs.

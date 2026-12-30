@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+<script>
+// The invisible part: it holds the connections and passes on bytes that it cannot read. Every string carries one byte
+// in each character. No timers after the start, because Android slows them down in an invisible page.
+let links = [];
+const text = (buffer) => { const b = new Uint8Array(buffer); let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return s; };
+
+async function offer(count, stun) {
+  links = await Promise.all(Array.from({ length: count }, async (_, number) => {
+    const pc = new RTCPeerConnection({ iceServers: stun ? [{ urls: "stun:stun.cloudflare.com:3478" }] : [] });
+    const channel = pc.createDataChannel(String(number));
+    channel.binaryType = "arraybuffer";
+    channel.onmessage = ({ data }) => Line.take(text(data));
+    channel.onopen = () => links.every((l) => l.channel.readyState === "open") && Line.opened(hidden());
+    pc.onconnectionstatechange = () => Line.state(number, pc.connectionState);
+    await pc.setLocalDescription();
+    // The useful addresses are there at once. The end of the search can take many seconds
+    await new Promise((done) => {
+      pc.onicegatheringstatechange = () => pc.iceGatheringState === "complete" && done();
+      if (pc.iceGatheringState === "complete") done();
+      setTimeout(done, 1000);
+    });
+    return { pc, channel };
+  }));
+  Line.offers(JSON.stringify(links.map(({ pc }) => ({ type: "offer", sdp: pc.localDescription.sdp }))));
+}
+const hidden = () => document.hidden;
+const answer = (answers) => links.forEach(({ pc }, i) => pc.setRemoteDescription(answers[i]));
+
+function put(piece) {
+  const bytes = Uint8Array.from(piece, (c) => c.charCodeAt(0));
+  links.reduce((a, b) => (b.channel.bufferedAmount < a.channel.bufferedAmount ? b : a)).channel.send(bytes);
+}
+
+// Kinds of addresses only, so that no address ends up in a report
+async function path() {
+  const all = await Promise.all(links.map(async ({ pc }) => {
+    const stats = [...(await pc.getStats()).values()], transport = stats.find((s) => s.type === "transport");
+    const pair = stats.find((s) => s.id === transport?.selectedCandidatePairId), side = (id) => stats.find((s) => s.id === id);
+    const mine = side(pair?.localCandidateId), home = side(pair?.remoteCandidateId);
+    return { phone: mine?.candidateType, network: mine?.networkType, home: home?.candidateType, v6: !!home?.address?.includes(":"), roundTripMs: Math.round(pair?.currentRoundTripTime * 1000) };
+  }));
+  // How fast this page can hand over data: 4 MB for a stream that does not exist
+  const piece = new Uint8Array(16009).fill(200), began = performance.now();
+  piece.set([0, 127, 0, 0, 0]);
+  for (let i = 0; i < 250; i++) Line.take(text(piece.buffer));
+  Line.path(JSON.stringify(all), Math.round(250 * 16009 * 8 / 1000 / (performance.now() - began)));
+}
+</script>

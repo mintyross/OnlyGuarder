@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<meta name="viewport" content="width=device-width">
+<style>body { font: 18px system-ui; margin: 40px 16px } video, canvas { width: 100%; background: #222; margin-top: 12px }</style>
+<h3>OnlyGuarder trial</h3>
+<p id="status">Starting</p>
+<video id="v" muted playsinline></video>
+<canvas id="c" width="640" height="480"></canvas>
+<script>
+const v = document.getElementById("v"), out = { agent: navigator.userAgent.match(/Chrome\/\d+/)?.[0] }, settings = JSON.parse(Trial.settings());
+const say = (text) => { document.getElementById("status").textContent = text; Trial.stage(text); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms)), since = (t) => Math.round(performance.now() - t);
+const within = (ms, what, p) => Promise.race([p, wait(ms).then(() => { throw new Error(what + " took too long"); })]);
+const frame = () => new Promise((r) => v.requestVideoFrameCallback((_, info) => r(info.mediaTime)));
+
+async function speed() {
+  const t = performance.now(), answer = await fetch("/bytes?n=" + settings.speed_bytes);
+  if (!answer.ok) throw new Error(await answer.text());
+  const size = (await answer.arrayBuffer()).byteLength;
+  return { megabytes: size / 1e6, megabits: +(size * 8 / 1000 / since(t)).toFixed(1) };
+}
+
+async function recording() {
+  let t = performance.now();
+  const first = frame();
+  v.src = "/video.mp4";
+  await v.play();
+  await within(30000, "the first picture", first);
+  const result = { first_picture_ms: since(t), pauses: 0, paused_ms: 0 };
+  let stopped = 0;
+  v.onwaiting = () => { result.pauses++; stopped = performance.now(); };
+  v.onplaying = () => { if (stopped) result.paused_ms += since(stopped); stopped = 0; };
+  t = performance.now(); const from = v.currentTime;
+  await wait(settings.play_seconds * 1000);
+  if (stopped) result.paused_ms += since(stopped);
+  Object.assign(result, { watched_s: +(since(t) / 1000).toFixed(1), played_s: +(v.currentTime - from).toFixed(1), size: `${v.videoWidth}x${v.videoHeight}` });
+  v.onwaiting = v.onplaying = null;
+  result.jumps_ms = [];
+  for (const target of settings.jumps) {
+    t = performance.now(); v.currentTime = target;
+    // One picture from before the jump can still arrive
+    await within(30000, "the jump to " + target, (async () => { while (Math.abs(await frame() - target) > 1.5); })());
+    result.jumps_ms.push(since(t));
+    await wait(1000);
+  }
+  v.pause(); v.removeAttribute("src"); v.load();
+  return result;
+}
+
+// The clock of home, from the fastest of a few questions
+async function clock() {
+  let best = Infinity, offset = 0;
+  for (let i = 0; i < 6; i++) {
+    const a = Date.now(), home = +(await (await fetch("/time?" + i)).text()), b = Date.now();
+    if (b - a < best) { best = b - a; offset = home - (a + b) / 2; }
+  }
+  return { offset, uncertain_ms: Math.round(best / 2) };
+}
+
+async function live() {
+  const { offset, uncertain_ms } = await clock(), context = document.getElementById("c").getContext("2d"), ages = [], made = new Map(), times = [];
+  let problem;
+  const decoder = new VideoDecoder({
+    output: (picture) => { context.drawImage(picture, 0, 0); ages.push(Date.now() + offset - made.get(picture.timestamp)); times.push(performance.now()); made.delete(picture.timestamp); picture.close(); },
+    error: (e) => { problem = e; },
+  });
+  const stop = new AbortController(), answer = await fetch(`/live?seconds=${settings.live_seconds}`, { signal: stop.signal });
+  if (!answer.ok) throw new Error(await answer.text());
+  const reader = answer.body.getReader(); let rest = new Uint8Array(0), number = 0;
+  const t = performance.now();
+  // Every message: its length, whether it holds the settings, a full picture or a change, when it was made, the data
+  while (!problem && since(t) < settings.live_seconds * 1000 + 8000) {
+    const { value, done } = await within(15000, "the next live picture", reader.read());
+    if (done) break;
+    const all = new Uint8Array(rest.length + value.length); all.set(rest); all.set(value, rest.length); rest = all;
+    while (rest.length >= 13) {
+      const head = new DataView(rest.buffer, rest.byteOffset), size = head.getUint32(0);
+      if (rest.length < 13 + size) break;
+      const kind = rest[4], data = rest.slice(13, 13 + size);
+      if (kind === 0) decoder.configure({ codec: "avc1." + [...data.subarray(1, 4)].map((b) => b.toString(16).padStart(2, "0")).join(""), description: data, optimizeForLatency: true });
+      else { made.set(++number, head.getFloat64(5)); decoder.decode(new EncodedVideoChunk({ type: kind === 1 ? "key" : "delta", timestamp: number, data })); }
+      rest = rest.slice(13 + size);
+    }
+  }
+  stop.abort();
+  if (problem) throw problem;
+  await decoder.flush(); decoder.close();
+  ages.sort((a, b) => a - b);
+  const at = (part) => Math.round(ages[Math.min(ages.length - 1, Math.floor(ages.length * part))]), gaps = times.slice(1).map((x, i) => x - times[i]);
+  return { sent: number, shown: ages.length, per_second: +(ages.length / settings.live_seconds).toFixed(1), half_ms: at(0.5), most_ms: at(0.95), worst_ms: at(1), uncertain_ms, stops: gaps.filter((g) => g > 500).length };
+}
+
+(async () => {
+  for (const [name, text, part] of [["speed", "Measuring the speed", speed], ["recording", "Playing a generated recording", recording], ["live", "Playing generated live video", live]]) {
+    say(text);
+    try { out[name] = await part(); } catch (e) { out[name] = { error: String(e.message || e) }; }
+  }
+  say("Finished. You can put the phone down");
+  Trial.report(JSON.stringify(out));
+})();
+</script>
