@@ -13,6 +13,19 @@ Next step: check the release of Guard 0.1.11, then step 1 of the plan for video 
 
 ---
 
+## 2026-12-30, the plan for video from anywhere protects live video too (this commit, after 56ed2db)
+
+Before: CI passed for 56ed2db in all six jobs.
+Decided by the owner (2026-12-30): turning *Video from outside* on or off needs a confirmation and alerts all admins. HTTPS runs through the line service to the server, for live video too. No second app with an icon.
+Taken as the basis, because the owner asked to go on: the five recommendations in section 9 of `docs/REMOTE_VIDEO_PLAN.md`.
+Done: the plan is changed, and the video track is dropped. Live video travels as compressed pictures through the same HTTPS as everything else.
+Verified on the home server, in a temporary folder and on imitated lines (`experiments/webrtc-home/live.py`): with 0.5 to 2% loss, at least 97% of the pictures are shown on most lines, usually after 0.12 to 0.18 s. The two poorest lines lose more and stop often. The table is in `RESULT.md` there. No code of the server or the apps changed.
+Not verified: a real phone and a real mobile network, and the pictures of a real camera.
+Pending, owner: about 15 minutes with the phone on the USB cable and on mobile data. *Update*, the new Viewer app, then *Set up Telegram*. The phone tests of part F of step 4. The old releases on GitHub.
+Next step: step 1 of the plan, the trial with the phone.
+
+---
+
 ## 2026-12-30, the plan for video from anywhere (this commit, after b1f0970)
 
 Before: CI passed for b1f0970.

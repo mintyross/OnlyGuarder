@@ -1,6 +1,6 @@
 # Which WebRTC library suits the home server? Result of 2026-12-30
 
-**Recommendation: aiortc, with four connections side by side for recordings and a video track for live video.** It is a recommendation, and nothing is decided or built.
+**Recommendation: aiortc, with four connections side by side for recordings and live video.** It is a recommendation, and nothing is built. The first version recommended a video track for live video, which is measured below but no longer needed.
 
 ## What was compared
 
@@ -43,6 +43,29 @@ The waiting time in the player was 0.03 to 0.18 s. A video track does not lower 
 
 It is as fast as the engine of Chrome, carries both ways, and passes pictures on without compressing them again. It is the most used of the three, and written in Python, so it can be read and fixed. The price is processor time: about 25% of one thread at 9 Mbit/s, where the others need 10%. On a fast line without delay it reached 88 Mbit/s with a full thread. It also brings 105 MB of ffmpeg libraries. *wrtc* is the way out, with nearly the same functions, but it is young and largely the work of one person.
 
+## Live video without a video track
+
+Tried later on the same day, because the encryption of a video track ends in the process that holds the connection. `live.py` compresses JPEG pictures (640 by 480, 15 a second) with ffmpeg as H.264 and sends them through TLS over data channels, with aiortc at home and Chrome's engine as the viewer. The delay runs from the finished JPEG to the complete picture. One run of 30 s each, three at a time.
+
+| Line | Connections | Shown | Half within | 95% within | Stops over 0.5 s |
+| --- | --- | --- | --- | --- | --- |
+| 60 ms, 20 Mbit/s, 0.5% loss | 4 | 447 of 449 | 0.12 s | 0.24 s | 0 |
+| the same | 1 | 449 of 449 | 0.12 s | 0.19 s | 0 |
+| 60 ms, 20 Mbit/s, 2% loss | 4 | 442 of 449 | 0.12 s | 0.38 s | 0 |
+| the same | 1 | 446 of 449 | 0.13 s | 0.26 s | 0 |
+| 120 ms, 8 Mbit/s, 0.5% loss | 4 | 438 of 449 | 0.16 s | 0.30 s | 0 |
+| the same, uneven by 20 ms | 4 | 436 of 449 | 0.17 s | 0.39 s | 1 |
+| 120 ms, 8 Mbit/s, 2% loss | 4 | 329 of 449 | 0.16 s | 0.74 s | 9 |
+| the same | 1 | 387 of 449 | 0.28 s | 0.56 s | 1 |
+| 120 ms, 1 Mbit/s, 0.5% loss | 4 | 437 of 449 | 0.18 s | 0.45 s | 1 |
+| the same | 1 | 418 of 449 | 0.19 s | 0.49 s | 0 |
+| 120 ms, 0.4 Mbit/s, 0.5% loss | 4 | 202 of 449 | 0.40 s | 1.16 s | 12 |
+| the same | 1 | 250 of 449 | 0.42 s | 0.93 s | 7 |
+
+The video needed 0.48 Mbit/s, and ffmpeg about 30% of one processor thread. ffmpeg gives out each picture only when it gets the next one, which is 0.07 s of the delay. A picture is left out before the compression while the viewer is behind, so nothing has to be thrown away later. This is good enough, and the video track is not needed.
+
+Not measured: the time until the phone has unpacked and drawn a picture, and real pictures of a camera.
+
 ## What the real build must respect
 
 **Do not wait for the end of the address search.** Where IPv6 is announced but does not work, it takes many seconds. The useful addresses are there after about 0.01 s, so they should be sent as they come, or after one second at most.
@@ -63,6 +86,7 @@ On a Linux computer with ffmpeg, without administrator rights, in a temporary fo
 python3 -m venv v && v/bin/pip install aiortc==1.18.0 libdatachannel-py==2026.1.0 wrtc==0.2.1
 sh compare.sh 4 2
 v/bin/python track.py make 2600 && sh track.sh aiortc 2600 delay 30ms rate 20mbit limit 200 loss 0.5%
+v/bin/python live.py make && sh live.sh 4 30 800 delay 30ms rate 20mbit limit 200 loss 0.5%
 ```
 
 `browser.py` tests with a real browser from a Windows computer, through SSH.

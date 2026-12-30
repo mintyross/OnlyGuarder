@@ -1,6 +1,8 @@
 # Plan for video from anywhere
 
-Status: written on 2026-12-30 against commit `b1f0970`. **Proposed, not approved. No code has changed.** The decisions for the owner are in section 9.
+Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. **No code of the server or the apps has changed.** The owner asked for the trial of step 1. It goes on with the recommendations in section 9, and nothing after step 1 is started yet.
+
+Changed: the switch has a confirmation and alerts (section 4). HTTPS runs through the line service to the server (section 5), and live video uses it too (section 3). No second app appears on the phone (section 6).
 
 It builds on three things. WebRTC with paired devices was decided on 2026-12-28. Pairing, the introducer and the Viewer app exist. The library was compared on 2026-12-30, see `experiments/webrtc-home/RESULT.md`.
 
@@ -17,7 +19,7 @@ The work has five steps. The first is a short trial with your phone on mobile da
 | 1 | The answer whether the plan works on your phone and your mobile network |
 | 2 | A home server that is ready, with no visible change |
 | 3 | **All screens and recordings from anywhere**, with a slow live picture |
-| 4 | A smooth live picture from anywhere |
+| 4 | A smooth live picture from anywhere, protected like the recordings |
 | 5 | The same on a paired computer |
 
 ## 1. How a connection starts
@@ -36,7 +38,7 @@ sequenceDiagram
   S-->>I: Signed answer with the address of home
   I-->>A: Pass it on
   A->>L: Direct encrypted connection
-  A->>S: Password and code, through this connection
+  A->>S: HTTPS through this connection, then password and code
   S-->>A: Screens, pictures and recordings
 ```
 
@@ -70,7 +72,22 @@ The app already answers every request of the viewer page itself. Today `HomeServ
 
 **In step 3 the live view works as today, only slower.** The page asks for the next picture when the last one has arrived, so it adapts by itself.
 
-**In step 4 the server turns these pictures into a video.** It travels as a *video track*, the method of video calls, and needs about 0.5 to 1 Mbit/s. In the experiment, 480p and 720p showed nearly every picture with 0.5% loss, with a delay of 0.03 to 0.18 s in the player. There the server passed on a finished video, which cannot adapt. Here it compresses the pictures itself, and *aiortc* then follows the speed that the phone reports, between 0.25 and 1.5 Mbit/s for VP8. This is read in its source, not tried. The track must arrive in the visible page itself, so the page opens a connection of its own for it, arranged through the existing one. When it fails, the page goes back to single pictures.
+**In step 4 the server turns these pictures into a video.** *ffmpeg*, which the server already has, compresses them as H.264 to less than 1 Mbit/s. The compressed pictures travel **through the same HTTPS as everything else**, so nobody on the way can watch. The page unpacks them with a function of the web view and draws them.
+
+**An earlier version of this plan used a *video track*,** the method of video calls. Its encryption ends in the line service, which could then have seen the live picture. It is dropped.
+
+**The price was measured, and it is small.** `experiments/webrtc-home/live.py` runs the whole way over imitated lines, with 15 pictures a second:
+
+| Line | Pictures shown | Usual delay | 95% within | Stops over half a second in 30 s |
+| --- | --- | --- | --- | --- |
+| 20 Mbit/s, 0.5% loss | 99% | 0.12 s | 0.24 s | none |
+| 20 Mbit/s, 2% loss | 98% | 0.12 s | 0.38 s | none |
+| 8 Mbit/s, 0.5% loss, far away | 98% | 0.16 s | 0.30 s | none |
+| 8 Mbit/s, 2% loss, far away | 73% | 0.16 s | 0.74 s | 9 |
+| 1 Mbit/s, 0.5% loss, far away | 97% | 0.18 s | 0.45 s | 1 |
+| 0.4 Mbit/s, 0.5% loss, far away | 45% | 0.40 s | 1.16 s | 12 |
+
+**A slow line shows fewer pictures instead of falling behind.** The server leaves a picture out before compressing it when the phone has not received the earlier ones. When the web view cannot unpack the video, the page goes back to single pictures.
 
 **The Guards do not change for this.** The price is that the live view has no sound and stays at 640 by 480. Real camera video with sound needs a second recording stream on the camera phone. Whether an old phone such as the Galaxy J5 can do this next to its recording is unknown, so it would be a part of its own.
 
@@ -114,7 +131,21 @@ This is a recommendation, see section 9.
 
 ### A switch for everything
 
-*Settings*, *Outside connection* gets **Video from outside**, which is off until an admin turns it on. The setup guide gets a step for it. Turning it off ends all connections from outside at once.
+*Settings*, *Outside connection* gets **Video from outside**, which is off until an admin turns it on. The setup guide gets a step for it. It can only be changed at home.
+
+**The switch could be used against you.** Somebody at your home with an admin's login could cut you off. The protections are the same as for the offline alarm:
+
+| Moment | What happens |
+| --- | --- |
+| Before turning it off | A box says how many devices are connected, that they are cut off at once, and that it can only be turned on again at home |
+| To confirm | Password and code are checked again |
+| Turning it off | All connections from outside end at once. All admins get an alert with the name and the time |
+| Turning it on | All admins get an alert too, because this opens a way into the home |
+| The line service stops by itself for five minutes | All admins get an alert |
+
+**The alerts do not need the video connection.** They go through Google, with Telegram as the backup, so they arrive although the video is cut off.
+
+**Turning it off is not delayed**, because it is also the emergency brake. The alert tells you, but you cannot turn the switch on from far away. Otherwise somebody with a stolen phone could do it too.
 
 ## 5. The line service at home
 
@@ -122,13 +153,18 @@ The part that talks to the internet is a separate program with a user of its own
 
 ```mermaid
 flowchart LR
-  P["Your phone"] <-->|"encrypted, direct"| L["Line service<br/>no access to footage or keys"]
-  L <-->|"requests, each with a ticket"| S["Home server<br/>accounts, footage, keys"]
+  P["Your phone"] <-->|"direct connection"| L["Line service<br/>passes on, cannot read"]
+  L <-->|"the same data, unopened"| S["Home server<br/>accounts, footage, keys"]
+  P -.-|"HTTPS from end to end"| S
 ```
 
-**It cannot open the footage, the database or the keys.** It can only ask the server the same questions as a phone, and it cannot reach other devices at home. The server gives it a random ticket for each accepted connection, and only the server knows which device belongs to it. The service cannot invent a device.
+**It cannot open the footage, the database or the keys.** It only passes data on, and it cannot reach other devices at home. The server gives it a random ticket for each accepted connection, and only the server knows which device belongs to it. The service cannot invent a device.
 
-**One limit remains.** The encryption ends in this service. If somebody took it over, they could read what passes through at that moment, including a password that is being typed. They could also use a login that passes through, with the rights of that account from outside, until it ends. Without such a login they reach no footage, and nothing can be deleted this way.
+**HTTPS runs through it, from the app to the server.** The connection to the line service is encrypted, but that encryption ends there. So the app and the server put HTTPS inside it. The line service carries only unreadable data: no passwords, no logins, no recordings and no live video.
+
+**No bought certificate is needed.** The phone knows the server's key from the pairing and accepts no other. The login is also signed with the key of the phone, inside the HTTPS, so the line service cannot pretend to be a paired device.
+
+**What remains.** Somebody who took over the line service could cut connections, and see the addresses of the phones and when and how much they load. Two other ways were considered. A login that never sends the password would protect only the password. Merging the line service into the server would put footage and keys next to the library that talks to the internet.
 
 **A trap in the present code must be closed.** The server treats requests from its own computer as coming from home:
 
@@ -155,7 +191,9 @@ Requests that the line service passes on would count as home, and somebody outsi
 
 Step 1 decides this. If the web view is too slow, the app gets the library and the rest of the plan stays as it is.
 
-**That program must be trusted like the app itself.** The encryption ends in it, so passwords and logins pass through. It is therefore part of the signed app, loads nothing from the internet and shows no page. The key of the phone and the stored login stay with the app, and the visible page still sees neither. A login from outside is stored apart from the login at home.
+**That program cannot read anything either.** The HTTPS ends in the app itself, so the invisible web view passes on unreadable data, like the line service. It is part of the signed app, loads nothing from the internet and shows no page. The key of the phone and the login stay with the app, as today. A login from outside is stored apart from the login at home.
+
+**There is no second app.** The invisible web view is a part of the Viewer app and has no icon. The trial of step 1 uses a test app without an icon. It is started over the USB cable and removed at the end.
 
 **When the network changes**, for example from Wi-Fi to mobile data, the app looks for home again. The first time, you log in once for outside. After that, both logins stay valid beside each other.
 
@@ -179,22 +217,23 @@ Each step is a separate change with its own tests, and can be released alone.
 
 ### Step 1: a trial with your phone
 
-A small test app opens an invisible web view on the Poco, on mobile data. The home server plays a *generated* video from a temporary folder, as in the last experiment. Nothing is installed, and no real footage is used. Your part is the phone on the USB cable for about 15 minutes, with Wi-Fi off.
+A small test app **without an icon** opens an invisible web view on the Poco, on mobile data. It is removed at the end. The home server plays a *generated* video from a temporary folder, as in the last experiment. Nothing is installed on the server, and no real footage is used. Your part is the phone on the USB cable for about 15 minutes, with Wi-Fi off.
 
 | Question | Goal |
 | --- | --- |
 | Does the connection start? | Within 2 seconds |
 | Does 720p play over four connections? | One minute with at most one pause |
 | How long does a jump take? | At most 3 seconds |
-| Does a video track show in the web view? | Yes, without a permission question |
+| What does HTTPS inside the connection cost? | The speed stays high enough for 720p |
+| Does live video through HTTPS show? | At least 12 of 15 pictures a second, at most half a second late |
 
 If a second mobile network or a Wi-Fi elsewhere is at hand, the first question is repeated there. If the speed is not enough, the smaller copy from section 2 comes back into the plan.
 
 ### Step 2: the home server
 
-The line service with its registration, the entrance for outside, remote sessions, the list of allowed requests, the signed request and answer, and the switch. The switch says that it needs a newer app.
+The line service with its registration, the entrance for outside, remote sessions, the list of allowed requests, the signed request and answer, the HTTPS, and the switch with its confirmation and alerts. The switch says that it needs a newer app.
 
-**Tests.** A request from outside never counts as home. Each forbidden request is refused, also with an admin's session. A home session does not work outside, nor a remote one at home or with another device. Removing a device ends its connection within a second. A repeated or changed request is refused. Without the packages, the server starts and records. `server/tests/separation/prove.py` is extended and proves in CI that the service reaches neither footage nor keys. Two real ends exchange data in CI, also over a network with delay and loss.
+**Tests.** A request from outside never counts as home. Each forbidden request is refused, also with an admin's session. A home session does not work outside, nor a remote one at home or with another device. Removing a device ends its connection within a second. A repeated or changed request is refused. **The line service never sees readable data:** a test looks for a known password, login and picture in everything that it passes on. A false server key is refused. The switch sends its alerts in both directions. Without the packages, the server starts and records. `server/tests/separation/prove.py` is extended and proves in CI that the service reaches neither footage nor keys. Two real ends exchange data in CI, also over a network with delay and loss.
 
 ### Step 3: recordings in the app
 
@@ -204,7 +243,7 @@ The second way in `HomeServer.kt`, the login from outside, the messages of secti
 
 ### Step 4: smooth live video
 
-The server makes the video track, and the page shows it, with single pictures as the way back.
+The server compresses the pictures, and the page shows them, with single pictures as the way back.
 
 **Tests.** Only cameras that the account may see. It ends when the page closes. The load on the home server with three viewers while all cameras record, measured there. The picture on a slow, imitated line.
 
@@ -212,7 +251,7 @@ The server makes the video track, and the page shows it, with single pictures as
 
 The page at Cloudflare gets the viewer from home, checks its signature and shows it. A *service worker*, a small program in the browser, answers pictures and videos. The early experiment already played a recording this way. The introducer needs an update for this, with the button that exists.
 
-**This step protects less than the app.** The page comes from Cloudflare. Whoever controls that account could deliver a changed page that reads a login typed into it. The app brings its own program and does not have this weakness.
+**This step protects less than the app.** The page comes from Cloudflare. Whoever controls that account could deliver a changed page that reads a login typed into it. The app brings its own program and does not have this weakness. A page in a browser also cannot check the server's key as the app does, so the HTTPS of section 5 needs another solution there. It is planned before this step is built.
 
 ### The database and updates
 
@@ -237,16 +276,17 @@ Only one column is added: the paired device of a session. The older version acce
 | Phone stolen while unlocked and logged in | The thief can watch until the login ends, at most 24 hours | Remove it from another device. Nothing can be deleted from outside |
 | Password stolen | No access | The paired device and the code are missing |
 | Introducer taken over | It can block connections and see addresses and times | Signatures and end-to-end encryption |
-| Fault in *aiortc* | At worst the line service is taken over | Its own user without access to the stored footage or keys. Only paired devices get an answer. The limits of section 4 still hold |
+| Fault in *aiortc* | At worst the line service is taken over. It can cut connections | It cannot read what it passes on, because of the HTTPS. Its own user has no access to the stored footage or keys |
+| Somebody turns the switch off | You cannot watch from outside | Confirmation with password and code, and an alert to all admins |
 | Cloudflare not reachable | No new connection from outside. Open ones continue | At home everything works |
 | Slow internet at home | Pauses in recordings | Three devices at most, and live video that adapts |
 
 ## 11. Not known yet
 
-Whether the web view is fast enough, and how many mobile networks allow a direct connection. The size of real live pictures, and the load of several live videos on the home server. Whether H.264 or VP8 suits your phone better for live video. Steps 1 and 4 answer these.
+Whether the web view is fast enough, and how many mobile networks allow a direct connection. The size of real live pictures, and the load of several live videos on the home server. Steps 1 and 4 answer these. The live video of section 3 was measured with generated pictures and on imitated lines only.
 
 This plan does not include the relay, sound in the live view, a smaller copy of recordings, iPhones, Guard token encryption, or a PIN or fingerprint lock.
 
 ## Summary
 
-You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. The next step would be the 15-minute trial with your phone.
+You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. The next step would be the 15-minute trial with your phone.
