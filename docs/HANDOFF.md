@@ -1,3 +1,15 @@
+## 2026-12-30, the plan for video from anywhere (this commit, after b1f0970)
+
+Before: CI passed for b1f0970.
+Done: `docs/REMOTE_VIDEO_PLAN.md` plans recordings, live video and access from outside, in five steps. No code changed.
+Recommended, not decided: the five decisions in its section 9. Nothing that deletes or switches off works from outside, the code is asked for every 30 days, live video has no sound at first, computers are decided after step 4, and the whole function is off until an admin turns it on.
+Found: `pairing.is_at_home` counts requests from the server's own computer as home. Today nothing passes on requests from outside there. The new service would, so it needs an entrance of its own (section 5).
+Not verified: whether an invisible web view on the phone is fast enough. Step 1 tries this before anything is built.
+Pending, owner: the approval of the plan. *Update*, the new Viewer app, then *Set up Telegram*. The phone tests of part F of step 4. The old releases on GitHub.
+Next step: after the approval, step 1 of the plan, about 15 minutes with the phone on mobile data.
+
+---
+
 ## 2026-12-30, the experiment for video from anywhere (this commit, after 3b8291b)
 
 Before: CI passed for 3b8291b in all six jobs. Only `app-v0.6.0`, `app-v0.5.0`, `v0.1.10` and `v0.1.9` are left on GitHub.
