@@ -1,6 +1,6 @@
 # Plan for video from anywhere
 
-Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. **No code of the server or the apps has changed.** The owner asked for the trial of step 1. It goes on with the recommendations in section 9, and nothing after step 1 is started yet.
+Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. **No code of the server or the apps has changed.** The owner asked for the trial of step 1. **It was run on 2026-12-30 on the Poco over mobile data and met every goal,** see `experiments/phone-trial/README.md`. The plan goes on with the recommendations in section 9, and nothing after step 1 is started yet.
 
 Changed: the switch has a confirmation and alerts (section 4). HTTPS runs through the line service to the server (section 5), and live video uses it too (section 3). No second app appears on the phone (section 6).
 
@@ -12,7 +12,7 @@ It builds on three things. WebRTC with paired devices was decided on 2026-12-28.
 
 **At home nothing changes.** The app uses your Wi-Fi as today, and the new way starts only when home does not answer there.
 
-The work has five steps. The first is a short trial with your phone on mobile data, because one part of the plan is not proven yet.
+The work has five steps. The first is a short trial with your phone on mobile data, because one part of the plan was not proven. It is done.
 
 | Step | What you have afterwards |
 | --- | --- |
@@ -64,7 +64,7 @@ The app already answers every request of the viewer page itself. Today `HomeServ
 | 720p | 2.6 Mbit/s | 19 MB | 1.2 GB |
 | 1080p | 4.1 Mbit/s | 31 MB | 1.8 GB |
 
-**These are the original recordings.** Your home internet must send at this speed, and your mobile plan pays for the data. A smaller copy for mobile data is left out for now, because the server would have to compress every minute again. Step 1 shows whether it is needed.
+**These are the original recordings.** Your home internet must send at this speed, and your mobile plan pays for the data. A smaller copy for mobile data is left out for now, because the server would have to compress every minute again. In step 1 the original 720p played without a pause, so it is not needed on that line.
 
 ## 3. Live video
 
@@ -187,9 +187,9 @@ Requests that the line service passes on would count as home, and somebody outsi
 | Size of the app | Stays below 1 MB | Many times larger |
 | Security updates | From Google Play, by themselves | Only with a new version of our app |
 | Use for computers | The same program works in the browser | Has to be written twice |
-| Proven | **No, not on your phone** | Widely used, but not tried here |
+| Proven | Yes, on the Poco over mobile data | Widely used, but not tried here |
 
-Step 1 decides this. If the web view is too slow, the app gets the library and the rest of the plan stays as it is.
+Step 1 decided this: the web view is fast enough, so the app needs no library.
 
 **That program cannot read anything either.** The HTTPS ends in the app itself, so the invisible web view passes on unreadable data, like the line service. It is part of the signed app, loads nothing from the internet and shows no page. The key of the phone and the login stay with the app, as today. A login from outside is stored apart from the login at home.
 
@@ -215,7 +215,7 @@ Access through Tailscale stays possible until you decide otherwise.
 
 Each step is a separate change with its own tests, and can be released alone.
 
-### Step 1: a trial with your phone
+### Step 1: a trial with your phone (done)
 
 A small test app **without an icon** opens an invisible web view on the Poco, on mobile data. It is removed at the end. The home server plays a *generated* video from a temporary folder, as in the last experiment. Nothing is installed on the server, and no real footage is used. Your part is the phone on the USB cable for about 15 minutes, with Wi-Fi off.
 
@@ -283,10 +283,10 @@ Only one column is added: the paired device of a session. The older version acce
 
 ## 11. Not known yet
 
-Whether the web view is fast enough, and how many mobile networks allow a direct connection. The size of real live pictures, and the load of several live videos on the home server. Steps 1 and 4 answer these. The live video of section 3 was measured with generated pictures and on imitated lines only.
+How many mobile networks allow a direct connection. One does, with one phone. The size of real live pictures, and the load of several live videos on the home server. Step 4 answers these. The live video of section 3 was measured with generated pictures only.
 
 This plan does not include the relay, sound in the live view, a smaller copy of recordings, iPhones, Guard token encryption, or a PIN or fingerprint lock.
 
 ## Summary
 
-You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. The next step would be the 15-minute trial with your phone.
+You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. The trial with your phone met its goals, so the next step is the home server.

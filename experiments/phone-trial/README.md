@@ -6,6 +6,24 @@ Step 1 of `docs/REMOTE_VIDEO_PLAN.md`. The app has no icon, and `run.py` starts 
 
 Build the app with `sh build.sh assembleDebug`, then follow the first lines of `run.py`. The phone needs Wi-Fi off and mobile data on. One full run takes about three minutes and 60 MB.
 
+## Result on a phone, 2026-12-30
+
+Poco (Android 13, web view 159) on mobile data with Wi-Fi off, one full run. Both sides were reached at their public addresses, without a relay. **All goals of the plan are met.**
+
+| Question | Goal | Result |
+| --- | --- | --- |
+| Time to connect, after the offer and the answer | 2 s | 0.7 s |
+| 720p for one minute | at most one pause | no pause, first picture after 2.0 s |
+| Jumps | 3 s | 0.1 to 1.0 s |
+| Speed through HTTPS, 8 MB | enough for 720p, which needs 2.6 Mbit/s | 21.6 Mbit/s |
+| Live video | 12 pictures a second, 0.5 s late | 15 a second, half within 0.25 s, 95% within 0.31 s, no stop |
+
+The round trip took about 0.12 s, and the clocks of both sides could be compared to about 0.13 s, so the delay of the live video is only that exact. The run used 55 MB. Handing data from the invisible web view to the app reached 91 Mbit/s.
+
+The web view did not name the kind of network, so `run.py` first reported that goal as not met. Android listed only a mobile network at that time. `run.py` now asks Android.
+
+Not tried: other mobile networks, a Wi-Fi elsewhere, a weak signal, a change of the network during a video, long runs, and the offer through the introducer instead of the cable.
+
 ## Result on an emulator, 2026-12-30
 
 Android emulator (API 37, web view 159) on the computer, with the home server in the same home network. **This says that the way works, and nothing about a phone or a mobile network.**

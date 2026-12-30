@@ -13,6 +13,18 @@ Next step: check the release of Guard 0.1.11, then step 1 of the plan for video 
 
 ---
 
+## 2026-12-30, the trial on the phone met every goal (this commit, after a0c225a)
+
+Before: CI passed for a0c225a.
+Verified on the Poco (Android 13) over mobile data, directly and without a relay: connected in 0.7 s, 21.6 Mbit/s through HTTPS, a minute of 720p without a pause, jumps within 1.0 s, live video with 15 pictures a second and 95% within about 0.3 s. One run with generated videos, the numbers are in `experiments/phone-trial/README.md`.
+Decided by this: the app uses Android's web view for the connection and needs no WebRTC library.
+Removed: the test app on the phone and the test folder on the home server.
+Not verified: other mobile networks, a weak signal, a change of the network during a video, the offer through the introducer, real recordings.
+Pending, owner: the go-ahead for step 2. *Update*, the new Viewer app, then *Set up Telegram*. The phone tests of part F of step 4. The old releases on GitHub.
+Next step: step 2 of `docs/REMOTE_VIDEO_PLAN.md`, the home server.
+
+---
+
 ## 2026-12-30, the trial for the phone is ready (this commit, after f8492f5)
 
 Before: CI passed for f8492f5.

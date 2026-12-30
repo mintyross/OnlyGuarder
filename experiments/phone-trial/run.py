@@ -11,6 +11,7 @@ not touched. The report holds counts and times, and no addresses.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -79,6 +80,9 @@ def go(host, serial=None, short=False):
         adb("install", "-r", str(APK))
         adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
         adb("logcat", "-c", check=False)
+        # The web view does not name the kind of network, but Android lists the networks that are connected
+        listed = [line for line in adb("shell", "dumpsys", "connectivity").splitlines() if "NetworkAgentInfo" in line]
+        result["networks"] = sorted({kind for line in listed for kind in re.findall(r"Transports: ([A-Z|]+)", line)})
         adb("shell", "am", "force-stop", APP)
         adb("shell", "am", "start", "-W", "-n", f"{APP}/.TrialActivity")
         if not finished.wait(120 if short else 300):
@@ -100,11 +104,10 @@ def go(host, serial=None, short=False):
 def judge(result):
     """The goals of the plan"""
     link, recording, live = (result.get(name) or {} for name in ("connection", "recording", "live"))
-    networks = {path.get("network") for path in link.get("path", [])}
     jumps = recording.get("jumps_ms", [])
     print()
     for name, is_met, seen in (
-        ("The phone used mobile data", networks == {"cellular"}, ", ".join(sorted(map(str, networks)))),
+        ("The phone used mobile data", result.get("networks") == ["CELLULAR"], ", ".join(result.get("networks", []))),
         ("Connected within 2 s", link.get("connect_ms", 10 ** 6) <= 2000, f"{link.get('connect_ms')} ms"),
         ("720p with at most one pause", recording.get("pauses", 99) <= 1, f"{recording.get('pauses')} pauses, {recording.get('played_s')} of {recording.get('watched_s')} s"),
         ("Jumps within 3 s", bool(jumps) and all(isinstance(ms, int) and ms <= 3000 for ms in jumps), str(jumps)),
