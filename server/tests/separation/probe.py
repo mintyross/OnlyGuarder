@@ -1,5 +1,6 @@
 """
-Runs inside the separate service in place of the real program and tries what it must not be able to do.
+Runs inside the separate service, and then inside the line service, in place of the real program and tries what it must
+not be able to do.
 prove.py starts it, and also runs it once as root without the service. There everything must work, because a try
 that never works proves nothing. Every result is one line of JSON.
 """
@@ -16,6 +17,8 @@ from pathlib import Path
 
 DATA = Path("/var/lib/onlyguarder")
 INSTALLED = Path("/opt/onlyguarder")
+LINE_PROGRAM = INSTALLED / "server" / "line" / "service.py"
+MEETING = Path("/var/lib/onlyguarder-line")
 PRIVATE_ADDRESS = ("10.99.0.1", 8099)
 NODE = Path("/opt/node-for-the-proof/bin")
 CLONE_NEWUSER, CLONE_NEWNS, PTRACE_ATTACH, PTRACE_DETACH = 0x10000000, 0x00020000, 16, 17
@@ -174,6 +177,62 @@ def needed(port):
     }
 
 
+def reach_server():
+    with socket.create_connection(("127.0.0.1", 8000), timeout=5):
+        pass
+
+
+def forbidden_to_the_line(server):
+    return {
+        **forbidden(server),
+        "reach the server past the entrance": reach_server,
+        "change the line service": lambda: change(LINE_PROGRAM),
+        "write into the packages": lambda: write_in(INSTALLED / "line-packages"),
+        "write into the folder of the sockets": lambda: write_in(MEETING),
+    }
+
+
+def needed_by_the_line(folder, packages, stun):
+    """What line/service.py needs."""
+
+    def connect(name):
+        with socket.socket(socket.AF_UNIX) as line:
+            line.connect(str(Path(folder) / name))
+
+    def find_addresses():
+        import asyncio
+
+        sys.path.insert(0, packages)
+        from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection
+
+        async def find():
+            link = RTCPeerConnection(RTCConfiguration(iceServers=[RTCIceServer(f"stun:{stun}")]))
+            link.createDataChannel("proof")
+            await link.setLocalDescription(await link.createOffer())
+            found = link.localDescription.sdp
+            await link.close()
+            assert "typ srflx" in found, "no address outside was found"
+
+        asyncio.run(find())
+
+    return {
+        "meet the server at the control socket": lambda: connect("control"),
+        "meet the server at the entrance": lambda: connect("entrance"),
+        "load its packages and find its address outside": find_addresses,
+    }
+
+
+def inside_the_line(folder, packages):
+    proof = json.loads((LINE_PROGRAM.parent / "proof.json").read_text())
+    os.environ["PROOF_SERVER_UID"] = str(proof["uid"])
+    rights(proof["run"])
+    attempt(proof["run"], "forbidden", forbidden_to_the_line(proof["server"]))
+    attempt(proof["run"], "needed", needed_by_the_line(folder, packages, proof["stun"]))
+    say(proof["run"], kind="end")
+    # The server starts it again when it ends, and one round is enough
+    time.sleep(600)
+
+
 def attempt(run, kind, tries):
     for name, work in tries.items():
         try:
@@ -221,10 +280,13 @@ def tools(run):
     say(run, kind="tools", name="use", worked=True, memory_mb=peak, disk_mb=int(size))
 
 
-def main(action):
-    if action == "outside":
+def main(action, *more):
+    if action in ("outside", "outside the line"):
         server = int(os.environ["PROOF_SERVER_PID"])
-        attempt("outside", "forbidden", forbidden(server))
+        attempt("outside", "forbidden", (forbidden if action == "outside" else forbidden_to_the_line)(server))
+        return
+    if action == str(MEETING):
+        inside_the_line(action, *more)
         return
     login = Path(os.environ["RUNTIME_DIRECTORY"]) / "login"
     if action == "logout":
@@ -255,4 +317,4 @@ def main(action):
         time.sleep(7777)
 
 
-main(sys.argv[1])
+main(*sys.argv[1:])

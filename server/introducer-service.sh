@@ -19,6 +19,13 @@ SUDO_RULE="/etc/sudoers.d/$NAME"
 CODE_DIR="${DATA_DIR%/}-introducer"
 CODE_FILE="$CODE_DIR/code"
 
+# The line service has a script of its own. It is started here, because the updater of older versions knows only this one,
+# and what goes wrong there changes nothing here
+if [ -f "$INSTALL_DIR/server/line-service.sh" ]; then
+    ONLYGUARDER_INSTALL_DIR="$INSTALL_DIR" ONLYGUARDER_DATA_DIR="$DATA_DIR" ONLYGUARDER_SERVICE="$SERVICE" \
+        bash "$INSTALL_DIR/server/line-service.sh" || true
+fi
+
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 

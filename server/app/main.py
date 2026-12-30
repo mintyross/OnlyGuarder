@@ -32,7 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
-from app import alerts, cloud_limits, guide, introducer_build, introducer_setup, keys, offline_alarm, outside, pairing, telegram
+from app import alerts, cloud_limits, guide, introducer_build, introducer_setup, keys, offline_alarm, outside, pairing, remote, telegram
 from app.telegram import send_telegram
 
 log = logging.getLogger("onlyguarder")
@@ -139,8 +139,12 @@ UPDATE_UNIT = "onlyguarder-update.service"
 UPDATE_STALE_S = 30 * 60
 INTRODUCER_UNIT = "onlyguarder-introducer.service"
 INTRODUCER_UNIT_FILE = Path("/etc/systemd/system") / INTRODUCER_UNIT
+LINE_UNIT = "onlyguarder-line.service"
+LINE_UNIT_FILE = Path("/etc/systemd/system") / LINE_UNIT
 # The updater copies it beside the server
 INTRODUCER_FOLDER = Path(__file__).resolve().parents[2] / "introducer"
+# line/prepare.sh loads the packages of the line service into this folder and notes how far it is
+LINE_PACKAGES_STATUS = Path(__file__).resolve().parents[2] / "line-packages" / "status.json"
 DEFAULT_DATA_DIR = Path("./data")
 ROOT_DIR = Path(__file__).resolve().parents[2]
 VIEWER_DIR = ROOT_DIR / "viewer"
@@ -328,6 +332,13 @@ class ControlRequest(BaseModel):
 class MovementEvent(BaseModel):
     started_at: float
     ended_at: float
+
+
+class RemoteAccessSwitch(BaseModel):
+    is_on: bool
+    # Asked for every time, however recent the last check is
+    password: str = Field(min_length=1, max_length=200)
+    code: Optional[str] = Field(default=None, max_length=64)
 
 
 class AlertsModeRequest(BaseModel):
@@ -936,11 +947,12 @@ def create_app(
     admins_need_second_factor: bool = True,
     local_introducer: bool = False,
     introducer_starter: Optional[Callable[[str], None]] = None,
+    line_starter: Optional[Callable[[], None]] = None,
 ) -> FastAPI:
     """
     Builds the app. Everything the owner changes is stored in the database and set from the admin panel.
     The parameters guard_tokens, admin_password, notify, update_starter, admins_need_second_factor,
-    local_introducer and introducer_starter exist for tests only.
+    local_introducer, introducer_starter and line_starter exist for tests only.
     """
     data_dir = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
 
@@ -976,8 +988,10 @@ def create_app(
             # Sessions from an older version have no login time, so they cannot be extended
             "created_at": "REAL",
             "trusted_device_id": "INTEGER",
-            # How the browser is connected. Home is the only way so far, and the home address accepts no other
+            # How the browser is connected: "home", or "remote" for a phone outside. Each way accepts only its own
             "channel": "TEXT NOT NULL DEFAULT 'home'",
+            # A login from outside works only on the phone it was made on, and ends when that phone is removed
+            "paired_device_id": "INTEGER REFERENCES paired_devices(id) ON DELETE CASCADE",
         },
         "users": {
             "last_seen_notification": "INTEGER NOT NULL DEFAULT 0",
@@ -1060,12 +1074,14 @@ def create_app(
         token = request.cookies.get(SESSION_COOKIE)
         if not token:
             return None
+        line = remote.line_of(request)
         with connect() as db:
             row = db.execute(
                 "SELECT u.id, u.username, u.is_admin, s.expires_at, u.totp_confirmed_at, s.verified_at, s.created_at, "
                 "s.trusted_device_id, d.last_used_at FROM sessions s JOIN users u ON u.id = s.user_id "
-                "LEFT JOIN trusted_devices d ON d.id = s.trusted_device_id WHERE s.token_hash = ? AND s.channel = 'home'",
-                (hash_token(token),),
+                "LEFT JOIN trusted_devices d ON d.id = s.trusted_device_id WHERE s.token_hash = ? AND s.channel = ? "
+                "AND s.paired_device_id IS ?",
+                (hash_token(token), "remote" if line else "home", line.device.id if line else None),
             ).fetchone()
         now = time.time()
         if row is None or row[3] <= now:
@@ -1128,19 +1144,20 @@ def create_app(
             raise HTTPException(status_code=428, detail="Confirm that it is you, and then try again.")
         return user
 
-    def set_session_cookie(response: Response, token: str, max_age: int) -> None:
-        # No Secure flag, because the home LAN is served over plain HTTP.
+    def set_session_cookie(request: Request, response: Response, token: str, max_age: int) -> None:
+        # No Secure flag at home, because the home LAN is served over plain HTTP.
         response.set_cookie(
             SESSION_COOKIE,
             token,
             max_age=max_age,
             httponly=True,
+            secure=remote.line_of(request) is not None,
             samesite="strict",
             path="/",
         )
 
     def start_session(
-        response: Response, db: sqlite3.Connection, user_id: int, device_id: int, fully_checked: bool = True
+        request: Request, response: Response, db: sqlite3.Connection, user_id: int, device_id: int, fully_checked: bool = True
     ) -> tuple[str, float]:
         """
         Returns the hash the session is stored under and the time it ends. A login is not fully checked
@@ -1149,14 +1166,26 @@ def create_app(
         token = secrets.token_urlsafe(32)
         now = time.time()
         expires_at = now + SESSION_TTL_S
+        line = remote.line_of(request)
         db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
         db.execute(
-            "INSERT INTO sessions (token_hash, expires_at, user_id, verified_at, created_at, trusted_device_id, channel) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'home')",
-            (hash_token(token), expires_at, user_id, now if fully_checked else 0, now, device_id),
+            "INSERT INTO sessions (token_hash, expires_at, user_id, verified_at, created_at, trusted_device_id, channel, paired_device_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                hash_token(token), expires_at, user_id, now if fully_checked else 0, now, device_id,
+                "remote" if line else "home", line.device.id if line else None,
+            ),
         )
-        set_session_cookie(response, token, SESSION_TTL_S)
+        set_session_cookie(request, response, token, SESSION_TTL_S)
         return hash_token(token), expires_at
+
+    def trusted_hash(request: Request, token: str) -> str:
+        """
+        A phone that is remembered at home still needs a code outside, so the same mark is another one there. It also
+        works on no other phone. remote.py removes the marks of removed phones by the number in them.
+        """
+        line = remote.line_of(request)
+        return f"remote:{line.device.id}:{hash_token(token)}" if line else hash_token(token)
 
     def find_trusted_device(db: sqlite3.Connection, request: Request, user_id: Optional[int]) -> Optional[int]:
         token = request.cookies.get(TRUSTED_COOKIE)
@@ -1164,7 +1193,7 @@ def create_app(
             return None
         row = db.execute(
             "SELECT id FROM trusted_devices WHERE token_hash = ? AND user_id = ? AND last_used_at > ?",
-            (hash_token(token), user_id, time.time() - TRUSTED_DEVICE_TTL_S),
+            (trusted_hash(request, token), user_id, time.time() - TRUSTED_DEVICE_TTL_S),
         ).fetchone()
         return row[0] if row else None
 
@@ -1181,30 +1210,32 @@ def create_app(
         token = request.cookies.get(TRUSTED_COOKIE)
         # A browser shared by several accounts keeps one token. A token the server did not issue is replaced
         if not token or db.execute(
-            "SELECT 1 FROM trusted_devices WHERE token_hash = ?", (hash_token(token),)
+            "SELECT 1 FROM trusted_devices WHERE token_hash = ?", (trusted_hash(request, token),)
         ).fetchone() is None:
             token = secrets.token_urlsafe(32)
+        line = remote.line_of(request)
         db.execute(
             "INSERT INTO trusted_devices (user_id, token_hash, created_at, last_used_at, code_valid_until, name) "
             "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(token_hash, user_id) DO UPDATE SET last_used_at = excluded.last_used_at, "
             "code_valid_until = COALESCE(excluded.code_valid_until, code_valid_until), "
             "name = COALESCE(excluded.name, name)",
             (
-                user_id, hash_token(token), now, now, now + CODE_REMEMBERED_S if code_entered else None,
-                describe_browser(request.headers.get("user-agent", "")),
+                user_id, trusted_hash(request, token), now, now, now + CODE_REMEMBERED_S if code_entered else None,
+                f"{line.device.name}, from outside" if line else describe_browser(request.headers.get("user-agent", "")),
             ),
         )
-        # No Secure flag, for the same reason as the session cookie
+        # No Secure flag at home, for the same reason as the session cookie
         response.set_cookie(
             TRUSTED_COOKIE,
             token,
             max_age=TRUSTED_DEVICE_TTL_S,
             httponly=True,
+            secure=line is not None,
             samesite="strict",
             path="/",
         )
         return db.execute(
-            "SELECT id FROM trusted_devices WHERE token_hash = ? AND user_id = ?", (hash_token(token), user_id)
+            "SELECT id FROM trusted_devices WHERE token_hash = ? AND user_id = ?", (trusted_hash(request, token), user_id)
         ).fetchone()[0]
 
     def reserve_login_attempt(name_hash: str, device_id: int, has_account: bool) -> tuple[float, Optional[float]]:
@@ -1637,10 +1668,43 @@ def create_app(
         note_usage=cloud_use.note_report,
         # The introducer keeps an alarm only for a phone that it knows, so the list comes first
         on_connected=lambda: (paired_devices.connected(), home_alarm.connected()),
-        on_message=lambda message: (paired_devices.received(message), phone_alerts.received(message), home_alarm.received(message)),
+        on_message=lambda message: remote_access.received(message)
+        or (paired_devices.received(message), phone_alerts.received(message), home_alarm.received(message)),
         on_lost=lambda: (paired_devices.lost(), home_alarm.lost()),
     )
-    paired_devices = pairing.PairedDevices(connect, outside_connection.send)
+    # The separate service that line-service.sh registers. The script finds the folder by the same rule
+    line_folder = data_dir.absolute().with_name(data_dir.absolute().name + "-line")
+
+    def start_line_service() -> None:
+        # Only this exact command is allowed in the sudo rule that the script writes
+        subprocess.run(
+            ["sudo", "-n", "/usr/bin/systemctl", "start", "--no-block", LINE_UNIT], check=True, capture_output=True, timeout=30,
+        )
+
+    def line_problem() -> Optional[str]:
+        """Why the line service cannot run: "not installed", "loading" or "failed" for its packages, or None."""
+        if line_starter is not None:
+            return None
+        # The script removes the unit when anything about the service is wrong
+        if not LINE_UNIT_FILE.is_file() or not os.access(line_folder, os.W_OK):
+            return "not installed"
+        try:
+            state = json.loads(LINE_PACKAGES_STATUS.read_text(encoding="utf-8"))["state"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return "loading"
+        return None if state == "ready" else "failed" if state == "failed" else "loading"
+
+    remote_access = remote.RemoteAccess(
+        connect,
+        outside_connection.send,
+        outside_connection.right_time,
+        start_service=line_starter or start_line_service,
+        problem=line_problem,
+        folder=line_folder,
+        warn=lambda message: record_notification("outside", "", None, "Video from outside", message, push=True),
+    )
+    app.state.remote_access = remote_access
+    paired_devices = pairing.PairedDevices(connect, outside_connection.send, on_change=remote_access.devices_changed)
     phone_alerts = alerts.Alerts(
         connect,
         outside_connection.send,
@@ -1790,15 +1854,38 @@ def create_app(
             except sqlite3.IntegrityError:
                 raise HTTPException(status_code=409, detail="that username already exists")
             user_id = cursor.lastrowid
-            _, expires_at = start_session(response, db, user_id, trust_device(request, response, db, user_id))
+            _, expires_at = start_session(request, response, db, user_id, trust_device(request, response, db, user_id))
         setup_state["code"] = None
         app.state.setup_code = None
         return describe_login(body.username, True, expires_at, second_factor=False)
+
+    @app.get("/remote/challenge")
+    def get_remote_challenge(request: Request):
+        """What a phone outside signs for a login, see remote.py."""
+        line = remote.line_of(request)
+        if line is None:
+            raise HTTPException(status_code=404, detail="not found")
+        return {"challenge": line.new_challenge()}
+
+    def check_line_login(line: remote.Line, request: Request, username: str) -> None:
+        """
+        Before any password is looked at, the phone itself must have asked. So the line service, which passes the bytes on,
+        cannot try passwords.
+        """
+        headers = (request.headers.get(name, "") for name in ("x-onlyguarder-challenge", "x-onlyguarder-signature"))
+        if not line.is_signed(*headers) or not remote_access.still_belongs(line.device):
+            raise HTTPException(status_code=401, detail="This phone did not prove that it is paired. Try again.")
+        # The same answer for names with and without an account
+        if username.lower() != line.device.username.lower():
+            raise HTTPException(status_code=403, detail="From outside, this phone works only with the account it is paired with.")
 
     @app.post("/login")
     @app.post("/admin/login")
     def login(body: LoginRequest, request: Request, response: Response):
         now = time.time()
+        line = remote.line_of(request)
+        if line is not None:
+            check_line_login(line, request, body.username)
         with connect() as db:
             row = db.execute(
                 "SELECT id, username, password_hash, is_admin, totp_confirmed_at FROM users WHERE username = ?",
@@ -1824,6 +1911,8 @@ def create_app(
                     "user_id": user_id,
                     "password_hash": password_hash,
                     "attempt_key": attempt_key,
+                    # The code must come the same way, because only the first step asks for the proof of a phone outside
+                    "phone": line and line.device.id,
                     "ends": now + LOGIN_SECOND_STEP_S,
                 }
             return {"code_required": True, "login_token": login_token}
@@ -1831,7 +1920,7 @@ def create_app(
             clear_login_attempts(db, attempt_key)
             device_id = trust_device(request, response, db, user_id)
             _, expires_at = start_session(
-                response, db, user_id, device_id, fully_checked=second_factor_since is None
+                request, response, db, user_id, device_id, fully_checked=second_factor_since is None
             )
         return describe_login(username, bool(is_admin), expires_at, second_factor_since is not None)
 
@@ -1844,7 +1933,8 @@ def create_app(
             drop_expired(waiting_logins, now)
             waiting = waiting_logins.get(waiting_key)
         start_again = HTTPException(status_code=410, detail="This login took too long. Enter your password again.")
-        if waiting is None:
+        line = remote.line_of(request)
+        if waiting is None or waiting["phone"] != (line and line.device.id):
             raise start_again
         user_id, attempt_key = waiting["user_id"], waiting["attempt_key"]
         reserved = reserve_login_attempt(*attempt_key, has_account=True)
@@ -1861,7 +1951,7 @@ def create_app(
             if kind is not None:
                 clear_login_attempts(db, attempt_key)
                 device_id = trust_device(request, response, db, user_id, code_entered=True)
-                session_key, expires_at = start_session(response, db, user_id, device_id)
+                session_key, expires_at = start_session(request, response, db, user_id, device_id)
                 codes_left = recovery_codes_left(db, user_id)
         if row is None:
             # The password or the second factor was changed in the meantime
@@ -1877,6 +1967,13 @@ def create_app(
             if kind == "recovery":
                 drop_expired(recovery_logins, now)
                 recovery_logins[session_key] = {"ends": now + RECOVERY_LOGIN_SETUP_S}
+        if line is not None:
+            record_notification(
+                "security", "", None, "Login from outside",
+                f"{row[0]} logged in from outside with \"{line.device.name}\" and a code. "
+                "If this was not expected, remove this phone in the settings and change the password.",
+                push=True,
+            )
         return {
             **describe_login(row[0], bool(row[1]), expires_at, second_factor=True),
             "used_recovery_code": kind == "recovery",
@@ -1910,7 +2007,7 @@ def create_app(
             db.execute("DELETE FROM paired_devices WHERE user_id = ?", (user_id,))
             remove_second_factor(db, user_id)
             db.execute("DELETE FROM login_attempts WHERE name_hash = ?", (hash_token(username.lower()),))
-            _, expires_at = start_session(response, db, user_id, trust_device(request, response, db, user_id))
+            _, expires_at = start_session(request, response, db, user_id, trust_device(request, response, db, user_id))
         paired_devices.send_list()
         log.warning("The admin account %s got a new password with a code from the recovery command.", username)
         return describe_login(username, True, expires_at, second_factor=False)
@@ -1937,7 +2034,7 @@ def create_app(
                 "UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
                 (expires_at, hash_token(token)),
             )
-        set_session_cookie(response, token, math.ceil(expires_at - now))
+        set_session_cookie(request, response, token, math.ceil(expires_at - now))
         return {"expires_at": expires_at, "extend_limit": user["extend_limit"], "session_seconds": SESSION_TTL_S}
 
     # The account of the person who is logged in: recent check, password, devices and second factor
@@ -1953,7 +2050,7 @@ def create_app(
             drop_expired(recovery_logins, time.time())
             return session_key_of(request) not in recovery_logins
 
-    def prove_identity(request: Request, user: dict, body: IdentityProof, needs_code: bool) -> None:
+    def prove_identity(request: Request, user: dict, body: IdentityProof | RemoteAccessSwitch, needs_code: bool) -> None:
         """Asks for the password again, and for a code. Mistakes count like those at the login."""
         with connect() as db:
             stored = db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()[0]
@@ -2383,6 +2480,37 @@ def create_app(
             record_change(admin, "Outside connection off", "No phone is told any more when your home goes silent.", push=True)
         return {"ok": True, "alarm_stays": not was_told}
 
+    @app.get("/admin/remote", dependencies=[Depends(require_admin)])
+    def get_remote_access():
+        return remote_access.describe()
+
+    @app.put("/admin/remote")
+    def put_remote_access(body: RemoteAccessSwitch, request: Request, admin: dict = Depends(require_admin)):
+        if not pairing.is_at_home(address_of(request)):
+            raise HTTPException(
+                status_code=409,
+                detail="Change this at home. This connection does not come from your home network, for example because it uses Tailscale.",
+            )
+        problem = line_problem()
+        if body.is_on and problem is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "not installed": "The service for this is not installed. Update the server.",
+                    "loading": "The server is still loading what it needs for this. Try again in a few minutes.",
+                    "failed": "The server could not load what it needs for this. It tries again every ten minutes.",
+                }[problem],
+            )
+        prove_identity(request, admin, body, needs_code=admin["second_factor"])
+        if remote_access.switch(body.is_on):
+            title, message = (
+                ("Video from outside on", "Paired phones can now connect to your home from outside, with the password and a code.")
+                if body.is_on
+                else ("Video from outside off", "No phone can connect to your home from outside any more. It can be turned on again only at home.")
+            )
+            record_change(admin, title, message, push=True)
+        return remote_access.describe()
+
     @app.get("/admin/offline-alarm", dependencies=[Depends(require_admin)])
     def get_offline_alarm():
         return home_alarm.describe()
@@ -2437,7 +2565,10 @@ def create_app(
         return {"ok": True}
 
     @app.put("/admin/alerts-mode", dependencies=[Depends(require_admin)])
-    def put_alerts_mode(body: AlertsModeRequest, admin: dict = Depends(require_admin)):
+    def put_alerts_mode(body: AlertsModeRequest, request: Request, admin: dict = Depends(require_admin)):
+        # Somebody with a stolen phone must not be able to silence the alerts
+        if body.mode == "home" and remote.line_of(request) is not None:
+            require_recent_check(admin)
         with connect() as db:
             before = get_setting(db, "alerts_mode") or DEFAULT_ALERTS_MODE
             set_setting(db, "alerts_mode", body.mode)
@@ -2628,8 +2759,10 @@ def create_app(
         return {"code": code, "expires_in_seconds": pairing_ttl_s}
 
     @app.put("/admin/guards/{guard_id}/protect", dependencies=[Depends(require_admin)])
-    def protect_footage(guard_id: str, body: ProtectRequest):
+    def protect_footage(guard_id: str, body: ProtectRequest, request: Request):
         validate_guard_id(guard_id)
+        if not body.protected and remote.line_of(request) is not None:
+            raise HTTPException(status_code=403, detail="Footage can be released only at home.")
         if body.to_ts <= body.from_ts:
             raise HTTPException(status_code=422, detail="to must be after from")
         with connect() as db:
@@ -4194,4 +4327,7 @@ def create_app(
     if VIEWER_DIR.exists():
         app.mount("/", StaticFiles(directory=VIEWER_DIR, html=True), name="viewer")
 
+    # Last, when all requests are known
+    remote_access.app = app
+    remote_access.start_if_on()
     return app

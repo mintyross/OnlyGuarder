@@ -1,5 +1,6 @@
 """
-Proves on a real system that the separate service cannot reach the footage and leaves nothing behind.
+Proves on a real system that the separate service cannot reach the footage and leaves nothing behind, and that the line
+service, which holds the connections with phones outside, reaches neither the footage nor the server past its entrance.
 
 It installs OnlyGuarder with the real installer, changes users, sudo rules and services, and weakens the rights of the
 data folder on purpose. So it runs only on a machine that is thrown away afterwards, such as one of GitHub Actions:
@@ -10,6 +11,7 @@ import os
 import pwd
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -28,6 +30,13 @@ UNIT_FILE = Path("/etc/systemd/system") / UNIT
 RULE = Path("/etc/sudoers.d") / NAME
 START = ["sudo", "-n", "/usr/bin/systemctl", "start", "--no-block", UNIT]
 NODE = Path("/opt/node-for-the-proof")
+LINE = "onlyguarder-line.service"
+LOADER = "onlyguarder-line-packages.service"
+LINE_FILE = UNIT_FILE.with_name(LINE)
+LINE_RULE = RULE.with_name("onlyguarder-line")
+LINE_PROGRAM = INSTALLED / "server" / "line" / "service.py"
+LINE_PACKAGES = INSTALLED / "line-packages"
+STUN = ("stun.cloudflare.com", 3478)
 
 failures = []
 passed = 0
@@ -83,9 +92,9 @@ def as_server(*words):
     return run("runuser", "-u", "onlyguarder", "--", *words)
 
 
-def said(run_id):
+def said(run_id, unit=UNIT):
     run("journalctl", "--sync")
-    lines = run("journalctl", "-u", UNIT, "-o", "cat", "--no-pager").stdout.splitlines()
+    lines = run("journalctl", "-u", unit, "-o", "cat", "--no-pager").stdout.splitlines()
     found = []
     for line in lines:
         try:
@@ -339,5 +348,93 @@ steps.clear()
 as_server("bash", "-c", f"printf 'root:x:0:0' > {CODE}")
 as_server(*START)
 check("something that is not a code is sent nowhere", wait_for_end(60) and not steps, steps)
+
+# The line service. The server starts it by itself while the switch is on
+
+check("the installer registers the line service", LINE_FILE.exists() and LINE_RULE.exists())
+
+
+def packages_are_ready():
+    try:
+        return json.loads((LINE_PACKAGES / "status.json").read_text())["state"] == "ready"
+    except (OSError, ValueError):
+        return False
+
+
+log = lambda unit: run("journalctl", "-u", unit, "--no-pager", "-o", "cat", "-n", "15").stdout  # noqa: E731
+check("its packages are loaded", wait_until(packages_are_ready, 240), log(LOADER))
+check("only its packages start with the system",
+      [run("systemctl", "is-enabled", unit).stdout.strip() for unit in (LINE, LOADER)] == ["static", "enabled"])
+check("it does not run while the switch is off", shown(LINE, "ActiveState") == "inactive")
+for words in (["stop", LINE], ["start", LINE], ["start", "--no-block", LOADER], ["start", "--no-block", LINE, "ssh.service"]):
+    done = as_server("sudo", "-n", "-l", "/usr/bin/systemctl", *words)
+    check(f"sudo refuses: systemctl {' '.join(words)}", done.returncode != 0, done.stdout)
+for path in (LINE_PROGRAM, LINE_PACKAGES / "status.json"):
+    path.chmod(0o666)
+    done = register()
+    check(f"a changeable {path.name} is refused, and the other service stays",
+          done.returncode == 0 and not LINE_FILE.exists() and not LINE_RULE.exists() and RULE.exists(), done.stdout + done.stderr)
+    path.chmod(0o644)
+done = register()
+check("the line service is registered again", done.returncode == 0 and LINE_FILE.exists() and LINE_RULE.exists(), done.stderr)
+wait_until(lambda: shown(LOADER, "ActiveState") == "inactive", 60)
+
+
+def line_runs():
+    """The same process for five seconds, so not one that ends and is started again."""
+    if not wait_until(lambda: shown(LINE, "ActiveState") == "active", 90):
+        return False
+    first = shown(LINE, "MainPID")
+    time.sleep(5)
+    return first != "0" and shown(LINE, "MainPID") == first
+
+
+# The switch in the viewer needs an account with a second factor, so it is turned here
+must("systemctl", "stop", "onlyguarder.service")
+with sqlite3.connect(DATA / "onlyguarder.sqlite3") as db:
+    db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('remote_access', '1')")
+db.close()
+must("chown", "-R", "onlyguarder:", DATA)
+must("systemctl", "start", "onlyguarder.service")
+check("the server starts the line service, and it stays", line_runs(), log(LINE) + log("onlyguarder.service"))
+
+server = shown("onlyguarder.service", "MainPID")
+real_program = LINE_PROGRAM.read_bytes()
+shutil.copy(HERE / "probe.py", LINE_PROGRAM)
+stun = socket.getaddrinfo(*STUN, socket.AF_INET, socket.SOCK_DGRAM)[0][4]
+proof = {"run": "line", "server": int(server), "uid": pwd.getpwnam("onlyguarder").pw_uid, "stun": f"{stun[0]}:{stun[1]}"}
+(LINE_PROGRAM.parent / "proof.json").write_text(json.dumps(proof))
+must("chmod", "-R", "a+rX", DATA)
+must("systemctl", "stop", LINE)
+ended = wait_until(lambda: any(entry["kind"] == "end" for entry in said("line", LINE)), 180)
+check("the server starts it again, and the tries are made in it", ended, log(LINE))
+environment["PROOF_SERVER_PID"] = server
+outside = {}
+for line in run("/usr/bin/python3", "-I", HERE / "probe.py", "outside the line", env=environment).stdout.splitlines():
+    entry = json.loads(line)
+    outside[entry["name"]] = entry
+found = said("line", LINE)
+inside = {entry["name"]: entry for entry in found if entry["kind"] == "forbidden"}
+check("line: every try was made inside and outside", len(outside) > 34 and outside.keys() == inside.keys(),
+      sorted(outside.keys() ^ inside.keys()))
+for name, entry in inside.items():
+    check(f"line: inside it cannot {name}", not entry["worked"])
+    print(f"           {entry.get('reason', '')}")
+for name, entry in outside.items():
+    check(f"line: outside, root can {name}", entry["worked"], entry.get("reason"))
+needs = [entry for entry in found if entry["kind"] == "needed"]
+check("line: everything the program needs was tried", len(needs) == 3, len(needs))
+for entry in needs:
+    check(f"line: inside it can {entry['name']}", entry["worked"], entry.get("reason"))
+rights = next((entry for entry in found if entry["kind"] == "rights"), {})
+check("line: it has no rights and gains none",
+      all(int(rights.get(name, "1"), 16) == 0 for name in ("CapEff", "CapPrm", "CapBnd"))
+      and rights.get("NoNewPrivs") == "1" and rights.get("Seccomp") == "2", rights)
+LINE_PROGRAM.write_bytes(real_program)
+must("systemctl", "stop", LINE)
+check("the real line service runs again", line_runs(), log(LINE))
+check("the server kept running", shown("onlyguarder.service", "MainPID") == server)
+must("systemctl", "stop", "onlyguarder.service")
+check("it ends with the server", wait_until(lambda: shown(LINE, "ActiveState") in ("inactive", "failed"), 20))
 
 finish(f" The real tool used {use.get('memory_mb')} MB of memory and {use.get('disk_mb')} MB of disk." if use else "")

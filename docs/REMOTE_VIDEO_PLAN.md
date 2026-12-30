@@ -1,6 +1,6 @@
 # Plan for video from anywhere
 
-Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. **No code of the server or the apps has changed.** The owner asked for the trial of step 1. **It was run on 2026-12-30 on the Poco over mobile data and met every goal,** see `experiments/phone-trial/README.md`. The plan goes on with the recommendations in section 9, and nothing after step 1 is started yet.
+Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. The trial of step 1 **was run on 2026-12-30 on the Poco over mobile data and met every goal,** see `experiments/phone-trial/README.md`. On the same day the owner accepted all five recommendations in section 9. **Step 2, the home server, is built.** No app can use it yet, and step 3 is next.
 
 Changed: the switch has a confirmation and alerts (section 4). HTTPS runs through the line service to the server (section 5), and live video uses it too (section 3). No second app appears on the phone (section 6).
 
@@ -229,11 +229,15 @@ A small test app **without an icon** opens an invisible web view on the Poco, on
 
 If a second mobile network or a Wi-Fi elsewhere is at hand, the first question is repeated there. If the speed is not enough, the smaller copy from section 2 comes back into the plan.
 
-### Step 2: the home server
+### Step 2: the home server (done)
 
 The line service with its registration, the entrance for outside, remote sessions, the list of allowed requests, the signed request and answer, the HTTPS, and the switch with its confirmation and alerts. The switch says that it needs a newer app.
 
 **Tests.** A request from outside never counts as home. Each forbidden request is refused, also with an admin's session. A home session does not work outside, nor a remote one at home or with another device. Removing a device ends its connection within a second. A repeated or changed request is refused. **The line service never sees readable data:** a test looks for a known password, login and picture in everything that it passes on. A false server key is refused. The switch sends its alerts in both directions. Without the packages, the server starts and records. `server/tests/separation/prove.py` is extended and proves in CI that the service reaches neither footage nor keys. Two real ends exchange data in CI, also over a network with delay and loss.
+
+**Built differently from the plan.** The step in the setup guide comes with step 3, because nobody can finish it before the app exists. The further connections of a phone are arranged through its first one, so the introducer needs no change. The service needs Python 3.12 or newer, which Debian 13 has.
+
+**For step 3:** `server/app/remote.py` describes the messages, the signatures and the login, and `server/line/service.py` the pieces inside the connections. `server/tests/phone.py` is a small working phone.
 
 ### Step 3: recordings in the app
 
@@ -258,6 +262,8 @@ The page at Cloudflare gets the viewer from home, checks its signature and shows
 Only one column is added: the paired device of a session. The older version accepts only sessions marked `home`, so after a failed update it ignores the others. Footage, accounts and pairings are not touched.
 
 ## 9. Decisions for the owner
+
+**All five recommendations were accepted on 2026-12-30.**
 
 **First: what is possible from outside?** Recommended: the table in section 4, so watching and everyday things, but nothing that deletes or switches off. The other choice is everything as at home. It is more convenient, and a thief with an unlocked phone could erase evidence.
 
@@ -289,4 +295,4 @@ This plan does not include the relay, sound in the live view, a smaller copy of 
 
 ## Summary
 
-You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. The trial with your phone met its goals, so the next step is the home server.
+You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. The trial with your phone met its goals and the home server is ready, so the next step is the app.

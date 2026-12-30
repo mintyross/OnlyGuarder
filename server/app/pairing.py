@@ -258,16 +258,19 @@ class Pairing:
 class PairedDevices:
     """
     The list of paired devices and the one pairing that can be open. open_db opens the database and commits
-    at its end. send gives a message to the introducer and returns whether there was a connection.
+    at its end. send gives a message to the introducer and returns whether there was a connection. on_change is called
+    after every change of the list.
     """
 
     def __init__(
         self,
         open_db: Callable[[], "AbstractContextManager[sqlite3.Connection]"],
         send: Callable[[dict], bool],
+        on_change: Callable[[], object] = lambda: None,
     ) -> None:
         self.open_db = open_db
         self.send = send
+        self.on_change = on_change
         self.lock = threading.RLock()
         # Keeps two changes at once from sending their lists in the wrong order
         self.list_lock = threading.Lock()
@@ -439,6 +442,7 @@ class PairedDevices:
 
     def send_list(self) -> bool:
         """The whole list each time, so a removal that the introducer missed needs no memory of its own."""
+        self.on_change()
         with self.list_lock:
             with self.open_db() as db:
                 rows = db.execute("SELECT device_id, public_key FROM paired_devices ORDER BY id").fetchall()

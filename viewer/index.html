@@ -5656,6 +5656,7 @@ function renderSettings(section) {
     card.append(top, meta);
 
     const alarm = offlineAlarmGroup(say);
+    const remote = remoteAccessGroup(say);
     const setup = introducerSetupGroup("Setup", say, () => load());
     const disconnect = button("Disconnect", "danger", () => settingsConfirm({
       title: "Disconnect from the introducer?",
@@ -5678,13 +5679,16 @@ function renderSettings(section) {
     );
     setup.row.append(disconnect);
     setup.group.append(fromComputer);
-    box.append(card, alarm.group, setup.group);
+    box.append(card, alarm.group, remote.group, setup.group);
 
     const load = async () => {
-      const [outside, offline] = await Promise.all([api("GET", "/admin/outside"), api("GET", "/admin/offline-alarm")]);
+      const [outside, offline, access] = await Promise.all(["/admin/outside", "/admin/offline-alarm", "/admin/remote"].map((path) => api("GET", path)));
       if (token !== renderToken) return;
       alarm.group.hidden = outside.state === "off";
       alarm.show(offline);
+      // It stays while it is on, so that it can always be turned off
+      remote.group.hidden = outside.state === "off" && !access.is_on;
+      remote.show(access);
       const off = outside.state === "off";
       dot.classList.toggle("online", outside.state === "connected");
       stateText.textContent = {
@@ -5706,7 +5710,7 @@ function renderSettings(section) {
       fromComputer.hidden = !outside.can_set_up || Boolean(outside.setup?.is_running);
       // What waits for the person comes first
       const isFirst = off || outside.needs_update || Boolean(outside.setup);
-      if (isFirst !== (card.nextElementSibling === setup.group)) card.after(...(isFirst ? [setup.group, alarm.group] : [alarm.group, setup.group]));
+      if (isFirst !== (card.nextElementSibling === setup.group)) card.after(...(isFirst ? [setup.group, alarm.group, remote.group] : [alarm.group, remote.group, setup.group]));
     };
 
     const failed = (error) => {
@@ -5719,6 +5723,68 @@ function renderSettings(section) {
       else if (!document.hidden) load().catch(failed);
     }, 3000);
     await load().catch(failed);
+  }
+
+  // Whether paired phones may connect from outside
+  function remoteAccessGroup(say) {
+    const group = settingsGroup("Video from outside");
+    const stateText = el("p", "", "");
+    stateText.setAttribute("role", "status");
+    const phones = el("div");
+    const change = button("Turn on", "secondary", () => (shown.is_on ? turnOff() : turnOn()));
+    const row = el("div", "row");
+    row.append(change);
+    group.append(
+      el("p", "settings-help", "Paired phones can watch your home from anywhere, encrypted all the way between the phone and this server. The Viewer app that can do this is not released yet, so turning it on changes nothing for your phones today."),
+      stateText, phones, row,
+    );
+    let shown = {};
+
+    const show = (access) => {
+      shown = access;
+      const count = access.devices.length;
+      const text = {
+        off: "Off. No phone can connect from outside.",
+        "not installed": "Not possible yet, because the service for this is not installed. Update the server.",
+        loading: "The server is loading what it needs for this. That can take a few minutes.",
+        failed: "The server could not load what it needs for this. It tries again every ten minutes.",
+        starting: "On. The service is starting…",
+        down: "On, but the service does not run. The server keeps trying. Recording and the viewer at home are not affected.",
+        ready: count ? `On. ${count} ${count === 1 ? "phone is" : "phones are"} connected.` : "On. No phone is connected.",
+      }[access.state];
+      // Only a change is read aloud
+      if (stateText.textContent !== text) stateText.textContent = text;
+      phones.replaceChildren(...access.devices.map((phone) => el("p", "settings-help", `${phone.name} (${phone.username}), connected since ${timeText(phone.since)}`)));
+      change.textContent = access.is_on ? "Turn off" : "Turn on";
+      change.disabled = !access.is_on && access.state !== "off";
+    };
+    const ask = async (isOn, words) => {
+      const state = await api("GET", "/me/second-factor");
+      proofDialog({
+        ...words,
+        needsCode: state.enabled,
+        onProof: async (proof, dialog) => {
+          show(await api("PUT", "/admin/remote", { is_on: isOn, ...proof }));
+          dialog.close();
+          say(isOn ? "Video from outside is on." : "Video from outside is off.", true);
+        },
+      });
+    };
+    const turnOn = () => ask(true, {
+      title: "Turn on video from outside?",
+      text: "Paired phones can then connect to your home from anywhere, with the password and a code. From outside, nothing can be deleted or turned off, except the alerts and the login of a lost phone. All admins are told.",
+      confirmLabel: "Turn on",
+    }).catch((error) => say(error.message));
+    const turnOff = () => {
+      const count = shown.devices.length;
+      const now = count ? `${count} ${count === 1 ? "phone is" : "phones are"} connected and will be cut off at once. ` : "";
+      ask(false, {
+        title: "Turn off video from outside?",
+        text: `${now}No phone can watch from outside any more, and you can turn it on again only at home. All admins are told.`,
+        confirmLabel: "Turn off",
+      }).catch((error) => say(error.message));
+    };
+    return { group, show };
   }
 
   // The alarm that phones get when home goes silent
