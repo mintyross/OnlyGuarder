@@ -43,9 +43,8 @@ trap 'refuse "an unexpected error in line $LINENO"' ERR
 
 # Whoever can change the program or its packages could change what it does
 install -d -m 755 -o root -g root "$PACKAGES"
-if [ -n "$(find "$PROGRAM_DIR" "$PACKAGES" \( ! -uid 0 -o -perm /022 \) ! -type l -print -quit)" ]; then
-    refuse "others than root can change the line service"
-fi
+FOUND="$(find "$PROGRAM_DIR" "$PACKAGES" -path "$PACKAGES/new" -prune -o \( ! -uid 0 -o -perm /022 \) ! -type l -print -quit)" || true
+[ -z "$FOUND" ] || refuse "others than root can change $FOUND"
 
 SERVICE_USER="$(systemctl show --property=User --value "$SERVICE.service")"
 [ -n "$SERVICE_USER" ] || refuse "the user of $SERVICE.service is not known"

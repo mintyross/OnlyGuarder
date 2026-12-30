@@ -177,6 +177,7 @@ if os.environ.get("ONLYGUARDER_THROWAWAY_MACHINE") != "yes" or os.getuid() != 0:
 print(must("systemctl", "--version").splitlines()[0], flush=True)
 must("bash", REPOSITORY / "server" / "install.sh")
 check("the installer registers the service", UNIT_FILE.exists() and RULE.exists())
+check("the installer registers the line service", LINE_FILE.exists() and LINE_RULE.exists())
 program = INSTALLED / "introducer" / "service.py"
 real_program = program.read_bytes()
 program.unlink()
@@ -351,7 +352,8 @@ check("something that is not a code is sent nowhere", wait_for_end(60) and not s
 
 # The line service. The server starts it by itself while the switch is on
 
-check("the installer registers the line service", LINE_FILE.exists() and LINE_RULE.exists())
+done = register()
+check("the line service is still registered", LINE_FILE.exists() and LINE_RULE.exists(), done.stdout + done.stderr)
 
 
 def packages_are_ready():
@@ -434,6 +436,8 @@ LINE_PROGRAM.write_bytes(real_program)
 must("systemctl", "stop", LINE)
 check("the real line service runs again", line_runs(), log(LINE))
 check("the server kept running", shown("onlyguarder.service", "MainPID") == server)
+done = register()
+check("an update accepts the loaded packages", LINE_FILE.exists() and LINE_RULE.exists(), done.stdout + done.stderr)
 must("systemctl", "stop", "onlyguarder.service")
 check("it ends with the server", wait_until(lambda: shown(LINE, "ActiveState") in ("inactive", "failed"), 20))
 

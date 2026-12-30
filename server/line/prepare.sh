@@ -15,6 +15,8 @@ PACKAGES="$INSTALL_DIR/line-packages"
 
 write_status() {
     printf '{"state":"%s"}\n' "$1" > "$PACKAGES/status.json.part"
+    # A folder can hand on rights that count more than the umask, and line-service.sh accepts only root's changes
+    chmod 644 "$PACKAGES/status.json.part"
     mv -f "$PACKAGES/status.json.part" "$PACKAGES/status.json"
 }
 
@@ -26,11 +28,15 @@ NAME="$({ cat "$WANTED"; "$PYTHON" -c 'import sys; print(sys.version_info[:2])';
 if [ "$(readlink "$PACKAGES/current" || true)" != "$NAME" ] || [ ! -d "$PACKAGES/$NAME" ]; then
     write_status loading
     trap 'write_status failed' ERR
+    # Closed to everybody else until its rights are set, so line-service.sh does not look into it
     rm -rf "$PACKAGES/new"
+    mkdir "$PACKAGES/new"
+    chmod 700 "$PACKAGES/new"
     "$PYTHON" -I -m pip install --quiet --isolated --disable-pip-version-check --no-cache-dir --no-input \
-        --only-binary=:all: --require-hashes --target "$PACKAGES/new" -r "$WANTED"
+        --only-binary=:all: --require-hashes --target "$PACKAGES/new/files" -r "$WANTED"
+    chmod -R u=rwX,go=rX "$PACKAGES/new/files"
     rm -rf "${PACKAGES:?}/$NAME"
-    mv "$PACKAGES/new" "$PACKAGES/$NAME"
+    mv "$PACKAGES/new/files" "$PACKAGES/$NAME"
     ln -sfn "$NAME" "$PACKAGES/current.part"
     mv -fT "$PACKAGES/current.part" "$PACKAGES/current"
     # A running one still uses the old packages. The server starts it again by itself

@@ -1,4 +1,15 @@
-## 2026-12-30, the home server is ready for video from outside (this commit, after 7811651)
+## 2026-12-30, two faults that CI found in the home server's part (this commit, after f131bfd)
+
+Before: CI failed for f131bfd in two of its six jobs. On Debian, all 254 checks of the separation held, also those of the line service. The two real ends passed in CI, with delay and loss too.
+Done: `test_the_database_survives_an_older_version` built a table without its primary key, which no real database lacks, so the test is corrected. On GitHub's Ubuntu, `line-service.sh` refused the folder of its own packages once `status.json` was there. `prepare.sh` now sets the rights itself, and a refusal names the file.
+Verified: the corrected test on Windows, and the loader on the home server in a temporary folder that is removed.
+Not verified before the push: the cause on Ubuntu, which is concluded from the order of the checks. Probably `/opt` hands on wider rights there.
+Pending, owner: as in the entry below.
+Next step: step 3 of `docs/REMOTE_VIDEO_PLAN.md`, once CI has passed.
+
+---
+
+## 2026-12-30, the home server is ready for video from outside (f131bfd, after 7811651)
 
 Before: CI passed for 7811651, and Guard 0.1.11 is published with its APK. The entry about the four bugs (a6c8e1d) stood at the top by mistake and is now in its place.
 Decided by the owner (2026-12-30): step 2 on all five recommendations in section 9 of `docs/REMOTE_VIDEO_PLAN.md`, on main and without a release.

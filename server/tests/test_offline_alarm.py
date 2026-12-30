@@ -411,8 +411,10 @@ def test_the_database_survives_an_older_version(phone, app, tmp_path):
     with closing(sqlite3.connect(app.state.database)) as db, db:
         db.execute("DROP TABLE home_outages")
         # Built anew, because older versions of SQLite cannot drop a column next to a comment
-        columns = ", ".join(row[1] for row in db.execute("PRAGMA table_info(paired_devices)") if not row[1].startswith("alarm_"))
-        db.execute(f"CREATE TABLE older AS SELECT {columns} FROM paired_devices")
+        columns = [row[1] for row in db.execute("PRAGMA table_info(paired_devices)") if not row[1].startswith("alarm_")]
+        columns.remove("id")
+        db.execute(f"CREATE TABLE older (id INTEGER PRIMARY KEY, {', '.join(columns)})")
+        db.execute(f"INSERT INTO older (id, {', '.join(columns)}) SELECT id, {', '.join(columns)} FROM paired_devices")
         db.execute("DROP TABLE paired_devices")
         db.execute("ALTER TABLE older RENAME TO paired_devices")
     again = create_app(data_dir=tmp_path, admin_password=ADMIN, admins_need_second_factor=False)
