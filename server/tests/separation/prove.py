@@ -433,6 +433,8 @@ check("line: it has no rights and gains none",
       all(int(rights.get(name, "1"), 16) == 0 for name in ("CapEff", "CapPrm", "CapBnd"))
       and rights.get("NoNewPrivs") == "1" and rights.get("Seccomp") == "2", rights)
 LINE_PROGRAM.write_bytes(real_program)
+# Its rights can be wider than an update accepts
+(LINE_PROGRAM.parent / "proof.json").unlink()
 must("systemctl", "stop", LINE)
 check("the real line service runs again", line_runs(), log(LINE))
 check("the server kept running", shown("onlyguarder.service", "MainPID") == server)

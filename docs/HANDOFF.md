@@ -1,4 +1,13 @@
-## 2026-12-30, two faults that CI found in the home server's part (this commit, after f131bfd)
+## 2026-12-30, the separation proof removes its own file (this commit, after 526776a)
+
+Before: CI for 526776a passed in five of six jobs. On Debian all 256 checks of the separation held, on Ubuntu 255 of 256. The cause named in the entry below is confirmed: new files under `/opt` get wider rights on GitHub's Ubuntu.
+Done: `prove.py` left its own `proof.json` beside the line service, and `line-service.sh` was right to refuse it. The proof now removes the file. Nothing that is installed at home changed.
+Not verified before the push: the proof itself, which runs only in CI.
+Pending, owner, and next step: as in the entries below.
+
+---
+
+## 2026-12-30, two faults that CI found in the home server's part (526776a, after f131bfd)
 
 Before: CI failed for f131bfd in two of its six jobs. On Debian, all 254 checks of the separation held, also those of the line service. The two real ends passed in CI, with delay and loss too.
 Done: `test_the_database_survives_an_older_version` built a table without its primary key, which no real database lacks, so the test is corrected. On GitHub's Ubuntu, `line-service.sh` refused the folder of its own packages once `status.json` was there. `prepare.sh` now sets the rights itself, and a refusal names the file.
