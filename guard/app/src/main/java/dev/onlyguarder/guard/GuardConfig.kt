@@ -20,8 +20,9 @@ data class GuardConfig(
         private const val PREFS = "onlyguarder_guard"
 
         // Plain preferences are enough for this stage. Encrypted storage is a later hardening task.
-        fun load(context: Context): GuardConfig {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        fun load(context: Context): GuardConfig = load(preferences(context))
+
+        internal fun load(prefs: SharedPreferences): GuardConfig {
             return GuardConfig(
                 serverUrl = prefs.getString("server_url", "") ?: "",
                 guardId = prefs.getString("guard_id", "") ?: "",
@@ -46,8 +47,10 @@ data class GuardConfig(
          * Saves the size that the viewer asks for, or null when it asks for none. Returns true when this is a
          * new request, so a size chosen later on the phone stays.
          */
-        fun takeViewerResolution(context: Context, wanted: VideoResolution?): Boolean {
-            val prefs = preferences(context)
+        fun takeViewerResolution(context: Context, wanted: VideoResolution?): Boolean =
+            takeViewerResolution(preferences(context), wanted)
+
+        internal fun takeViewerResolution(prefs: SharedPreferences, wanted: VideoResolution?): Boolean {
             if (prefs.getString("viewer_resolution", null) == wanted?.name) return false
             val change = prefs.edit().putString("viewer_resolution", wanted?.name)
             if (wanted != null) change.putString("resolution", wanted.name)
@@ -67,10 +70,12 @@ data class GuardConfig(
          * that it was removed, so the pairing screen can say so once. It also remembers which camera the
          * unsent recordings belong to.
          */
-        fun clearPairing(context: Context) {
-            val old = load(context)
-            preferences(context).edit()
-                .putString("unsent_of", old.camera)
+        fun clearPairing(context: Context) = clearPairing(preferences(context))
+
+        internal fun clearPairing(prefs: SharedPreferences) {
+            val change = prefs.edit()
+            noteUnsent(prefs, change, load(prefs))
+            change
                 .remove("viewer_resolution")
                 .remove("paused_in_viewer")
                 .remove("server_url")
@@ -81,13 +86,25 @@ data class GuardConfig(
         }
 
         /**
-         * True once when recordings wait on this phone that belong to another camera or server than [config].
+         * True while recordings wait on this phone that belong to another camera or server than [config].
          * They must not be sent there.
          */
-        fun takeForeignRecordings(context: Context, config: GuardConfig): Boolean {
-            val owner = preferences(context).getString("unsent_of", null) ?: return false
-            preferences(context).edit().remove("unsent_of").apply()
+        fun hasForeignRecordings(context: Context, config: GuardConfig): Boolean =
+            hasForeignRecordings(preferences(context), config)
+
+        internal fun hasForeignRecordings(prefs: SharedPreferences, config: GuardConfig): Boolean {
+            val owner = prefs.getString("unsent_of", null) ?: return false
             return owner != config.camera
+        }
+
+        /** Call this after the recordings of the other camera were deleted. */
+        fun foreignRecordingsDeleted(context: Context) = foreignRecordingsDeleted(preferences(context))
+
+        internal fun foreignRecordingsDeleted(prefs: SharedPreferences) = prefs.edit().remove("unsent_of").apply()
+
+        /** An older note stays, because the phone has recorded nothing for the camera that it is now. */
+        private fun noteUnsent(prefs: SharedPreferences, change: SharedPreferences.Editor, old: GuardConfig) {
+            if (!prefs.contains("unsent_of")) change.putString("unsent_of", old.camera)
         }
 
         /** True once after the owner removed this phone. Reading it clears it. */
@@ -111,10 +128,15 @@ data class GuardConfig(
                 .apply()
         }
 
-        fun save(context: Context, config: GuardConfig) {
-            val change = preferences(context).edit()
+        fun save(context: Context, config: GuardConfig) = save(preferences(context), config)
+
+        internal fun save(prefs: SharedPreferences, config: GuardConfig) {
+            val old = load(prefs)
+            val change = prefs.edit()
             // Wishes of the old server do not count for the new one
-            if (config.deviceToken != load(context).deviceToken) change.remove("viewer_resolution").remove("paused_in_viewer")
+            if (config.deviceToken != old.deviceToken) change.remove("viewer_resolution").remove("paused_in_viewer")
+            // The phone becomes another camera without being removed first
+            if (old.isComplete && old.camera != config.camera) noteUnsent(prefs, change, old)
             change
                 .putString("server_url", config.serverUrl.trimEnd('/'))
                 .putString("guard_id", config.guardId)

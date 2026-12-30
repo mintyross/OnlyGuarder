@@ -447,7 +447,8 @@ class MainActivity : ComponentActivity() {
         setupStatus.text = when {
             removed -> "The owner removed this phone from the server. Recordings that were not sent are still here. " +
                 "They are sent when you pair it again with the same address and guard id, and deleted when you change one of them."
-            config.isComplete -> "Paired. Enter a new code only to pair with another server."
+            config.isComplete -> "Paired. Enter a new code only to pair with another server. " +
+                "When the address or the guard id changes, recordings that were not sent yet are deleted."
             else -> "Not paired. Enter a pairing code from the server owner."
         }
         uiMessage = setupStatus.text.toString()

@@ -134,15 +134,20 @@ class GuardService : Service() {
                     lastServerContactAtMs = System.currentTimeMillis()
                     applyServerSensitivity(wanted.sensitivity)
                     snapshotSender?.setPreviewFps(wanted.previewFps)
-                    if (GuardConfig.takeViewerResolution(this@GuardService, wanted.resolution)) {
-                        wanted.resolution?.let { recorder?.setResolution(it) }
+                    // Without an answer about the size, the last request stays known
+                    val size = wanted.resolution
+                    if (size != null && GuardConfig.takeViewerResolution(this@GuardService, size.value)) {
+                        size.value?.let { recorder?.setResolution(it) }
                     }
                     // The viewer hears soon that the pause began or ended
                     if (applyViewerPause(wanted.recording)) nextTickMs = CONFIRM_MS
                 } catch (e: DeviceRemovedException) {
-                    // The loop ends here, because the service stops itself after the pairing is cleared
-                    onRemovedFromServer()
-                    return
+                    // After a new pairing, the old token is refused until the new one is used
+                    if (sameConnection(GuardConfig.load(this@GuardService))) {
+                        // The loop ends here, because the service stops itself after the pairing is cleared
+                        onRemovedFromServer()
+                        return
+                    }
                 } catch (e: IOException) {
                     serverReachable = false
                     Log.w(TAG, "Heartbeat failed, server unreachable")
@@ -194,9 +199,7 @@ class GuardService : Service() {
         val config = GuardConfig.load(this)
         val running = recorder
         if (running != null) {
-            if (config.isComplete && !sameConnection(config)) {
-                useConnection(config)
-            }
+            workerHandler.post { changeConnection() }
             return START_STICKY
         }
 
@@ -205,7 +208,7 @@ class GuardService : Service() {
             return START_NOT_STICKY
         }
 
-        if (GuardConfig.takeForeignRecordings(this, config)) workerHandler.post { dropUnsent() }
+        if (GuardConfig.hasForeignRecordings(this, config)) workerHandler.post { dropUnsent() }
         recorder = SegmentRecorder(
             context = this,
             outputDir = segmentsDir,
@@ -262,12 +265,43 @@ class GuardService : Service() {
         stopSelf()
     }
 
+    /**
+     * Uses a pairing that was made while the service runs. When the phone became another camera, the footage until now
+     * belongs to the old one: the running segment ends, everything unsent is deleted, and only then the new connection is
+     * used. Runs on the worker thread.
+     */
+    private fun changeConnection() {
+        val config = GuardConfig.load(this)
+        val current = recorder ?: return
+        if (!config.isComplete || sameConnection(config)) return
+        if (!GuardConfig.hasForeignRecordings(this, config)) {
+            useConnection(config)
+            return
+        }
+        workerHandler.removeCallbacks(tick)
+        current.snapshots = null
+        snapshotSender?.close()
+        current.pauseAndWait()
+        recording = false
+        // The recorder hands over its last motion event through this thread, so it comes before the deletion
+        workerHandler.post {
+            if (recorder == null) return@post
+            if (GuardConfig.hasForeignRecordings(this, config)) dropUnsent()
+            useConnection(config)
+            // Records again, unless recording is paused
+            workerHandler.removeCallbacks(tick)
+            workerHandler.post(tick)
+        }
+    }
+
     /** Deletes what waits for a camera that this phone no longer is. Runs on the worker thread. */
     private fun dropUnsent() {
+        pendingMovements.clear()
         pendingEvents.clear()
         PendingEvents.save(filesDir, pendingEvents)
         eventPictures.clear()
         segmentsDir.listFiles { file -> SegmentTimes.of(file.name) != null }?.forEach { it.delete() }
+        GuardConfig.foreignRecordingsDeleted(this)
     }
 
     /** Writes the unsent events to disk and waits for the write, so stopping the service cannot lose them. */

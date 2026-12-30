@@ -546,6 +546,18 @@ def test_no_phone_is_blamed_for_a_missing_connection(days, phone, introducer, go
     assert len(daily_tests(phone, google)) == 3 and len(backup) == 1
 
 
+@pytest.mark.parametrize("problem", [OSError("no answer"), 429, 503])
+def test_a_test_that_never_left_is_sent_again(days, phone, google, backup, problem):
+    google.answers = [problem, problem]
+    for minute in range(4):
+        days.check(1, 9, minute)
+    arrived = [message for message in google.messages if message[3] == 201]
+    assert len(arrived) == 1
+    phone.say("shown", ids=[phone.read(arrived[0])["id"]])
+    days.check(1, 18, 30)
+    assert backup == []
+
+
 def test_changed_clocks_give_no_second_test(days, phone, google):
     days.check(1, 9, 30)
     # The clock goes back by an hour and passes nine o'clock again

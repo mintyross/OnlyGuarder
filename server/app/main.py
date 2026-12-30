@@ -1644,7 +1644,8 @@ def create_app(
     phone_alerts = alerts.Alerts(
         connect,
         outside_connection.send,
-        can_confirm=lambda: outside_connection.passes_messages() and not cloud_use.must_save(outside_connection.right_time()),
+        can_confirm=lambda: outside_connection.passes_messages() and outside_connection.is_set_up()
+        and not cloud_use.must_save(outside_connection.right_time()),
         backup=send_backup,
         warn=lambda title, message: record_notification("alerts", "", None, title, message, push=True),
         right_time=outside_connection.right_time,
@@ -2372,14 +2373,14 @@ def create_app(
         setup_step(setup_of_introducer.forget)
         with connect() as db:
             was_set_up = outside.saved_host(db) is not None
-        if was_set_up:
-            # This also ends the offline alarm
-            record_change(admin, "Outside connection off", "No phone is told any more when your home goes silent.", push=True)
         with connect() as db:
             outside.forget_host(db)
         # Otherwise the introducer would take the goodbye for a silence
         was_told = home_alarm.turn_off()
         outside_connection.address_changed()
+        if was_set_up:
+            # This also ends the offline alarm. Told after the end, because no phone can confirm the alert any more
+            record_change(admin, "Outside connection off", "No phone is told any more when your home goes silent.", push=True)
         return {"ok": True, "alarm_stays": not was_told}
 
     @app.get("/admin/offline-alarm", dependencies=[Depends(require_admin)])

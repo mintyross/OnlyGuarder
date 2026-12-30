@@ -197,14 +197,18 @@ class SegmentRecorder(
     }
 
     /** Stops like [stop], but returns once the last segment and any final motion event are handed over. */
-    fun stopAndWait() {
+    fun pauseAndWait() {
         val finished = CountDownLatch(1)
         handler.post {
             stopNow()
             finished.countDown()
         }
         finished.await(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        // Nothing else runs on this thread after a final stop
+    }
+
+    /** The final stop. Nothing else runs on the recorder thread after it. */
+    fun stopAndWait() {
+        pauseAndWait()
         thread.quitSafely()
     }
 

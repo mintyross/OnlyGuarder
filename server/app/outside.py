@@ -191,8 +191,8 @@ class OutsideConnection:
         self.status = Status(None, "connecting", 0.0)
         self.alert_sent = False
         self.connected_at = 0.0
-        # What the introducer said about the time, in milliseconds
-        self.clock_difference = 0
+        # The time in seconds that the introducer gave when it refused this server's clock, and time.monotonic() then
+        self.learned_time: Optional[tuple[float, float]] = None
         self.last_signed_at = 0
 
     # Used by the rest of the server
@@ -231,6 +231,11 @@ class OutsideConnection:
     def passes_messages(self) -> bool:
         """Whether paired devices can answer at the moment."""
         return self.connection is not None and self.version >= MESSAGES_VERSION
+
+    def is_set_up(self) -> bool:
+        """After the address was removed, the connection is still open for a moment."""
+        with self.open_db() as db:
+            return saved_host(db) is not None
 
     def has_alarm(self) -> Optional[bool]:
         """Whether the connected introducer knows the offline alarm, or None without a connection."""
@@ -453,15 +458,21 @@ class OutsideConnection:
             log.warning("Could not store the use of the introducer (%s)", type(error).__name__)
 
     def right_time(self) -> float:
-        """The time in seconds, corrected when the introducer has refused this server's clock."""
-        return time.time() + self.clock_difference / 1000
+        """
+        The time in seconds. After the introducer has refused this server's clock, it is counted from the introducer's
+        time and not from the clock, because somebody may set the clock right while the connection stays open.
+        """
+        if self.learned_time is None:
+            return time.time()
+        then, counted_from = self.learned_time
+        return then + time.monotonic() - counted_from
 
     # The proof
 
     def proof(self, host: str) -> tuple[dict, int]:
         """The signed time, in the form that introducer/src/proof.js describes."""
         # Every signature must have a later time than the last one
-        signed_at = max(int(time.time() * 1000) + self.clock_difference, self.last_signed_at + 1)
+        signed_at = max(int(self.right_time() * 1000), self.last_signed_at + 1)
         with self.open_db() as db:
             try:
                 key = keys.server_key(db)
@@ -479,7 +490,7 @@ class OutsideConnection:
         now = milliseconds(refusal.get("now"))
         newer_than = milliseconds(refusal.get("newer_than"))
         if refusal.get("error") == "time" and now is not None:
-            self.clock_difference = now - int(time.time() * 1000)
+            self.learned_time = now / 1000, time.monotonic()
             self.last_signed_at = 0
             return True
         if refusal.get("error") == "used" and newer_than is not None:

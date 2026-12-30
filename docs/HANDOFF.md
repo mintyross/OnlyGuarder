@@ -1,3 +1,18 @@
+## 2026-12-30, four bugs of the last day are fixed (this commit, after 56ed2db)
+
+Before: CI passed for 56ed2db in all six jobs. The commits since 2026-12-29 12:00 were read and tested for bugs.
+Done, server: after a wrong clock was refused, `outside.py` counts the time from the introducer's answer. Before, a clock that was set right later left the sealed offline alarms valid for more than 24 hours, and Google refuses those. A daily test that never left, of the alerts or of the offline alarm, is sent again a minute later, so no phone is blamed for it. *Disconnect* no longer waits for a confirmation that cannot come.
+Done, Guard: a phone that is paired as another camera or with another server, without being removed first, deletes its unsent recordings before it uses the new connection. Before, they went to the new one. The pairing screen says so. A size chosen on the phone survives an error of the server. The refusal of an old token no longer ends a pairing that was just made.
+Done, CI: `checkout` v5, `setup-java` v5, `setup-python` v6 and `setup-node` v5, because the older ones are made for Node.js 20. The note in `docs/SETUP.md` that pause and size do not work on the phone was out of date and is gone.
+Verified on this computer: the server tests of the changed parts, and 72 of 73 Guard tests, where the known one fails on Windows only. The new tests fail with the old code. With throwaway keys, Google refused requests for 25 and 36 hours and not those for 12 and 23.
+Verified on an emulator (Android 17) with a test build: the Guard became another camera while it recorded. Nothing older reached the new server, the old footage was gone, and recording went on.
+Not verified: a real phone, the home server, and the fix for the refusal of an old token, which has no test of its own. The release workflows with the new versions run with the next tag.
+Decided by the owner (2026-12-30): commit, push, and release Guard 0.1.11 once CI has passed.
+Pending, owner: *Update*, the new Viewer app, then *Set up Telegram*. Guard 0.1.11 on the phones. The approval of `docs/REMOTE_VIDEO_PLAN.md`. The phone tests of part F of step 4. The old releases on GitHub.
+Next step: check the release of Guard 0.1.11, then step 1 of the plan for video from anywhere after its approval.
+
+---
+
 ## 2026-12-30, the plan for video from anywhere (this commit, after b1f0970)
 
 Before: CI passed for b1f0970.

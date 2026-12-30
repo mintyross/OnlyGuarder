@@ -133,6 +133,8 @@ class OfflineAlarm:
         # The tests that wait for a confirmation, and the last one that a person asked for
         self.test_ids: dict[tuple[int, str], None] = {}
         self.tries: dict[int, dict] = {}
+        # For each phone, the daily test whose result is still open, and the one before it
+        self.daily: dict[int, tuple[float, float]] = {}
         self.last_try = -float(TRY_PAUSE_S)
         self.outage_at = time.time()
         self.program_started_at_uptime = uptime()
@@ -216,9 +218,19 @@ class OfflineAlarm:
             return
         if phone.id in self.tries:
             self.tries[phone.id]["result"] = result
+        self.note_daily(phone.id, was_sent=result != "later")
         if result == "gone":
             self.phone_alerts.address_is_gone(phone)
             self.refresh()
+
+    def note_daily(self, row_id: int, was_sent: bool) -> None:
+        """A daily test that never left is sent again by the next check, so the phone is not blamed for it."""
+        times = self.daily.pop(row_id, None)
+        if times is None or was_sent:
+            return
+        tested_at, before = times
+        with self.open_db() as db:
+            db.execute("UPDATE paired_devices SET alarm_tested_at = ? WHERE id = ? AND alarm_tested_at = ?", (before, row_id, tested_at))
 
     def note_silence(self, message: dict) -> None:
         since, until, rounds = milliseconds(message.get("since")), milliseconds(message.get("until")), message.get("rounds")
@@ -279,7 +291,9 @@ class OfflineAlarm:
             elif step == "test":
                 with self.open_db() as db:
                     db.execute("UPDATE paired_devices SET alarm_tested_at = ? WHERE id = ?", (now, phone.id))
-                self.test(phone, "test", "", "", alerts.TEST_KEPT_S)
+                self.daily[phone.id] = now, state.tested_at
+                if not self.test(phone, "test", "", "", alerts.TEST_KEPT_S):
+                    self.note_daily(phone.id, was_sent=False)
 
     def test(self, phone: alerts.Phone, kind: str, title: str, text: str, kept_s: int) -> bool:
         id = secrets.token_urlsafe(9)

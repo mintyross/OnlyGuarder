@@ -44,6 +44,11 @@ def open_sealed(phone, message):
     return phone.read((message["address"], None, body, None))
 
 
+def valid_until(message):
+    token = message["authorization"].removeprefix("vapid t=").split(", k=")[0]
+    return json.loads(pairing.from_text(token.split(".")[1]))["exp"]
+
+
 def of(kind, sent):
     return [message for message in sent if message["type"] == kind]
 
@@ -66,9 +71,24 @@ def test_each_phone_gets_an_alarm_that_only_it_can_read(phone, app, introducer):
     assert (content["kind"], content["title"], content["confirm"]) == ("silent", offline_alarm.TITLE, False)
     assert offline_alarm.TITLE not in json.dumps(sealed)
     assert (message["ttl"], message["urgency"], sealed[0]["kept_s"]) == (86400, "high", 23 * 3600)
-    token = message["authorization"].removeprefix("vapid t=").split(", k=")[0]
-    claims = json.loads(pairing.from_text(token.split(".")[1]))
-    assert 22.9 * 3600 < claims["exp"] - time.time() <= 23 * 3600
+    assert 22.9 * 3600 < valid_until(message) - time.time() <= 23 * 3600
+
+
+def test_a_clock_that_is_set_right_later_changes_nothing(phone, app, introducer, google, monkeypatch):
+    """A push service refuses everything that is valid for more than a day."""
+    real, behind_s = time.time, 2 * 3600
+    monkeypatch.setattr(time, "time", lambda: real() - behind_s)
+    connection = app.state.outside_connection
+    assert connection.learn_time({"error": "time", "now": int(real() * 1000)})
+    assert abs(connection.right_time() - real()) < 5
+    lasts = lambda: valid_until(of("alarm", sync(app, introducer))[0]["message"]) - real()
+    assert 22.9 * 3600 < lasts() <= 23 * 3600 + 5
+    monkeypatch.setattr(time, "time", real)
+    assert abs(connection.right_time() - real()) < 5
+    assert 22.9 * 3600 < lasts() <= 23 * 3600 + 5
+    now = int(real() * 1000)
+    silence(introducer, since=now - 600_000, until=now - 60_000)
+    assert offline_alarm.describe_time(now / 1000 - 600, now / 1000 - 60) in phone.read(google.messages.pop())["text"]
 
 
 def test_only_phones_of_admins_with_a_new_app_are_watched(phone, new_phone, app, admin, introducer):
@@ -190,14 +210,17 @@ def test_viewers_see_and_change_nothing(phone, app, admin):
     assert [reply.status_code for reply in replies] == [403] * 4
 
 
-def test_disconnecting_is_no_silence_but_is_told(phone, app, admin, introducer, google):
+def test_disconnecting_is_no_silence_but_is_told(phone, app, admin, introducer, google, backup):
     with closing(sqlite3.connect(app.state.database)) as db, db:
         outside.save_host(db, "introducer.example.workers.dev")
     google.messages.clear()
     introducer.take()
     assert admin.delete("/admin/outside").json() == {"ok": True, "alarm_stays": False}
     assert introducer.take()[-1] == {"type": "alarm_off"}
-    assert phone.read(google.messages.pop())["title"] == "Outside connection off"
+    told = phone.read(google.messages.pop())
+    # No phone can confirm it any more, so nobody waits for that and no phone is blamed
+    assert (told["title"], told["confirm"]) == ("Outside connection off", False)
+    assert [text.splitlines()[0] for text in backup] == ["Outside connection off"] and alerts.NOT_CONFIRMED not in backup[0]
     introducer.outside.connection = None
     assert admin.delete("/admin/outside").json()["alarm_stays"] is True
 
@@ -290,6 +313,25 @@ def test_a_phone_without_any_alerts_is_named_only_once(days, app):
     days.check(1, 18, push_works=False)
     assert warnings(app) == 0 and warnings(app, "gets no alerts") == 1
     assert app.state.home_alarm.describe()["phones"][0]["missed"] is True
+
+
+def test_a_daily_test_that_never_left_is_sent_again(days, app, phone, introducer, monkeypatch):
+    # The introducer could not reach Google
+    assert len(days.check(1, 9)) == 1
+    introducer.says(type="alarm_test", id=phone.id, result="later")
+    assert len(days.check(1, 9, 1)) == 1
+    introducer.says(type="alarm_test", id=phone.id, result="accepted")
+    # The answer to a visible test says nothing about the daily one
+    introducer.says(type="alarm_test", id=phone.id, result="later")
+    assert days.check(1, 9, 2) == []
+    # The connection was lost in this moment
+    introducer.broken = True
+    assert days.check(2, 9) == []
+    introducer.broken = False
+    [content] = days.check(2, 9, 1)
+    phone.say("shown", ids=[content["id"]])
+    days.check(2, 18, 30)
+    assert warnings(app) == 0
 
 
 def test_the_daily_test_waits_while_the_allowance_is_saved(days, app, introducer, monkeypatch):

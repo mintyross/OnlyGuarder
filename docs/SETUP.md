@@ -317,9 +317,6 @@ The label and the room are stamped on every live picture and shown as subtitles 
 > [!IMPORTANT]
 > If a camera shows **Waiting for the first picture from this camera**, the phone has not sent its first picture yet. Give it a minute, then check *Trouble?* below.
 
-> [!NOTE]
-> Two controls from the viewer are not yet applied on the phone: the **recording pause** and the **recording size**. The phone's own buttons still work.
-
 ---
 
 ## 📲 Part 5: The Viewer app and paired devices

@@ -18,8 +18,11 @@ data class HeartbeatControl(
     val sensitivity: MotionSensitivity?,
     val previewFps: Float,
     val recording: Boolean?,
-    val resolution: VideoResolution?,
+    val resolution: WantedResolution?,
 )
+
+/** The recording size that the viewer asks for, or null inside when it asks for none. */
+data class WantedResolution(val value: VideoResolution?)
 
 /** What became of an uploaded segment. REFUSED means that the server does not want this file, whenever it is sent. */
 enum class UploadResult { STORED, REFUSED, TRY_LATER }
@@ -67,8 +70,14 @@ class ServerClient(private val config: GuardConfig) {
         val previewFps = json.optDouble("preview_fps", SnapshotSender.DEFAULT_FPS.toDouble())
             .toFloat().coerceIn(SnapshotSender.MIN_FPS, SnapshotSender.MAX_FPS)
         val wantsRecording = if (json.isNull("recording")) null else json.getBoolean("recording")
-        val size = json.optString("resolution", "")
-        return HeartbeatControl(sensitivity, previewFps, wantsRecording, VideoResolution.values().firstOrNull { it.name == size })
+        return HeartbeatControl(sensitivity, previewFps, wantsRecording, resolutionOf(json))
+    }
+
+    private fun resolutionOf(json: JSONObject): WantedResolution? {
+        if (!json.has("resolution")) return null
+        if (json.isNull("resolution")) return WantedResolution(null)
+        // A size that this version does not know is no request
+        return VideoResolution.values().firstOrNull { it.name == json.optString("resolution") }?.let(::WantedResolution)
     }
 
     /**

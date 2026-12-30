@@ -28,13 +28,13 @@ class ServerClientTest {
     fun readsPauseAndSizeFromTheHeartbeat() {
         val paused = heartbeat(200, """{"ok":true,"motion_sensitivity":"high","recording":false,"resolution":"FULL_HD","preview_fps":2.0}""").getOrThrow()
         assertEquals(false, paused.recording)
-        assertEquals(VideoResolution.FULL_HD, paused.resolution)
+        assertEquals(WantedResolution(VideoResolution.FULL_HD), paused.resolution)
         assertEquals(2f, paused.previewFps)
         val free = heartbeat(200, """{"ok":true,"recording":true,"resolution":null}""").getOrThrow()
         assertEquals(true, free.recording)
-        assertNull(free.resolution)
-        // An old server, or one with a problem, changes nothing
-        for ((status, text) in listOf(200 to """{"ok":true}""", 500 to "broken")) {
+        assertEquals(WantedResolution(null), free.resolution)
+        // An old server, one with a problem and a size of a later version change nothing. That differs from no request
+        for ((status, text) in listOf(200 to """{"ok":true}""", 200 to """{"ok":true,"resolution":"8K"}""", 500 to "broken")) {
             val nothing = heartbeat(status, text).getOrThrow()
             assertNull(nothing.recording)
             assertNull(nothing.resolution)

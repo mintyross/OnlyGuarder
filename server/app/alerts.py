@@ -470,7 +470,12 @@ class Alerts:
             elif step == "test":
                 with self.open_db() as db:
                     db.execute("UPDATE paired_devices SET push_tested_at = ? WHERE id = ?", (now, phone.id))
-                self.push(phone, "test", "", "", TEST_KEPT_S)
+                if self.push(phone, "test", "", "", TEST_KEPT_S) == "later":
+                    # It never left, so the next check sends it again. Otherwise the phone would be blamed in the evening
+                    with self.open_db() as db:
+                        db.execute(
+                            "UPDATE paired_devices SET push_tested_at = ? WHERE id = ? AND push_tested_at = ?", (phone.tested_at, phone.id, now)
+                        )
 
     def warn_about(self, phone: Phone, now: float) -> None:
         with self.open_db() as db:
