@@ -1,12 +1,13 @@
 """
 Tries video from outside with the real app, the real server with its line service, and the introducer's code.
-    ../../server/.venv/Scripts/python outside.py SERIAL app-debug.apk USER@LINUX FOLDER [short|openings]
+    ../../server/.venv/Scripts/python outside.py SERIAL app-debug.apk USER@LINUX FOLDER [short|openings|live]
 FOLDER is a temporary folder on that Linux computer. outside_home.py runs there with a throwaway database. It must hold
 "packages", the packages of server/line/requirements.txt:
     python3 -m pip install --only-binary=:all: --require-hashes --target FOLDER/packages -r server/line/requirements.txt
 HOME_PYTHON names a Python there that has the packages of the server. The installed server of that computer is not touched.
 The introducer runs here. "At home" is the USB cable: when home stops listening there, only the line is left. With "short"
-at the end, only the first login from outside is tried, and with "openings" also twelve starts of the closed app.
+at the end, only the first login from outside is tried, with "openings" also twelve starts of the closed app, and with "live"
+also the live video.
 Only the test build dev.onlyguarder.viewer.test is touched, and its data is deleted first.
 """
 import io
@@ -211,6 +212,102 @@ JUMP = """(async () => {
 TRIAL = "({ ...window.trial, at: document.querySelector('#trial')?.currentTime, ended: document.querySelector('#trial')?.ended })"
 
 
+# Notes every picture that the page draws, and when it was made, see server/tests/live_viewer.py. Ten minutes become ten seconds
+WATCHED = """(() => {
+  window.drawn = [];
+  const draw = CanvasRenderingContext2D.prototype.drawImage, later = window.setTimeout;
+  CanvasRenderingContext2D.prototype.drawImage = function (...all) {
+    draw.apply(this, all);
+    if (this.canvas.width !== 640 || !this.canvas.closest(".live-view")) return;
+    const now = Date.now(), row = this.getImageData(0, 240, 640, 1).data;
+    let made = 0;
+    for (let field = 0; field < 20; field++) if (row[(field * 32 + 16) * 4] > 127) made += 2 ** field;
+    window.drawn.push([now, made]);
+  };
+  window.setTimeout = (work, wait, ...more) => later(work, wait > 500000 ? 10000 : wait, ...more);
+  location.hash = "#/camera/hall";
+  return true;
+})()"""
+VISIBLE = "(() => { const box = document.querySelector('.live-view'); return { asks: !box.querySelector('.live-question').hidden, video: !box.querySelector('canvas').hidden, drawn: window.drawn.length }; })()"
+
+
+def clock_of(home):
+    """How far the clock of the phone is ahead of the one at home, in milliseconds, and how exact this is."""
+    found = []
+    for _ in range(4):
+        began = time.time() * 1000
+        at_home = home.do("live")["time"]
+        middle = time.time() * 1000
+        on_phone = in_page("Date.now()")
+        ended = time.time() * 1000
+        found.append((ended - began, (on_phone - (middle + ended) / 2) - (at_home - (began + middle) / 2)))
+    return min(found)
+
+
+def videos(home, wanted, seconds=8):
+    return until(lambda: home.do("live")["videos"] == wanted, seconds)
+
+
+def moves(seconds=8):
+    """Whether new pictures of the video arrive."""
+    before = in_page("window.drawn.length")
+    return bool(until(lambda: in_page("window.drawn.length") > before + 5, seconds))
+
+
+def try_live(home):
+    home.do("film")
+    time.sleep(3)
+    in_page("location.reload()")
+    is_outside(True, 20)
+    exact, ahead = clock_of(home)
+    in_page(WATCHED)
+    report("the live video begins", moves(12))
+    time.sleep(1)
+    in_page("window.drawn.length = 0")
+    time.sleep(5)
+    drawn = in_page("window.drawn")
+    ages = sorted((at - ahead - made + 2 ** 19) % 2 ** 20 - 2 ** 19 for at, made in drawn)
+    gaps = [b[0] - a[0] for a, b in zip(drawn, drawn[1:])]
+    rate, late = len(drawn) / 5, ages[int(len(ages) * 0.95)]
+    detail = f"{rate:.1f} a second, half within {ages[len(ages) // 2]:.0f} ms, 95% within {late:.0f} ms, longest stop {max(gaps)} ms, clocks exact to {exact / 2:.0f} ms"
+    report("it is smooth and new", rate >= 12 and late < 700, detail)
+    Path(tempfile.gettempdir(), "outside-live.png").write_bytes(screen())
+    report("after the limit, the page asks whether anybody watches", bool(until(lambda: in_page(VISIBLE)["asks"], 12)))
+    Path(tempfile.gettempdir(), "outside-question.png").write_bytes(screen())
+    report("and the encoder ends", bool(videos(home, 0)))
+    in_page("document.querySelector('.live-question button').click()")
+    report("it goes on after the answer", moves())
+
+    in_page("[...document.querySelectorAll('.player-bar button')].find((each) => each.textContent === 'Play').click()")
+    report("a recording ends it", bool(videos(home, 0)))
+    in_page("[...document.querySelectorAll('.player-bar button')].find((each) => each.textContent === 'Live').click()")
+    report("and Live brings it back", moves())
+    shell("input keyevent HOME")
+    began = time.monotonic()
+    report("leaving the app ends it", bool(videos(home, 0)), f"after {time.monotonic() - began:.0f} s")
+    report("while the line is still there", len(home.do("state")["devices"]) == 1)
+    open_app()
+    report("it comes back with the app", moves(12))
+    in_page("location.hash = '#/cameras'")
+    report("leaving the page ends it", bool(videos(home, 0)))
+
+    # A web view that cannot unpack videos
+    in_page("""(() => {
+      delete window.VideoDecoder;
+      window.loaded = 0;
+      document.addEventListener("load", (event) => { if (event.target.closest?.(".live-view")) window.loaded++; }, true);
+      location.hash = "#/camera/hall";
+    })()""")
+    time.sleep(6)
+    loaded, seen = in_page("window.loaded"), in_page(VISIBLE)
+    report("without a decoder, single pictures are shown", loaded >= 5 and not seen["video"] and videos(home, 0), f"{loaded / 6:.1f} a second")
+    in_page("location.hash = '#/cameras'")
+
+
+def screen():
+    return subprocess.run([str(ADB), "-s", SERIAL, "exec-out", "screencap", "-p"], capture_output=True).stdout
+
+
 def pair(home):
     adb("install", "-r", "-g", APK)
     shell(f"pm clear {APP}")
@@ -267,6 +364,9 @@ def run(home):
         return
     if PART == "openings":
         return try_openings()
+    try_live(home)
+    if PART == "live":
+        return
 
     player = PLAYER.replace("ID", str(home.segment))
     first = in_page(player)
@@ -355,7 +455,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     try:
         run(home)
     except BaseException:
-        Path("outside-failed.png").write_bytes(subprocess.run([str(ADB), "-s", SERIAL, "exec-out", "screencap", "-p"], capture_output=True).stdout)
+        Path("outside-failed.png").write_bytes(screen())
         raise
     finally:
         shell(f"svc wifi {'enable' if had_wifi else 'disable'}")

@@ -20,7 +20,10 @@ sys.path[:0] = [str(ROOT / "server"), str(ROOT / "server" / "tests")]
 
 import uvicorn
 
+from fastapi.testclient import TestClient
+
 import app.main as main
+import live_viewer
 from pairing_helpers import current_code, log_in_with_code, query
 
 PASSWORD, TOKEN = "only-for-this-test-server", "only-for-this-test"
@@ -38,6 +41,7 @@ class Home:
         )
         self.start_web()
         self.client = log_in_with_code(self.app, self.database, "admin", PASSWORD)
+        self.camera = None
 
     def start_web(self):
         async def noted(scope, receive, send):
@@ -127,6 +131,21 @@ class Home:
         [(row,)] = query(self.database, "SELECT id FROM paired_devices")
         return {"status": self.client.delete(f"/me/paired-devices/{row}").status_code}
 
+    def film(self):
+        """The camera begins to send live pictures that show when they were made. It is online for two minutes."""
+        guard = TestClient(self.app, headers={"X-Guard-Token": TOKEN})
+        query(self.database, "INSERT OR IGNORE INTO devices (guard_id) VALUES ('hall')")
+        query(self.database, "UPDATE devices SET desired_preview_fps = ?", (live_viewer.RATE,))
+        guard.post("/guards/hall/heartbeat", json={"battery": 90, "queue_size": 0}).raise_for_status()
+        self.camera = self.camera or live_viewer.Camera(
+            lambda picture: guard.post("/guards/hall/snapshot", content=picture).raise_for_status().json()["preview_fps"],
+        )
+        return {}
+
+    def live(self):
+        """How many live videos are made at the moment, and the time at home."""
+        return {"videos": len(self.app.state.live_videos.open), "time": time.time() * 1000}
+
     def end_service(self):
         self.service.kill()
         return {}
@@ -170,6 +189,8 @@ class Home:
         return {}
 
     def end(self):
+        if self.camera is not None:
+            self.camera.stop()
         self.app.state.remote_access.stop()
         self.app.state.outside_connection.stop()
         if self.service is not None:

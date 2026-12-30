@@ -1,3 +1,17 @@
+## 2026-12-30, smooth live video from outside (this commit, after 1d4ffa3)
+
+Before: CI passed for 1d4ffa3, and Viewer 0.7.0 (`app-v0.7.0`) was released from it. The owner tried it from outside with the real introducer, the installed server and a real recording, and it worked.
+Done: step 4 of `docs/REMOTE_VIDEO_PLAN.md`. From outside, the server turns the live pictures into H.264 (`server/app/live.py`), and the page unpacks and draws them. The page keeps three short requests open that also say what has arrived, so the server leaves pictures out before compressing them when the phone is behind. Without a decoder, the page shows single pictures as before. Outside only, the live view stops after ten minutes with *Are you still watching?*, and it ends with the page, the app or a recording. At home nothing changes. **The app did not change:** Viewer 0.7.0 shows the video once the server is updated.
+Corrected: ffmpeg does not hold a picture back, as `experiments/webrtc-home/RESULT.md` said. An option dropped the first picture.
+Verified on the home server in a temporary folder, which is removed: the tests of the live video with the real ffmpeg, all 14 tests of the line with two real ends, and the load. With four recording cameras and three phones outside, the server needs 99% of one of four processor threads, the encoders 39% and the line service 14%. 78% are the pictures of the cameras alone, which cost the same at home. Recordings arrived as quickly as without viewers. On an imitated line with 0.4 Mbit/s, 7 pictures a second arrive, 95% of them within 1.3 s.
+Verified on an emulator (Android 17) with the real app, a throwaway home and the introducer's code on this computer, `outside.py` with `live`: 15 pictures a second, 95% within about 0.3 s, the question, and every way in which the video ends.
+Verified on this computer: the server tests of the changed parts, and the live view at home in a browser.
+Not verified before the push: the full server suite, which CI runs. Not verified at all: a real phone over mobile data, real cameras and their pictures, and the other checks of `outside.py` after this change.
+Pending, owner: *Update*. Then set **FPS** to 15 at home on the page of each camera, because a new camera sends only one picture every two seconds, and watch the live view with Wi-Fi off. *Set up Telegram*, Guard 0.1.11 on the phones, the phone tests of part F of step 4, and the old releases on GitHub are still open.
+Next step: the owner decides whether computers get video from outside too, step 5 of the plan.
+
+---
+
 ## 2026-12-30, a test that failed by chance (this commit, after 899024e)
 
 Before: CI passed for 899024e in five of six jobs. The server job failed in `test_a_repeated_or_changed_request_is_refused`, which came with step 2.

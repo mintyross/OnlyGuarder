@@ -2,7 +2,7 @@
 A phone outside, for test_line.py and separation/prove.py: the other end of line/service.py, with the same library. Every
 connection to its port on this computer becomes one stream through the line, so a test can use Python's own HTTPS.
 
-A poor line is played by a relay between the two ends that holds back and drops packets.
+A poor line is played by a relay between the two ends that holds back and drops packets, and can make them wait in line.
 """
 
 import asyncio
@@ -16,6 +16,8 @@ DATA, CLOSE, ALLOW, OFFER, ANSWER = range(5)
 HEAD = struct.Struct(">BII")
 PIECE = 16_000
 ALLOW_AGAIN = 100_000
+# As long as a mobile network lets packets wait before it drops them
+LONGEST_QUEUE_S = 1.0
 
 
 class Back(asyncio.DatagramProtocol):
@@ -26,11 +28,29 @@ class Back(asyncio.DatagramProtocol):
         self.relay.later(self.relay.front, data, self.relay.phone)
 
 
+class Road:
+    """What all connections of a phone share: one speed in bits per second for each direction, or None."""
+
+    def __init__(self, speed):
+        self.speed, self.free_at = speed, {}
+
+    def wait(self, is_down, size):
+        """Seconds until a packet has left, or None when too many wait already."""
+        if self.speed is None:
+            return 0
+        now = asyncio.get_running_loop().time()
+        begins = max(now, self.free_at.get(is_down, 0))
+        if begins - now > LONGEST_QUEUE_S:
+            return None
+        self.free_at[is_down] = begins + size * 8 / self.speed
+        return self.free_at[is_down] - now
+
+
 class Relay(asyncio.DatagramProtocol):
     """Passes packets between a phone and home, with a delay in seconds and a share of losses."""
 
-    def __init__(self, home, delay, loss):
-        self.home, self.delay, self.loss = home, delay, loss
+    def __init__(self, home, road, delay, loss):
+        self.home, self.road, self.delay, self.loss = home, road, delay, loss
         self.phone = self.front = self.back = None
         self.chance = random.Random(1)
         self.dropped = 0
@@ -46,17 +66,19 @@ class Relay(asyncio.DatagramProtocol):
         self.later(self.back, data, self.home)
 
     def later(self, way, data, target):
-        if self.chance.random() < self.loss:
+        wait = self.road.wait(way is self.front, len(data) + 28)
+        if wait is None or self.chance.random() < self.loss:
             self.dropped += 1
         elif target is not None:
-            asyncio.get_running_loop().call_later(self.delay, way.sendto, data, target)
+            asyncio.get_running_loop().call_later(wait + self.delay, way.sendto, data, target)
 
 
 class Phone:
-    """Has a loop in a thread of its own. poor is None or (delay, loss)."""
+    """Has a loop in a thread of its own. poor is None, (delay, loss) or (delay, loss, bits per second)."""
 
     def __init__(self, poor=None):
-        self.poor = poor
+        self.poor = poor and poor[:2]
+        self.road = Road(poor[2] if poor and len(poor) > 2 else None)
         self.links, self.channels, self.relays, self.streams, self.answers = [], [], [], {}, {}
         self.last = 0
         self.room = None
@@ -101,7 +123,7 @@ class Phone:
 
         if self.poor:
             found = re.search(r"a=candidate:\S+ \d udp \d+ (\d+\.[\d.]+) (\d+) typ host", answer)
-            relay = Relay((found[1], int(found[2])), *self.poor)
+            relay = Relay((found[1], int(found[2])), self.road, *self.poor)
             self.relays.append(relay)
             through = f"a=candidate:1 1 udp 2130706431 {found[1]} {await relay.open()} typ host\r\n"
             answer = re.sub(r"a=candidate:.*\r\n", "", answer) + through + "a=end-of-candidates\r\n"

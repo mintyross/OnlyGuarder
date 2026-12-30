@@ -113,7 +113,8 @@
 
   .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
   .live-frame { position: relative; width: 100%; max-width: 760px; aspect-ratio: 4 / 3; background: #000; border-radius: var(--radius); overflow: hidden; }
-  .live-frame img, .live-frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .live-frame :is(img, video, canvas, .live-view) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .live-question { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 14px; background: rgba(0, 0, 0, .75); color: #fff; text-align: center; }
   .player-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 960px; margin-top: 8px; }
   .player-bar .spacer { flex: 1; }
   .timeline-panel { max-width: 960px; margin-top: 10px; }
@@ -854,26 +855,175 @@ function snapshotUrl(guard, live = false) {
   return `/guards/${encodeURIComponent(guard)}/snapshot?t=${Date.now()}${live ? "&live=1" : ""}`;
 }
 
-// Shows the live picture of an open camera page at the chosen rate. Each picture is asked for when the
-// previous one has arrived, so a slow connection lowers the rate instead of piling up requests.
-// The server lets the phone send at the full rate only while these requests keep coming.
-function startLivePicture(img, guard, fpsOf) {
+// Shows single live pictures at the chosen rate. Each picture is asked for when the previous one has arrived, so a slow
+// connection lowers the rate instead of piling up requests. The server lets the phone send at the full rate only while
+// these requests keep coming. Returns how to stop it.
+function startLivePictures(img, guard, fpsOf) {
   let timer = null;
   let stopped = false;
   let askedAt = 0;
   const ask = () => {
     if (stopped) return;
-    if (document.hidden || img.hidden) { timer = setTimeout(ask, 500); return; }
     askedAt = performance.now();
     img.src = snapshotUrl(guard, true);
   };
   const next = (wait) => { if (!stopped) { clearTimeout(timer); timer = setTimeout(ask, wait); } };
-  // The page-wide refresh must not ask for this picture as well
-  delete img.dataset.guard;
   img.onload = () => next(Math.max(0, 1000 / fpsOf() - (performance.now() - askedAt)));
   img.onerror = () => next(1000);
   ask();
   return () => { stopped = true; clearTimeout(timer); };
+}
+
+// The app does six requests at once, and the page needs some of them for other things
+const LIVE_REQUESTS = 3;
+const LIVE_GAP_MS = 5000;
+
+// Shows the live video that the server makes for a phone outside. server/app/live.py describes the requests. Calls shown at
+// every picture, and cannot when only single pictures are left. Returns how to stop it.
+function startLiveVideo(canvas, guard, shown, cannot) {
+  const path = `/guards/${encodeURIComponent(guard)}/live`;
+  const context = canvas.getContext("2d");
+  let run = 0;   // counts the tries, so that a late answer of an older one changes nothing
+  let faults = 0;
+  let decoder = null;
+  let timer = null;
+  const close = () => {
+    run++;
+    clearTimeout(timer);
+    if (decoder && decoder.state !== "closed") decoder.close();
+    decoder = null;
+  };
+  const draw = (picture) => {
+    if (canvas.width !== picture.displayWidth || canvas.height !== picture.displayHeight) {
+      canvas.width = picture.displayWidth;
+      canvas.height = picture.displayHeight;
+    }
+    context.drawImage(picture, 0, 0);
+    picture.close();
+    faults = 0;
+    shown();
+  };
+  const begin = async () => {
+    close();
+    const mine = run;
+    const early = new Map();
+    let complete = 0;
+    let gapSince = null;
+    const fail = (error, isDecoder = false) => {
+      if (mine !== run) return;
+      close();
+      if (isDecoder) faults++;
+      if (faults > 1 || [403, 404, 503].includes(error.status)) cannot();
+      else timer = setTimeout(begin, 1000);
+    };
+    const show = ([number, kind, text]) => {
+      const data = Uint8Array.from(atob(text), (sign) => sign.charCodeAt(0));
+      try {
+        if (kind === 0) {
+          const codec = "avc1." + [...data.subarray(1, 4)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+          decoder.configure({ codec, description: data, optimizeForLatency: true });
+        } else {
+          decoder.decode(new EncodedVideoChunk({ type: kind === 1 ? "key" : "delta", timestamp: number, data }));
+        }
+      } catch (error) {
+        fail(error, true);
+      }
+    };
+    const ask = async (id) => {
+      try {
+        while (mine === run) {
+          const { parts } = await api("GET", `${path}?id=${id}&after=${complete}`);
+          for (const part of parts) early.set(part[0], part);
+          while (mine === run && early.has(complete + 1)) {
+            const part = early.get(++complete);
+            early.delete(complete);
+            show(part);
+          }
+          // The answer that filled the gap was lost with its connection, and the server does not send it twice
+          if (!early.size) gapSince = null;
+          else if (gapSince === null) gapSince = performance.now();
+          else if (performance.now() - gapSince > LIVE_GAP_MS) throw new Error("a part is missing");
+        }
+      } catch (error) {
+        fail(error);
+      }
+    };
+    try {
+      const { id } = await api("POST", path);
+      if (mine !== run) return;
+      decoder = new VideoDecoder({ output: draw, error: (error) => fail(error, true) });
+      for (let count = 0; count < LIVE_REQUESTS; count++) ask(id);
+    } catch (error) {
+      fail(error);
+    }
+  };
+  begin();
+  return close;
+}
+
+const WATCH_LIMIT_MS = 10 * 60 * 1000;
+
+// The live view of an open camera page. At home it shows single pictures. Outside it shows a video, and it asks after a while
+// whether anybody is still watching, which saves mobile data and the battery of the camera phone. It runs only while the page
+// can be seen. kept is what an older view of the same page returned from keep.
+function createLiveView(img, guard, fpsOf, kept) {
+  const node = el("div", "live-view");
+  const canvas = el("canvas");
+  canvas.hidden = true;
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", img.alt);
+  const question = el("div", "live-question");
+  question.append(el("div", "", "Are you still watching?"), button("Keep watching", "", () => ask(false)));
+  // The page-wide refresh must not ask for this picture as well
+  delete img.dataset.guard;
+  node.append(img, canvas, question);
+
+  let stop = null;
+  let limit = null;
+  let endsAt = 0;
+  let left = kept?.left ?? WATCH_LIMIT_MS;
+  let isAsking = kept?.isAsking ?? false;
+  let canVideo = isOutside && "VideoDecoder" in window;
+  const pictures = () => { stop = startLivePictures(img, guard, fpsOf); };
+  const begin = () => {
+    if (!canVideo) return pictures();
+    stop = startLiveVideo(canvas, guard, () => { canvas.hidden = false; }, () => {
+      canVideo = false;
+      canvas.hidden = true;
+      pictures();
+    });
+  };
+  const update = () => {
+    // Whoever looked at a recording and comes back is watching
+    if (node.hidden) isAsking = false;
+    const isWanted = !document.hidden && !node.hidden && !isAsking;
+    question.hidden = !isAsking;
+    if (isWanted && !stop) {
+      begin();
+      if (!isOutside) return;
+      endsAt = performance.now() + left;
+      limit = setTimeout(() => ask(true), left);
+      left = WATCH_LIMIT_MS;
+    } else if (!isWanted && stop) {
+      stop();
+      stop = null;
+      clearTimeout(limit);
+    }
+  };
+  const ask = (now) => { isAsking = now; update(); };
+  document.addEventListener("visibilitychange", update);
+  update();
+  return {
+    node,
+    update,
+    keep: () => ({ isAsking, left: stop && isOutside ? Math.max(0, endsAt - performance.now()) : WATCH_LIMIT_MS }),
+    destroy() {
+      document.removeEventListener("visibilitychange", update);
+      stop?.();
+      stop = null;
+      clearTimeout(limit);
+    },
+  };
 }
 
 function refreshSnapshots() {
@@ -1595,10 +1745,9 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   const page = el("div", "camera-page");
   const live = el("div", "cam-live");
   const frame = el("div", "live-frame");
-  const liveNode = cam.removed
+  const picture = cam.removed
     ? el("div", "empty", "This camera was removed. Recorded footage and events remain below.")
     : (isOnline(cam) ? snapshotNode(cam, `${nameOf(cam)} live`) : el("div", "empty", "This camera is offline."));
-  frame.append(liveNode);
 
   const playerBar = el("div", "player-bar");
   const liveBtn = button("Live", "secondary small", () => engine.goLive());
@@ -1608,7 +1757,9 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   const fpsSlider = el("input", "");
   fpsSlider.type = "range"; fpsSlider.min = "0.5"; fpsSlider.max = "15"; fpsSlider.step = "0.5";
   fpsSlider.value = String(cam.desired_preview_fps ?? 0.5);
-  const stopLivePicture = liveNode.tagName === "IMG" ? startLivePicture(liveNode, cam.guard_id, () => Number(fpsSlider.value)) : null;
+  const liveView = picture.tagName === "IMG" ? createLiveView(picture, cam.guard_id, () => Number(fpsSlider.value), kept?.live) : null;
+  const liveNode = liveView ? liveView.node : picture;
+  frame.append(liveNode);
   fpsSlider.setAttribute("aria-label", "Live preview frame rate");
   const fpsLabel = el("span", "muted", `${Number(fpsSlider.value).toFixed(1)} FPS target`);
   const fpsStatus = el("span", "muted", canControl() ? "The phone sends at this rate while the live view is open."
@@ -1835,6 +1986,8 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
     liveBtn.classList.toggle("on", engine.isLive());
     playBtn.textContent = engine.isPlaying() ? "Pause" : "Play";
     muteBtn.textContent = engine.isMuted() ? "Unmute" : "Mute";
+    // Not while a recording plays
+    liveView?.update();
   };
 
   const engine = createTimelinePlayer(guard, frame, liveNode, updatePlayhead, updateBarControls);
@@ -2015,6 +2168,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
     epoch: pendingSeek !== null ? pendingSeek : engine.currentTime(),
     playing: pendingSeek !== null ? pendingPlay : engine.isPlaying(),
     muted: engine.isMuted(),
+    live: liveView?.keep(),
   });
   cameraRefresh = () => {
     const now = camera(guard);
@@ -2027,7 +2181,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   };
   cameraCleanup = () => {
     document.removeEventListener("keydown", onKeyDown);
-    stopLivePicture?.();
+    liveView?.destroy();
     tlResize.disconnect();
     engine.destroy();
   };

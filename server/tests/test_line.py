@@ -10,6 +10,7 @@ import http.client
 import importlib.util
 import json
 import os
+import shutil
 import socket
 import sqlite3
 import ssl
@@ -21,10 +22,12 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 import pairing_helpers
-from app import keys, pairing, remote
+from app import keys, live, pairing, remote
 from app.main import create_app
+from live_viewer import RATE, Camera, Viewer, summary
 from pairing_helpers import NewDevice, current_code, log_in_with_code
 
 ADMIN = "correct-horse-battery"
@@ -346,6 +349,38 @@ def test_a_poor_line_only_makes_it_slower(home, outside):
     for relay in phone.phone.relays:
         relay.loss = 1
     assert wait_until(lambda: not home.access.lines, 60), "the line of a silent phone stayed open"
+
+
+@pytest.mark.parametrize("speed, least", [(None, 10), (400_000, 1.5)])
+def test_live_video_is_smooth_and_does_not_fall_behind(home, outside, speed, least):
+    """On a line that is slower than the video, pictures are left out, and those that are shown are still new."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is not installed")
+    home.query("INSERT OR IGNORE INTO devices (guard_id) VALUES ('guard-1')")
+    home.query("UPDATE devices SET desired_preview_fps = ?", (RATE,))
+    cameras = TestClient(home.app)
+    camera = Camera(lambda picture: cameras.post(
+        "/guards/guard-1/snapshot", content=picture, headers={"X-Guard-Token": "token-1"},
+    ).raise_for_status().json()["preview_fps"])
+    try:
+        home.turn_on()
+        phone = outside(poor=(0.04, 0.003, speed) if speed else None)
+        phone.log_in()
+        viewer = Viewer(phone.port, phone.context, phone.cookies, "guard-1")
+        began = time.monotonic()
+        shown = [each for each in viewer.watch(9) if each[0] > began + 3]
+        found = summary(shown, 6)
+        print(found)
+        assert found["a_second"] >= least, found
+        # A busy test computer adds some of this
+        assert found["95%_s"] < 2.5, found
+        [video] = home.app.state.live_videos.open.values()
+        encoder = video.encoder
+        # The page closes, and nothing says so
+        assert wait_until(lambda: not home.app.state.live_videos.open, live.END_AFTER_S + 3)
+        assert encoder.poll() is not None
+    finally:
+        camera.stop()
 
 
 def test_several_videos_at_once_and_one_that_is_left(home, outside):

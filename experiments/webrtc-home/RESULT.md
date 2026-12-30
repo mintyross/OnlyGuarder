@@ -62,7 +62,7 @@ Tried later on the same day, because the encryption of a video track ends in the
 | 120 ms, 0.4 Mbit/s, 0.5% loss | 4 | 202 of 449 | 0.40 s | 1.16 s | 12 |
 | the same | 1 | 250 of 449 | 0.42 s | 0.93 s | 7 |
 
-The video needed 0.48 Mbit/s, and ffmpeg about 30% of one processor thread. ffmpeg gives out each picture only when it gets the next one, which is 0.07 s of the delay. A picture is left out before the compression while the viewer is behind, so nothing has to be thrown away later. This is good enough, and the video track is not needed.
+The video needed 0.48 Mbit/s, and ffmpeg about 30% of one processor thread. **Corrected later:** ffmpeg does not hold a picture back, as an earlier version said. The option `-fflags nobuffer` dropped the first picture, so each delay was counted from the picture before. The real delays are about 0.07 s shorter than in the table. A picture is left out before the compression while the viewer is behind, so nothing has to be thrown away later. This is good enough, and the video track is not needed.
 
 Not measured: the time until the phone has unpacked and drawn a picture, and real pictures of a camera.
 

@@ -27,12 +27,12 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, Response as RawResponse
+from fastapi.responses import FileResponse, JSONResponse, Response as RawResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 
-from app import alerts, cloud_limits, guide, introducer_build, introducer_setup, keys, offline_alarm, outside, pairing, remote, telegram
+from app import alerts, cloud_limits, guide, introducer_build, introducer_setup, keys, live, offline_alarm, outside, pairing, remote, telegram
 from app.telegram import send_telegram
 
 log = logging.getLogger("onlyguarder")
@@ -1704,6 +1704,14 @@ def create_app(
         warn=lambda message: record_notification("outside", "", None, "Video from outside", message, push=True),
     )
     app.state.remote_access = remote_access
+
+    def live_encoder() -> Optional[list[str]]:
+        ffmpeg = shutil.which("ffmpeg")
+        return None if ffmpeg is None else [*low_priority(), *live.encoder_command(ffmpeg)]
+
+    live_videos = live.LiveVideos(live_encoder)
+    app.state.live_videos = live_videos
+    remote_access.line_closed = live_videos.end_of
     paired_devices = pairing.PairedDevices(connect, outside_connection.send, on_change=remote_access.devices_changed)
     phone_alerts = alerts.Alerts(
         connect,
@@ -3459,8 +3467,12 @@ def create_app(
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / f"{guard_id}.jpg"
         partial = target.with_name(target.name + ".part")
-        stamped.save(partial, "JPEG", quality=SNAPSHOT_QUALITY)
+        picture = io.BytesIO()
+        stamped.save(picture, "JPEG", quality=SNAPSHOT_QUALITY)
+        partial.write_bytes(picture.getvalue())
         partial.replace(target)  # rename is atomic, so a half-written image is never served
+        for video in live_videos.of_camera(guard_id):
+            video.show(stamped.size, picture.getvalue())
         watched = time.monotonic() - live_watched.get(guard_id, -math.inf) <= LIVE_WATCH_S
         return {"ok": True, "preview_fps": wanted_fps if watched else min(wanted_fps, IDLE_PREVIEW_FPS)}
 
@@ -3897,6 +3909,33 @@ def create_app(
         if not target.exists():
             raise HTTPException(status_code=404, detail="no snapshot yet")
         return FileResponse(target, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    # live.py describes both requests
+    @app.post("/guards/{guard_id}/live")
+    def begin_live_video(guard_id: str, request: Request, user: dict = Depends(require_session)):
+        require_camera_access(user, guard_id)
+        line = remote.line_of(request)
+        if line is None:
+            raise HTTPException(status_code=403, detail="At home, the live view uses single pictures.")
+        video = live_videos.begin(line, guard_id)
+        if video is None:
+            raise HTTPException(status_code=503, detail="The home server has no ffmpeg.")
+        live_watched[guard_id] = time.monotonic()
+        return {"id": video.id}
+
+    @app.get("/guards/{guard_id}/live")
+    def next_of_live_video(
+        guard_id: str, request: Request, id: str, after: int = Query(ge=0), user: dict = Depends(require_session),
+    ):
+        # Checked every time, so that a login or a right that ends also ends the video
+        require_camera_access(user, guard_id)
+        video = live_videos.find(remote.line_of(request), guard_id, id)
+        live_watched[guard_id] = time.monotonic()
+        parts = None if video is None else video.take(after)
+        if parts is None:
+            raise HTTPException(status_code=410, detail="This live video has ended.")
+        content = {"parts": [[number, kind, base64.b64encode(data).decode()] for number, kind, data in parts]}
+        return JSONResponse(content, headers={"Cache-Control": "no-store"})
 
     @app.get("/guards/{guard_id}/timeline")
     def get_timeline(

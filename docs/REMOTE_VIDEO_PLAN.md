@@ -1,6 +1,6 @@
 # Plan for video from anywhere
 
-Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. The trial of step 1 **was run on 2026-12-30 on the Poco over mobile data and met every goal,** see `experiments/phone-trial/README.md`. On the same day the owner accepted all five recommendations in section 9. **Steps 2 and 3, the home server and the recordings in the app, are built.** Step 4, smooth live video, is next.
+Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. The trial of step 1 **was run on 2026-12-30 on the Poco over mobile data and met every goal,** see `experiments/phone-trial/README.md`. On the same day the owner accepted all five recommendations in section 9. **Steps 2 to 4, the home server, the recordings in the app and smooth live video, are built.** Step 5, the paired computer, waits for the owner's decision (section 9, the fourth).
 
 Changed: the switch has a confirmation and alerts (section 4). HTTPS runs through the line service to the server (section 5), and live video uses it too (section 3). No second app appears on the phone (section 6).
 
@@ -76,7 +76,7 @@ The app already answers every request of the viewer page itself. Today `HomeServ
 
 **An earlier version of this plan used a *video track*,** the method of video calls. Its encryption ends in the line service, which could then have seen the live picture. It is dropped.
 
-**The price was measured, and it is small.** `experiments/webrtc-home/live.py` runs the whole way over imitated lines, with 15 pictures a second:
+**The price was measured before it was built, and it is small.** `experiments/webrtc-home/live.py` runs the whole way over imitated lines, with 15 pictures a second. The numbers of what was built are in section 8.
 
 | Line | Pictures shown | Usual delay | 95% within | Stops over half a second in 30 s |
 | --- | --- | --- | --- | --- |
@@ -91,7 +91,7 @@ The app already answers every request of the viewer page itself. Today `HomeServ
 
 **The Guards do not change for this.** The price is that the live view has no sound and stays at 640 by 480. Real camera video with sound needs a second recording stream on the camera phone. Whether an old phone such as the Galaxy J5 can do this next to its recording is unknown, so it would be a part of its own.
 
-**The live view ends by itself** after ten minutes with the question *Are you still watching?*, but only outside your home. It also ends when you leave the page or the app. This saves mobile data and the battery of the camera phone.
+**The live view ends by itself** after ten minutes with the question *Are you still watching?*, but only outside your home. It also ends when you leave the page or the app, or watch a recording. This saves mobile data and the battery of the camera phone.
 
 ## 4. Who gets in, and what is allowed
 
@@ -249,11 +249,32 @@ The second way in `HomeServer.kt`, the login from outside, the messages of secti
 
 **For step 4:** `Outside.kt` opens the line, `LinePage.kt` and `assets/line.js` hold its connections, `Tunnel.kt` orders the pieces, and `HomeHttps.kt` speaks HTTPS through them. The live view still loads single pictures. The question *Are you still watching?* belongs to step 4.
 
-### Step 4: smooth live video
+### Step 4: smooth live video (done)
 
 The server compresses the pictures, and the page shows them, with single pictures as the way back.
 
 **Tests.** Only cameras that the account may see. It ends when the page closes. The load on the home server with three viewers while all cameras record, measured there. The picture on a slow, imitated line.
+
+**Built differently from the plan.** The page does not read one endless answer. It keeps three short requests open, each of which waits for new pictures and says what has arrived. So the server knows what the phone has, although the line service can hold back up to 1 MB. This needs no change in the app: Viewer 0.7.0 shows the video as soon as the server is updated. The pictures travel as text, which adds a third to their size, because the app hands only text to the page. `server/app/live.py` describes the requests.
+
+**Measured on the home server** with `server/tests/measure_live.py`, played cameras with 15 pictures a second and generated pictures of a room. The delay runs from the finished picture at the camera to the unpacked one at the viewer.
+
+| Line | Pictures a second | Usual delay | 95% within | Stops over half a second in 25 s |
+| --- | --- | --- | --- | --- |
+| None imitated, inside one computer | 15.2 | 0.03 s | 0.04 s | none |
+| 20 Mbit/s, 0.5% loss | 14.1 | 0.13 s | 0.20 s | 3 |
+| 1 Mbit/s, 0.5% loss, far away | 13.9 | 0.37 s | 0.70 s | 3 |
+| 0.4 Mbit/s, 0.5% loss, far away | 7.1 | 0.85 s | 1.32 s | 15 |
+
+The stops on the first two mobile lines come from lost requests of the played phone, which waits a second before it repeats one. Loss only on the way to the phone caused none.
+
+| Four cameras record at home, and | Server | Line service | Encoders |
+| --- | --- | --- | --- |
+| nobody watches | 8% | 0% | 0% |
+| three of them send 15 pictures a second, as for a viewer at home | 78% | 0% | 0% |
+| three phones watch these three from outside | 99% | 14% | 39% |
+
+The numbers are percent of one of the four processor threads. Recordings and pictures arrived as quickly as without viewers. Most of the load is the time and the name that the server writes into every picture, which is the same at home. One video needs about 0.6 Mbit/s.
 
 ### Step 5: the paired computer
 
@@ -293,10 +314,10 @@ Only one column is added: the paired device of a session. The older version acce
 
 ## 11. Not known yet
 
-How many mobile networks allow a direct connection. One does, with one phone. The size of real live pictures, and the load of several live videos on the home server. Step 4 answers these. The live video of section 3 was measured with generated pictures only.
+How many mobile networks allow a direct connection. One does, with one phone. The size of real live pictures: all measurements used generated ones.
 
 This plan does not include the relay, sound in the live view, a smaller copy of recordings, iPhones, Guard token encryption, or a PIN or fingerprint lock.
 
 ## Summary
 
-You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. Recordings are built, so the next step is smooth live video.
+You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. Recordings and smooth live video are built. Whether computers follow is open.

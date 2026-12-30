@@ -418,7 +418,9 @@ You need a paired phone (part 5.2), a second factor for its account, and version
 > [!NOTE]
 > Some networks do not allow a direct connection. The app then says so. Try another Wi-Fi or mobile data.
 
-Everything you watch uses your mobile data, about 20 MB for each minute of video in 720p. All admins hear about every new login from outside that needed a code, and when somebody turns this on or off. It can be turned on only at home.
+**The live view is a smooth video**, as smooth as the preview rate of the camera allows. The rate can be changed only at home: open the camera's page and move the slider **FPS**, up to 15. Without that, a new camera sends only one picture every two seconds. After ten minutes the app asks *Are you still watching?* and stops until you answer. This saves mobile data and the battery of the camera phone.
+
+Everything you watch uses your mobile data, about 20 MB for each minute of video in 720p, and about 5 MB for each minute of live video. All admins hear about every new login from outside that needed a code, and when somebody turns this on or off. It can be turned on only at home.
 
 ## 🔁 Updating later
 

@@ -103,6 +103,8 @@ ALLOWED = {
     ("GET", "/stats"),
     ("GET", "/incidents"),
     ("GET", "/guards/{guard_id}/snapshot"),
+    ("POST", "/guards/{guard_id}/live"),
+    ("GET", "/guards/{guard_id}/live"),
     ("GET", "/guards/{guard_id}/timeline"),
     ("GET", "/guards/{guard_id}/segments"),
     ("GET", "/guards/{guard_id}/segments/{segment_id}/video"),
@@ -211,7 +213,7 @@ class RemoteAccess:
     """
     open_db opens the database and commits at its end, and send gives a message to the introducer. start_service starts
     the line service, and problem says why it cannot be started, or returns None. folder is where both programs meet.
-    warn stores an alert for all admins. app is set when the server is complete.
+    warn stores an alert for all admins. app is set when the server is complete, and line_closed gets every line that ends.
     """
 
     def __init__(
@@ -232,6 +234,7 @@ class RemoteAccess:
         self.folder = folder
         self.warn = warn
         self.app = None
+        self.line_closed: Callable[[Line], None] = lambda line: None
         # Changes of the switch happen one after the other
         self.switch_lock = threading.Lock()
         self.thread: Optional[threading.Thread] = None
@@ -536,6 +539,7 @@ class RemoteAccess:
             waiting.set_result(None)
         for stream in list(line.streams):
             stream.abort()
+        self.line_closed(line)
         self.tell_service(type="close", line=line.number)
 
     def still_belongs(self, device: Device) -> bool:
