@@ -1,3 +1,12 @@
+## 2026-12-30, a test that failed by chance (this commit, after 899024e)
+
+Before: CI passed for 899024e in five of six jobs. The server job failed in `test_a_repeated_or_changed_request_is_refused`, which came with step 2.
+Done: the test sent several requests with the time of the moment, and two of them fell into the same millisecond. The server refuses the second one, as it should. Now each request of the test is newer than the one before. The server did not change.
+Verified on this computer: with a stopped clock, the old test fails in the same way as in CI and the new one passes. All 126 tests of `test_remote.py` pass.
+Pending, owner, and next step: as in the entry below.
+
+---
+
 ## 2026-12-30, recordings from anywhere in the Viewer app (this commit, after b4117ac)
 
 Before: CI passed for b4117ac in all six jobs.

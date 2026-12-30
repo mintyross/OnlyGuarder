@@ -447,8 +447,9 @@ def test_a_repeated_or_changed_request_is_refused(app, admin, introducer, outsid
     # No answer at all for what the phone has not signed
     assert ask(app, introducer, outside, signer=other.device) is None
     assert ask(app, introducer, outside, name="ask") is None
-    for changes in ({"time": "now"}, {"time": True}, {"offer": None}, {"offer": ""}, {"offer": "x" * 8001}):
-        assert ask(app, introducer, outside, **{"time": int(time.time() * 1000) + 5000, **changes}) is None
+    # Each is newer than the one before, also when two of them are made in the same millisecond
+    for later, changes in enumerate(({"time": "now"}, {"time": True}, {"offer": None}, {"offer": ""}, {"offer": "x" * 8001})):
+        assert ask(app, introducer, outside, **{"time": int(time.time() * 1000) + 5000 + later, **changes}) is None
 
 
 @pytest.mark.parametrize("data", [
