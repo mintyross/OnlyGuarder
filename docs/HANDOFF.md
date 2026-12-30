@@ -1,3 +1,18 @@
+## 2026-12-30, live video from outside, measured on a real phone (this commit, after 8f82b58)
+
+Before: CI passed for 8f82b58, and Guard 0.1.12 (`v0.1.12`) was released from it with its APK. The owner updated the server, and camera `test-1`, a Guard in an emulator, was watched on the Poco (Android 13) over mobile data.
+Found, stalls: at first only about 2 pictures a minute came. The home router lost much of the incoming UDP while its 5 GHz Wi-Fi was on. TCP was not affected. After an update of the router's firmware, nine minutes with 5 GHz on were almost without loss at the home server.
+Found, 0.5 pictures a second: the Guard in the emulator was older than 0.1.10 and did not know the rate that the server asks for. After its update the live view worked.
+Found, about 5 pictures a second instead of 15: the emulator's own virtual network loses packets, and Android sends each one again only after about 0.2 s. The Guard sends one picture at a time, so each loss costs about three pictures. In 25 s there were 38 such pauses and 39 repeated packets. As many pictures were shown as arrived at home: 8.0 of 7.9, 9.7 of 9.9 and 9.0 of 9.1 a second.
+Verified on the Poco over mobile data, with the test build, a throwaway home on the home server's computer and a steady camera, two runs of 20 s: 15 pictures a second arrived, were compressed, sent and drawn. The server never counted the phone as behind. Half of the pictures were at most 70 ms old, 95% at most 250 ms. The test build and the test folder are removed.
+Not verified: a real camera phone on the home Wi-Fi, where weak reception could cause the same pauses. The first low rates themselves could not be measured again.
+Fixed: when the still picture and the video had different shapes, the still picture stayed visible behind the video. `createLiveView` in `viewer/index.html` now shows only one of them.
+Verified in a browser on this computer, with the styles and the live view of the page and an imitated server: an upright video shows alone, and the still picture comes back when only single pictures are left. Not verified: the same on a phone.
+Pending, owner: *Update* for the repair of the live view. Guard 0.1.12 and **FPS** 15 on the camera phones, and remove `test-1` and its footage. *Set up Telegram*, the phone tests of part F of step 4, the old releases on GitHub and the decision about step 5 of `docs/REMOTE_VIDEO_PLAN.md` are still open.
+Next step: once a camera phone has Guard 0.1.12 and FPS 15, measure its rate for a minute.
+
+---
+
 ## 2026-12-30, the Guard's pairing form keeps what is typed (this commit, after e41b569)
 
 Before: CI passed for e41b569, and the owner updated the server.

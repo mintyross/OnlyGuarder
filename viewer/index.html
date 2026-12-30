@@ -987,9 +987,11 @@ function createLiveView(img, guard, fpsOf, kept) {
   const pictures = () => { stop = startLivePictures(img, guard, fpsOf); };
   const begin = () => {
     if (!canVideo) return pictures();
-    stop = startLiveVideo(canvas, guard, () => { canvas.hidden = false; }, () => {
+    // Both can have different shapes, so only one of them is visible
+    const showVideo = (isVideo) => { canvas.hidden = !isVideo; img.hidden = isVideo; };
+    stop = startLiveVideo(canvas, guard, () => showVideo(true), () => {
       canVideo = false;
-      canvas.hidden = true;
+      showVideo(false);
       pictures();
     });
   };
