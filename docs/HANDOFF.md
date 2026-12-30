@@ -1,3 +1,15 @@
+## 2026-12-30, the experiment for video from anywhere (this commit, after 3b8291b)
+
+Before: CI passed for 3b8291b in all six jobs. Only `app-v0.6.0`, `app-v0.5.0`, `v0.1.10` and `v0.1.9` are left on GitHub.
+Done: `experiments/webrtc-home` compares three WebRTC libraries on the home server, in a temporary folder that is removed again. The installed server was not touched. The numbers are in `RESULT.md` there.
+Found: the way matters more than the library. One data channel falls to 1 to 3 Mbit/s with packet loss, with every library. Four side by side carry almost four times as much. A video track shows 720p over one connection almost without a freeze.
+Recommended, not decided: aiortc, with four connections for recordings and a video track for live video.
+Not verified: a real mobile network with the home server as the sender, a real phone, H.264 and sound in a video track, several viewers at once.
+Pending, owner: *Update*, the new Viewer app, then *Set up Telegram*. The phone tests of part F of step 4. The old releases on GitHub.
+Next step: a plan for video from anywhere, for the owner to approve before code changes.
+
+---
+
 ## 2026-12-30, Viewer 0.6.0 is published, and two leftovers are gone (this commit, after 2c799d0)
 
 Done, release: CI passed for 2c799d0 in all six jobs. `app-v0.6.0` is published from it, and its APK has the same signature as 0.5.0. `v0.1.10` is still the latest release.
