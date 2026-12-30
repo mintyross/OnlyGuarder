@@ -1191,7 +1191,7 @@ class MainActivity : ComponentActivity() {
     private fun updateStatus() {
         if (!composeReady) return
         // The owner removed this phone while the live screen was open, so the pairing screen takes over
-        if (!GuardConfig.load(this).isComplete) {
+        if (activeScreen == SCREEN_LIVE && !GuardConfig.load(this).isComplete) {
             showSetup()
             return
         }

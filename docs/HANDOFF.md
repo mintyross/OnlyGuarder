@@ -1,3 +1,16 @@
+## 2026-12-30, the Guard's pairing form keeps what is typed (this commit, after e41b569)
+
+Before: CI passed for e41b569, and the owner updated the server.
+Found: while a phone was not paired, the Guard opened its pairing form again every second, which emptied the boxes and removed the messages. A new or removed phone could hardly be paired. The fault came with the new screens in 12e9e98 and is in Guard 0.1.10 and 0.1.11. Paired phones were not affected.
+Done: only the live screen now gives way to the pairing form when the phone is no longer paired, as before 12e9e98.
+Verified on an emulator (Android 17) with this change: address, name and code stay, and the message about a server that cannot be reached stays too.
+Not verified before the push: a complete pairing with a real code, and a phone that is removed while its live screen is open. No test of the repository covers this form.
+In progress: the first try of the live video with a real phone over mobile data. The Guard in an emulator plays the camera `test-1` with the webcam of the owner's computer.
+Pending, owner: Guard 0.1.12 on the phones, in place of 0.1.11, and remove `test-1` after the try. The rest is as in the entry below.
+Next step: tag `v0.1.12` once CI has passed, and check the release.
+
+---
+
 ## 2026-12-30, smooth live video from outside (this commit, after 1d4ffa3)
 
 Before: CI passed for 1d4ffa3, and Viewer 0.7.0 (`app-v0.7.0`) was released from it. The owner tried it from outside with the real introducer, the installed server and a real recording, and it worked.
