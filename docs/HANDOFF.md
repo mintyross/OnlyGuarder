@@ -1,3 +1,14 @@
+## 2026-12-30, handoff after the measurements of the live video (3d5ed94)
+
+Done: the cause of the low picture rate from outside was found, and the live view shows only the still picture or the video, never both. The entry below has the numbers. 3d5ed94 is pushed to main.
+Verified: the repair in a browser with an imitated server, and the syntax of the page's script.
+Not verified: CI for 3d5ed94. At 23:33 all six jobs still waited for a machine, because GitHub reported delayed starts of Actions. No job had begun, so nothing failed. The repair was not tried on a phone, and the rate of a real camera phone was not measured.
+Pending, owner: *Update*, but only once CI has passed for 3d5ed94. The rest is as in the entry below. The items were not compared with the Roadmap in Notion.
+Next step: check CI for 3d5ed94. If GitHub dropped the run, start it again. After *Update*, look at the live view of an upright camera on the phone with Wi-Fi off, and measure a camera phone with Guard 0.1.12 and FPS 15 for a minute.
+Open question: whether computers get video from outside too, step 5 of `docs/REMOTE_VIDEO_PLAN.md`.
+
+---
+
 ## 2026-12-30, live video from outside, measured on a real phone (this commit, after 8f82b58)
 
 Before: CI passed for 8f82b58, and Guard 0.1.12 (`v0.1.12`) was released from it with its APK. The owner updated the server, and camera `test-1`, a Guard in an emulator, was watched on the Poco (Android 13) over mobile data.
