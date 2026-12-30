@@ -1,6 +1,6 @@
 # Plan for video from anywhere
 
-Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. The trial of step 1 **was run on 2026-12-30 on the Poco over mobile data and met every goal,** see `experiments/phone-trial/README.md`. On the same day the owner accepted all five recommendations in section 9. **Steps 2 to 4, the home server, the recordings in the app and smooth live video, are built.** Step 5, the paired computer, waits for the owner's decision (section 9, the fourth).
+Status: written on 2026-12-30 against commit `b1f0970`, and changed on the same day after the owner's questions. The trial of step 1 **was run on 2026-12-30 on the Poco over mobile data and met every goal,** see `experiments/phone-trial/README.md`. On the same day the owner accepted all five recommendations in section 9. **Steps 2 to 4, the home server, the recordings in the app and smooth live video, are built.** Step 5 comes later, as a program for the computer and not as a page (section 9, the fourth).
 
 Changed: the switch has a confirmation and alerts (section 4). HTTPS runs through the line service to the server (section 5), and live video uses it too (section 3). No second app appears on the phone (section 6).
 
@@ -20,7 +20,7 @@ The work has five steps. The first is a short trial with your phone on mobile da
 | 2 | A home server that is ready, with no visible change |
 | 3 | **All screens and recordings from anywhere**, with a slow live picture |
 | 4 | A smooth live picture from anywhere, protected like the recordings |
-| 5 | The same on a paired computer |
+| 5, later | The same in a program on your own computer |
 
 ## 1. How a connection starts
 
@@ -276,11 +276,13 @@ The stops on the first two mobile lines come from lost requests of the played ph
 
 The numbers are percent of one of the four processor threads. Recordings and pictures arrived as quickly as without viewers. Most of the load is the time and the name that the server writes into every picture, which is the same at home. One video needs about 0.6 Mbit/s.
 
-### Step 5: the paired computer
+### Step 5: a program for the computer (later)
 
-The page at Cloudflare gets the viewer from home, checks its signature and shows it. A *service worker*, a small program in the browser, answers pictures and videos. The early experiment already played a recording this way. The introducer needs an update for this, with the button that exists.
+**Decided by the owner on 2026-12-30: a program that is installed on the computer, and not the page at Cloudflare.** Like the Viewer app, it brings its own code and checks the server's key from the pairing. It shall show live pictures on several monitors and have strong tools for watching and searching. Which tools and which technology is open, and it gets a plan of its own before anything is built. A computer must be paired at home in any case, so the main advantage of a page, that it opens on any computer, would not count here.
 
-**This step protects less than the app.** The page comes from Cloudflare. Whoever controls that account could deliver a changed page that reads a login typed into it. The app brings its own program and does not have this weakness. A page in a browser also cannot check the server's key as the app does, so the HTTPS of section 5 needs another solution there. It is planned before this step is built.
+**The page, which was not chosen,** would work like this. The page at Cloudflare gets the viewer from home, checks its signature and shows it. A *service worker*, a small program in the browser, answers pictures and videos. The early experiment already played a recording this way. The introducer needs an update for this, with the button that exists.
+
+**It would protect less than the app.** The page comes from Cloudflare. Whoever controls that account could deliver a changed page that reads a login typed into it. The app brings its own program and does not have this weakness. A page in a browser also cannot check the server's key as the app does, so the HTTPS of section 5 would need another solution there.
 
 ### The database and updates
 
@@ -296,7 +298,7 @@ Only one column is added: the paired device of a session. The older version acce
 
 **Third: is a live view without sound enough at first?** Recommended: yes. It needs no change on the camera phones. Sound and a sharper picture would get a plan of their own, starting with a test on the J5.
 
-**Fourth: should computers get it too?** Recommended: decide after step 4. The phone covers most cases, and the page for computers is the weakest point of the system.
+**Fourth: should computers get it too?** Recommended: decide after step 4. The phone covers most cases, and the page for computers is the weakest point of the system. Decided after step 4: yes, but later and as a program, see step 5 in section 8.
 
 **Fifth: is it off until an admin turns it on?** Recommended: yes, because it opens a new way into your home.
 
@@ -320,4 +322,4 @@ This plan does not include the relay, sound in the live view, a smaller copy of 
 
 ## Summary
 
-You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and computers only if you want them. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. Recordings and smooth live video are built. Whether computers follow is open.
+You open the app anywhere, log in, and see what you see at home. Recordings come first, smooth live video second, and a program for the computer later. Nothing that deletes or switches off works from outside. Only your phone and your server can read what travels between them. Recordings and smooth live video are built. The program for the computer gets a plan of its own.
