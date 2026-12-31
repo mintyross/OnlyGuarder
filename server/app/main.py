@@ -1133,7 +1133,7 @@ def create_app(
                 status_code=403,
                 detail="Log in again to change anything."
                 if user["second_factor"]
-                else "Set up your second factor in Settings, My security. Until then you can watch, but not change anything.",
+                else "Set up your second factor in Settings, Security. Until then you can watch, but not change anything.",
             )
         return user
 
@@ -1625,7 +1625,7 @@ def create_app(
             record_notification(
                 "alerts", "", None, "Alerts have no second way",
                 "OnlyGuarder no longer uses ntfy, and Telegram is not set up. An alert that no phone confirms is only shown "
-                "in the viewer. Open Settings, Storage and alerts, and press Set up Telegram.",
+                "in the viewer. Open Settings, Alerts, and press Set up Telegram.",
                 push=True,
             )
 
@@ -2209,7 +2209,7 @@ def create_app(
                 status_code=409,
                 detail="Set up your second factor first. Every paired device needs it."
                 if user_id == admin["id"]
-                else "This account has no second factor yet, and every paired device needs it. Its owner sets it up in Settings, My security.",
+                else "This account has no second factor yet, and every paired device needs it. Its owner sets it up in Settings, Security.",
             )
         own_public_key()
         with connect() as db:
@@ -2990,7 +2990,7 @@ def create_app(
     def reset_second_factor(user_id: int, admin: dict = Depends(require_admin)):
         """For someone who lost their phone and recovery codes. Their password stays the same."""
         if user_id == admin["id"]:
-            raise HTTPException(status_code=409, detail="Replace your own second factor in Settings, My security.")
+            raise HTTPException(status_code=409, detail="Replace your own second factor in Settings, Security.")
         with connect() as db:
             if db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
                 raise HTTPException(status_code=404, detail="unknown user")
@@ -3004,7 +3004,7 @@ def create_app(
     def end_logins(user_id: int, admin: dict = Depends(require_admin)):
         """Signs an account out everywhere. Its password and paired devices stay."""
         if user_id == admin["id"]:
-            raise HTTPException(status_code=409, detail="Remove your own devices in Settings, My security.")
+            raise HTTPException(status_code=409, detail="Remove your own devices in Settings, Security.")
         with connect() as db:
             if db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
                 raise HTTPException(status_code=404, detail="unknown user")

@@ -353,7 +353,7 @@ class IntroducerSetup:
                 return
             db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (TOLD_SETTING, self.build))
         way = (
-            "Open Settings, Outside connection, and press Update introducer. It asks for one approval at Cloudflare."
+            "Open Settings, Remote access, and press Update introducer. It asks for one approval at Cloudflare."
             if self.can_start() else "Run its setup again from a computer."
         )
         self.warn("The introducer needs an update", f"It does not match this server any more. {way} Until then, the old one keeps working.")

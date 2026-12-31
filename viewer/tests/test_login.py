@@ -26,7 +26,7 @@ def test_the_first_admin_is_created_on_the_setup_page(visit, empty_home):
     expect(page.get_by_role("status")).to_have_text("The two passwords do not match.")
     page.get_by_label("Repeat password").fill(ADMIN_PASSWORD)
     page.get_by_role("button", name="Create admin account").click()
-    expect(page.locator(".settings-heading h2")).to_have_text("My security")
+    expect(page.get_by_role("region", name="Security")).to_be_visible()
     guest.open("admin")
     expect(page.get_by_role("link", name="Open the viewer")).to_be_visible()
 
@@ -121,4 +121,4 @@ def test_a_session_is_extended_shortly_before_its_end(admin):
     expect(prompt).to_be_visible()
     prompt.get_by_role("button", name="Extend").click()
     expect(prompt).to_be_hidden()
-    expect(page.locator("#status")).to_have_text("Session extended.")
+    expect(page.locator(".toast")).to_have_text("Session extended.")

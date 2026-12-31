@@ -112,7 +112,7 @@ The code is the last word on the line.
 4. Choose a password of at least 8 characters and type it twice.
 5. Tap **Create admin account**.
 
-The viewer then opens, already logged in, at **Settings**, **My security**. From now on, everything is done in the viewer at `http://192.168.1.50:8000/`.
+The viewer then opens, already logged in, at **Settings**, **Security**. From now on, everything is done in the viewer at `http://192.168.1.50:8000/`.
 
 > [!NOTE]
 > The admin password is the key to everything in the system. Write it down somewhere safe.
@@ -122,7 +122,7 @@ The viewer then opens, already logged in, at **Settings**, **My security**. From
 Admins also need a 6-digit code from an authenticator app. Any standard app works, and it needs no internet. **Until this is done, an admin can watch but not change anything**, so you cannot pair a phone yet.
 
 1. Install an authenticator app on your own phone.
-2. In the viewer, open **Settings**, then **My security**, and tap **Set up**.
+2. In the viewer, open **Settings**, then **Security**, tap **Second factor**, and then **Set up**.
 3. Type your password.
 4. Scan the picture with the app. If the viewer is open on the same phone, tap **Open the authenticator app on this phone** instead.
 5. Type the code the app shows and tap **Switch on**.
@@ -133,9 +133,9 @@ Admins also need a 6-digit code from an authenticator app. Any standard app work
 
 From now on, the code is asked for on each new device, and then every 30 days. Viewers can do the same setup if they wish.
 
-From here on, **Settings**, **Setup guide** shows what is done and what comes next, up to the tested offline alarm. It looks again every few seconds, so a tick appears while you hold the phone. A step that stops working later loses its tick, and a line on the dashboard then says so. What it says about a phone is about the one you paired last.
+From here on, **Settings**, **Setup** shows what is done and what comes next, up to the tested offline alarm. It looks again every few seconds, so a tick appears while you hold the phone. A step that stops working later loses its tick, and a line on the dashboard then says so. What it says about a phone is about the one you paired last.
 
-**My security** is also where you change your password and see the devices that use your account. Sensitive changes ask for your password and a code again when the last check is older than ten minutes. A login lasts four hours and can be extended, but after 24 hours you have to log in again.
+**Security** is also where you change your password and see the devices that use your account. Sensitive changes ask for your password and a code again when the last check is older than ten minutes. A login lasts four hours and can be extended, but after 24 hours you have to log in again.
 
 ---
 
@@ -166,16 +166,16 @@ Tailscale lets you open the viewer from outside your home, without opening anyth
 > [!NOTE]
 > The Tailscale address works only while both devices are online and signed in to the same account.
 
-### 1.8 Outside connection (optional)
+### 1.8 Remote access through Cloudflare (optional)
 
 The **introducer** is a small helper program in your own free Cloudflare account. Your server keeps one outgoing connection to it, so your router needs no open port. **Today it lets you pair phones and computers, and phones confirm their alerts through it** (part 5). It also tells your phone when your home goes silent (part 5.4). You can skip this part. Recording and the viewer at home never need it.
 
 1. Create a free account at [Cloudflare](https://dash.cloudflare.com/sign-up), confirm your email address and switch on a second factor there. **You do not need a payment card.** If Cloudflare asks for one, stop.
-2. In the viewer, open **Settings**, **Outside connection**, and tap **Set up**. Your server loads the tools it needs, which can take a few minutes.
+2. In the viewer, open **Settings**, **Remote access**, and tap **Set up**. Your server loads the tools it needs, which can take a few minutes.
 3. The page shows a **code**. Tap **Copy**, then **Open Cloudflare**, enter the code there and approve it. The code is valid for five minutes, and you can make a new one.
 4. If your Cloudflare account has no `workers.dev` name yet, the page asks you to choose one there. Take a **neutral name**, because it is part of a public address. Then come back and tap **Go on**.
 
-**Outside connection** should then show **Connected**. The first time can take a few minutes. You can leave the page during the setup and come back to it.
+**Connection** should then show **Connected**. The first time can take a few minutes. You can leave the page during the setup and come back to it.
 
 > [!IMPORTANT]
 > Cloudflare should ask for three permissions: to see your account, to change Workers scripts, and to stay logged in. If it lists any other, do not approve it and press **Stop**. The setup ends this login by itself. If it could not, the page says so and tells you what to remove at Cloudflare.
@@ -203,13 +203,13 @@ Use this if the button is missing or does not work. You need a computer with [No
    ```
 
 3. Your browser opens a Cloudflare page. It should ask for the same three permissions. Approve it within two minutes. The tool ends this login when it finishes.
-4. When the tool asks for the address and the code, open **Another way: from a computer** under **Settings**, **Outside connection** in the viewer, and make a code there. Type both into the tool. The code works once and for ten minutes.
+4. When the tool asks for the address and the code, open **Set up from a computer** under **Settings**, **Remote access** in the viewer, and make a code there. When a connection exists already, tap **Connection** first. Type both into the tool. The code works once and for ten minutes.
 
 </details>
 
-When the connection is down for ten minutes, you get one alert. If your home internet is down, Telegram cannot be reached either, and you find the alert in the viewer. The **offline alarm** (part 5.4) tells you also then. **Disconnect** makes the server forget the introducer. To remove it completely, also delete it in your Cloudflare account.
+When the connection is down for ten minutes, you get one alert. If your home internet is down, Telegram cannot be reached either, and you find the alert in the viewer. The **offline alarm** (part 5.4) tells you also then. **Disconnect**, which you find under **Connection**, makes the server forget the introducer. To remove it completely, also delete it in your Cloudflare account.
 
-**Settings**, **Cloud limits** shows how much of Cloudflare's free daily allowance the introducer has used. You get one warning a day when 70% is used. The allowance starts again at midnight UTC. Two charts show the last 30 days. Tap a bar to see its day and its number. A day without a bar had no report.
+**Free allowance** on the same page shows how much of Cloudflare's free daily allowance the introducer has used. You get one warning a day when 70% is used. The allowance starts again at midnight UTC. Tap **30 days** for two charts. Tap a bar to see its day and its number. A day without a bar had no report.
 
 ---
 
@@ -267,15 +267,15 @@ Where the phone sits decides what it sees, so choose the spot before you pair it
 
 1. Open **OnlyGuarder** on the phone.
 2. Allow **camera**, **microphone** and **notifications** when the app asks.
-3. In the viewer, open **Settings**, then **Cameras and rooms**, and go to **Pair a phone**. Type a name for this phone in **Guard id, as typed on the phone**, for example `guard-1`. Tap **Create pairing code**.
-4. The page shows a six-digit **pairing code**. It is valid for 10 minutes. If a camera with this name exists already, the viewer asks first, because the new phone takes its place. The name, the room and the footage stay.
+3. In the viewer, open **Settings**, then **Cameras**, and tap **Pair a phone**. Type a name for this phone in **Guard id**, for example `guard-1`. Tap **Create code**.
+4. The window shows a six-digit **pairing code**. It is valid for 10 minutes. If a camera with this name exists already, the viewer asks first, because the new phone takes its place. The name, the room and the footage stay.
 5. On the phone, fill in the three boxes:
    - **Server**: the address of the server, such as `http://192.168.1.50:8000`.
    - **Guard id**: the same name you typed in the viewer, such as `guard-1`.
    - **Pairing code**: the six digits.
 6. Tap **Pair and start**.
 
-The live view opens, with a motion meter. The phone also appears under **Cameras** in the same Settings section.
+The live view opens, with a motion meter. The phone also appears under **Phones** on the same page.
 
 > [!TIP]
 > Give each phone its own guard name (`guard-1`, `guard-2`, and so on), so you can tell the cameras apart in the viewer.
@@ -288,14 +288,14 @@ Each camera gets a **label**, a **room**, and a **general view**. The general vi
 
 ### 3.1 Create the rooms
 
-1. Open **Settings**, then **Cameras and rooms**, and go to **Rooms**.
+1. Open **Settings**, then **Cameras**, and tap **Add room**.
 2. Type the room name, such as `Kitchen`, and tap **Add room**.
 3. Repeat for each room.
 
 ### 3.2 Set up each camera
 
-1. In the same section, go to **Cameras**.
-2. On the camera's card, type a **Name** (for example `Sink`), choose its **room**, and tick **General view of its room** if this camera should represent the room.
+1. On the same page, tap the camera under **Phones**.
+2. Type a **Name** (for example `Sink`), choose its **Room**, and tick **General view of the room** if this camera should represent the room.
 3. Tap **Save**.
 
 > [!NOTE]
@@ -339,7 +339,7 @@ A paired device has its own key, and your home knows it. **A paired device shows
 
 You need the outside connection from part 1.8 and your second factor. **Only an admin can pair devices, and only at home**, not through Tailscale. Open the viewer with the address that your other devices use too, such as `http://192.168.1.50:8000`.
 
-1. In the viewer, open **Settings**, **My security**, and tap **Pair a device**. For another person, open **Accounts and groups**, choose **Paired devices** in the menu of that account, and tap **Pair a device** there. That person needs a second factor first.
+1. In the viewer, open **Settings**, **Security**, and tap **Pair a device**. For another person, open **People**, tap the account, then **Paired devices**, and tap **Pair a device** there. That person needs a second factor first.
 2. **For a phone**, open the app on it and tap **Scan a code**, or **Scan a pairing code** under **App settings**. If the viewer is already open in the app on this phone, tap **Pair this phone** instead. **For the computer you are using**, click **Pair this computer**. Chrome and Edge work.
 3. The new device shows *Waiting for your home*. In the viewer, check its name and press **Add this device**.
 
@@ -350,7 +350,7 @@ All admins get a notification about every new device. If you see one that nobody
 
 The state is under **App settings** in the app, and on the page that opened on the computer.
 
-**If you lose a device**, open **My security** on another one and choose **I lost a device**. It loses its access at once. If you pair the same phone again, the viewer offers to remove its old entry. Switching off or resetting the second factor of an account removes all its paired devices.
+**If you lose a device**, open **Settings**, **Security** on another one and choose **Lost a device**. It loses its access at once. If you pair the same phone again, the viewer offers to remove its old entry. Switching off or resetting the second factor of an account removes all its paired devices.
 
 ### 5.3 Turn on alerts on a phone (optional)
 
@@ -358,7 +358,7 @@ The phone must be paired, belong to an **admin**, and have the Google Play servi
 
 1. Right after the pairing, the app turns on the alerts by itself. Allow the notifications when Android asks. If you said no, or the phone was paired before, open **App settings** in the app and tap **Turn on alerts**.
 2. Your home sends a first test through Google. The app says *Alerts are on* only after this test has arrived.
-3. Right after that, your home sends a **test alert** that you can see, and then a **test of the offline alarm** (part 5.4). Both come by themselves, once for each newly paired phone. **Settings**, **Setup guide** shows a tick for each one that arrived, and there you can send them again.
+3. Right after that, your home sends a **test alert** that you can see, and then a **test of the offline alarm** (part 5.4). Both come by themselves, once for each newly paired phone. **Settings**, **Setup** shows a tick for each one that arrived, and there you can send them again.
 
 > [!NOTE]
 > If the app says that your home does not answer, press **Update server** and update the introducer if the page asks for it (part 1.8).
@@ -375,11 +375,11 @@ When the power, the internet or the server at home fails, your home cannot send 
 
 It works by itself on every phone from part 5.3, once three things are up to date: the server, the introducer (part 1.8) and the Viewer app. **Open the new app once on each phone.** It then asks whether it may work in the background. Allow this, so the app can also look by itself, about every 15 minutes, whether your home is still there. While the phone sleeps, this can take longer.
 
-1. Open **Settings**, **Outside connection** in the viewer. Under **Offline alarm** it should say *Watching your home*.
-2. Tap **Test the offline alarm**. A notification should appear on each phone listed there.
+1. Open **Settings**, **Alerts** in the viewer. Beside **Offline alarm** it should say *Watching*.
+2. Tap **Test**, then **Send a test**. A notification should appear on each phone listed there.
 3. Try the real thing once: take your phone off the Wi-Fi and switch off your router for five minutes. The alarm comes after about three to four minutes.
 
-**Waiting time** sets how long your home must be silent first. Before you switch something off on purpose, use **Pause**. All admins hear about a pause, and it ends by itself.
+**After** sets how many minutes your home must be silent first. Before you switch something off on purpose, use **Pause**. All admins hear about a pause, and it ends by itself.
 
 The alarm is sealed at home in advance, so neither the introducer nor Google can read or change it. It can be used for less than a day after your home went silent. Your home tests this way every morning too, without a sound, and tells the admins when it does not work.
 
@@ -387,7 +387,7 @@ The alarm is sealed at home in advance, so neither the introducer nor Google can
 
 Your phone can be off or without internet. Then **Telegram** brings the alert, also to a second phone or a computer. You need Telegram on your phone, and about two minutes. It is easiest in the Viewer app, because you copy a text from Telegram.
 
-1. In the viewer, open **Settings**, **Storage and alerts**, and tap **Set up Telegram**. The page leads you through the rest.
+1. In the viewer, open **Settings**, **Alerts**, tap **Bot**, and then **Set up Telegram**. The window leads you through the rest.
 2. Tap **Open BotFather**, the helper of Telegram for making bots. A *bot* is a small account that sends you the alerts. Send it `/newbot`.
 3. BotFather asks for two names. The first one can be anything. For the second one, the page suggests a name that you can copy.
 4. BotFather answers with a long message that contains a **token**. Copy the whole message, paste it into the page and tap **Next**.
@@ -409,7 +409,7 @@ Away from home, the Viewer app shows the same screens as at home. It connects yo
 
 You need a paired phone (part 5.2), a second factor for its account, and version 0.7.0 or newer of the Viewer app.
 
-1. At home, open **Settings**, **Outside connection** in the viewer. Under **Video from outside**, tap **Turn on**, and type your password and a code.
+1. At home, open **Settings**, **Remote access** in the viewer. Switch **Video from outside** on, tap **Turn on**, and type your password and a code.
 2. Turn off the Wi-Fi of your phone and open the Viewer app. After a few seconds, it shows the login.
 3. Log in with your password and a code. This login is separate from the one at home. The code is asked for again every 30 days.
 
@@ -424,7 +424,7 @@ Everything you watch uses your mobile data, about 20 MB for each minute of video
 
 ## 🔁 Updating later
 
-The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. A folder of its own, `/var/lib/onlyguarder-update`, holds the downloaded version and the log. If the introducer must change too, the same page goes on with it and asks you for one approval at Cloudflare (part 1.8). The page shows the installed version, the result of the last update and, when you tick *Show logs*, the update log.
+The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. A folder of its own, `/var/lib/onlyguarder-update`, holds the downloaded version and the log. If the introducer must change too, the same page goes on with it and asks you for one approval at Cloudflare (part 1.8). The page shows the installed version, the result of the last update and, under **Log**, the update log.
 
 The button works after the install script has been run once with this version. It is a one-time step, because the script sets up the permission the button needs:
 
@@ -466,7 +466,7 @@ For the phones, install the newest APK over the old one. Your pairing stays in p
 <details>
 <summary><b>The pairing code does not work</b></summary>
 
-Pairing codes expire after 10 minutes, and each one works once. Create a new code in **Settings**, then **Cameras and rooms**, and try again.
+Pairing codes expire after 10 minutes, and each one works once. Create a new code in **Settings**, then **Cameras**, and try again.
 
 If the phone says **Too many wrong codes**, create a new code in the admin panel and use that one.
 
@@ -488,7 +488,7 @@ If the phone says **Too many wrong codes**, create a new code in the admin panel
 - *This network does not allow a direct connection*: try another Wi-Fi or mobile data. If it happens often, a different network is the only help for now.
 - *Your home did not answer*: try again after a moment. If it stays like this, the server is older than the app. Update it at home.
 - *Your home has been silent since …*: the power, the internet or the server at home has failed.
-- *From outside, your account needs a second factor*: set it up at home, under **My security**.
+- *From outside, your account needs a second factor*: set it up at home, under **Security**.
 - *The clock of this phone does not match the one at home*: let Android set the time by itself.
 
 </details>
@@ -537,9 +537,9 @@ All other devices that used this account have to log in again with the new passw
 <details>
 <summary><b>I lost the phone with my authenticator app</b></summary>
 
-Log in on another device with your password. When the code is asked for, choose **Use a recovery code** and type one of the codes you saved. The viewer then offers to set up a new authenticator. Next, open **Settings**, then **My security**, and remove the lost phone under **Your devices**. This signs it out at once. If the lost phone was unlocked, change your password there too.
+Log in on another device with your password. When the code is asked for, choose **Use a recovery code** and type one of the codes you saved. The viewer then offers to set up a new authenticator. Next, open **Settings**, then **Security**, tap the lost phone under **Signed in**, and then **Remove**. This signs it out at once. If the lost phone was unlocked, change your password there too.
 
-Without recovery codes, ask an admin to open **Settings**, then **Accounts and groups**, and choose **Reset second factor** in the menu of your account. If you are the only admin, follow the steps under *I forgot the admin password*.
+Without recovery codes, ask an admin to open **Settings**, then **People**, tap your account and choose **Reset second factor**. If you are the only admin, follow the steps under *I forgot the admin password*.
 
 </details>
 

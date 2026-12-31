@@ -170,7 +170,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
         runOnUiThread {
             if (isFinishing) return@runOnUiThread
             if (Pairing.ofLink(link, allowLocal = BuildConfig.DEBUG) == null) {
-                words.text = "This is another code. Make one in the viewer: Settings, My security, Pair a device."
+                words.text = "This is another code. Make one in the viewer: Settings, Security, Pair a device."
                 return@runOnUiThread
             }
             setResult(RESULT_OK, Intent().putExtra(LINK, link))

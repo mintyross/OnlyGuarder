@@ -56,8 +56,8 @@ The tests of the viewer do not belong in `server/tests`. The Update button runs 
 | The Guard has its own colours, set in three places | The colours of the viewer, set in one place |
 | The Guard's navigation shows the letters G, C and D | Drawn icons |
 | The Guard has no icon and shows Android's own | An icon that belongs to that of the Viewer app |
-| In *Cameras and rooms*, messages such as *Cellar added.* vanish at once, because the page is rebuilt over them | Messages stay long enough to be read. A test is already marked for it |
-| In *Server*, the harmless line *No update has run yet.* is red like an error | Red is only for errors |
+| In *Cameras and rooms*, messages such as *Cellar added.* vanish at once, because the page is rebuilt over them | Messages stay long enough to be read. Done on 2026-12-31, with a test |
+| In *Server*, the harmless line *No update has run yet.* is red like an error | Red is only for errors. Done on 2026-12-31, with a test |
 | Different words for one thing, such as *Guard*, *camera* and *phone* | One list of words, used everywhere |
 
 **The direction, still a draft:** a dark *control room* with the calm of a home app. Live video comes first, one timeline shows all cameras, and a short headline says the state. Colour has a meaning: green is live, orange is motion or something that waits, red is recording or an error, and the strongest contrast is what is chosen.

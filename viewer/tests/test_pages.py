@@ -1,14 +1,12 @@
 """Every page opens and shows what the home holds, for an admin, a viewer and a phone."""
-import re
-
 import pytest
 from playwright.sync_api import expect
 
 from conftest import PHONE
 
 SECTIONS = {
-    "theme": "Theme", "guide": "Setup guide", "storage": "Storage and alerts", "cameras": "Cameras and rooms", "accounts": "Accounts and groups",
-    "security": "My security", "outside": "Outside connection", "cloud": "Cloud limits", "server": "Server",
+    "theme": "Theme", "guide": "Setup", "storage": "Storage", "alerts": "Alerts", "cameras": "Cameras", "accounts": "People",
+    "security": "Security", "outside": "Remote access", "server": "Server",
 }
 
 
@@ -27,12 +25,11 @@ def test_the_navigation_opens_every_page(admin):
 def test_every_section_of_the_settings_opens(admin, section, title):
     page = admin.open("#/settings/storage")
     page.locator(".settings-nav").get_by_role("link", name=title).click()
-    expect(page.locator(".settings-heading h2")).to_have_text(title)
-    expect(page.locator(".settings-nav [aria-current]")).to_have_text(title)
-    alerts = page.locator(".settings-content .status.alert").filter(has_text=re.compile(r"\S"))
-    # Known fault: before the first update, this harmless line has the look of an error
-    expect(alerts.filter(has_not_text="No update has run yet.")).to_have_count(0)
+    expect(page.get_by_role("region", name=title, exact=True).locator(".box").first).to_be_visible()
+    expect(page.locator(".settings-nav [aria-current] .item-name")).to_have_text(title)
     expect(page.locator(".settings")).not_to_contain_text("Loading…")
+    # In a new home nothing has gone wrong yet
+    expect(page.locator(".settings .alert, .toast")).to_have_count(0)
 
 
 def test_a_viewer_sees_only_the_rooms_of_the_group(viewer):
@@ -61,11 +58,11 @@ def test_a_viewer_cannot_change_a_camera(viewer):
 
 def test_a_viewer_has_only_the_theme_and_the_own_security_in_the_settings(viewer):
     page = viewer.open("#/settings")
-    expect(page.locator(".settings-nav a")).to_have_text(["Theme", "My security"])
+    expect(page.locator(".settings-nav a")).to_have_text(["Theme", "Security"])
     page.goto("/#/settings/accounts")
     expect(page.locator("#view")).to_contain_text("Only admin users can open this page.")
-    page.get_by_role("link", name="Go to My security").click()
-    expect(page.locator(".settings-heading h2")).to_have_text("My security")
+    page.get_by_role("link", name="Open Security").click()
+    expect(page.get_by_role("region", name="Security")).to_contain_text("Second factor")
 
 
 def test_the_pages_fit_on_a_phone(phone):
@@ -79,13 +76,13 @@ def test_the_pages_fit_on_a_phone(phone):
 
 def test_the_settings_on_a_phone_are_a_list_with_a_way_back(phone):
     page = phone.open("#/settings")
-    rows = page.locator(".settings-section-list a")
+    rows = page.locator(".settings-nav a")
     expect(rows).to_have_count(len(SECTIONS))
     expect(page.locator("#topbar-title")).to_have_text("Settings")
-    rows.filter(has_text="Cameras and rooms").click()
-    expect(page.locator("#topbar-title")).to_have_text("Cameras and rooms")
-    expect(page.locator(".settings-card", has_text="Kitchen camera")).to_be_visible()
-    page.get_by_role("button", name="Back to settings sections").click()
+    rows.filter(has_text="Cameras").click()
+    expect(page.locator("#topbar-title")).to_have_text("Cameras")
+    expect(page.locator(".settings .item", has_text="Kitchen camera")).to_be_visible()
+    page.get_by_role("button", name="Back to the settings").click()
     expect(rows).to_have_count(len(SECTIONS))
     page.get_by_role("button", name="App settings").click()
     assert page.evaluate("window.appSettingsOpened")

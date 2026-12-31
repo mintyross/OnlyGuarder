@@ -4,7 +4,9 @@ from playwright.sync_api import expect
 
 from conftest import LAPTOP, PHONE
 from home import ADMIN, ADMIN_PASSWORD, VIEWER, VIEWER_PASSWORD
+from states import NOW, draw
 from test_pages import SECTIONS
+from test_settings import dialog, row
 
 # As long as the server allows
 LONG = "The camera behind the old cellar staircase"[:40]
@@ -18,10 +20,10 @@ FAULTS = r"""(long) => {
   const name = (each) => (each.className || each.id || each.tagName) + ": " + each.textContent.trim().slice(0, 24);
   const seen = (each) => box(each).width > 0 && box(each).height > 0 && !each.closest("[aria-hidden=true]");
   if (document.documentElement.scrollWidth > innerWidth) faults.add("the page is wider than the screen");
-  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *, .camera-page *, .list-page *, .modal *")].filter(seen);
+  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *, .camera-page *, .list-page *, .modal *, .settings-shell *, .save-bar *, .settings-dialog *")].filter(seen);
   for (const each of all) {
     const text = [...each.childNodes].find((node) => node.nodeType === 3 && node.data.trim());
-    if (!text || each.closest("svg, .watch-only, .tl-ticks, option, select, p.muted, .live-frame, .modal-note")) continue;
+    if (!text || each.closest("svg, .watch-only, .tl-ticks, option, select, p.muted, .live-frame, .modal-note, .settings-help, .settings-error, .box-note, .setup-step, .settings-dialog h2, .settings-password-value, .code, .log")) continue;
     if (getComputedStyle(each).clipPath !== "none") continue;
     const shortens = getComputedStyle(each).textOverflow === "ellipsis";
     if (each.clientWidth && each.scrollWidth > each.clientWidth + 1 && !(shortens && (long || innerWidth < 390))) faults.add("no room for " + name(each));
@@ -38,8 +40,9 @@ FAULTS = r"""(long) => {
     if (each.type === "date" && pen.measureText("30/12/2026").width + 26 > room) faults.add("no room for the date");
     if (each.selectedOptions && pen.measureText(each.selectedOptions[0].text).width > room && !long && innerWidth >= 390) faults.add("no room for the choice " + each.selectedOptions[0].text);
   }
-  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower, .camera-page, .stage, .cam-side, .day-box, .stage-bar, .stage-bar > div, .tl-bar, .choice, .day-choice, .moments:not(.tiles) > .moment-row, .facts, .control, .more-row, .list-page, .filters, .camera-wall, .event-days, .moments.tiles, .modal, .modal-actions")) {
-    const parts = [...row.children].filter(seen);
+  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower, .camera-page, .stage, .cam-side, .day-box, .stage-bar, .stage-bar > div, .tl-bar, .choice, .day-choice, .moments:not(.tiles) > .moment-row, .facts, .control, .more-row, .list-page, .filters, .camera-wall, .event-days, .moments.tiles, .modal, .modal-actions, .settings-shell, .settings, .settings-column, .box, .item, .stepper, .stepper-value, .theme-choice, .readings, .stack, .form-field, .save-bar, .copy-line, .settings-dialog:not(:has(.box-head + .stack > .cleanup-list)), .settings-dialog-actions")) {
+    // What floats over the page has no place of its own there
+    const parts = [...row.children].filter((each) => seen(each) && getComputedStyle(each).position !== "fixed");
     parts.forEach((one, at) => parts.slice(at + 1).forEach((two) => {
       const [a, b] = [box(one), box(two)];
       const across = Math.min(a.right, b.right) - Math.max(a.left, b.left);
@@ -54,11 +57,11 @@ FAULTS = r"""(long) => {
   if (edges(document.querySelectorAll(page), "left").size > 1) faults.add("the left edges differ");
   const last = document.querySelector(".camera-page") ? ".cam-side, .day-box" : ".dash > *, .list-page > *";
   if (edges(document.querySelectorAll(last + ", .topbar-tools"), "right").size > 1) faults.add("the right edges differ");
-  for (const parts of [".stage-bar > div > :is(.btn, select)", ".tl-bar > :is(.btn, .choice, .day-choice)", ".filters > *", ".modal-actions .btn"]) {
+  for (const parts of [".stage-bar > div > :is(.btn, select)", ".tl-bar > :is(.btn, .choice, .day-choice)", ".filters > *", ".modal-actions .btn", ".settings-dialog-actions .btn", ".save-bar .btn", ".stepper"]) {
     if (edges(document.querySelectorAll(parts), "height").size > 1) faults.add("not equally high: " + parts);
   }
-  if (edges(document.querySelectorAll(".bell, .mode-switch .segmented, .pause-camera, #page-back"), "height").size > 1) faults.add("the controls of the bar differ in height");
-  for (const each of document.querySelectorAll(".topbar :is(a, button), .nav :is(a, button), .dash :is(a, button), .camera-page :is(a, button), .list-page :is(a, button), .modal :is(a, button)")) {
+  if (edges(document.querySelectorAll(".bell, .mode-switch .segmented, .pause-camera, #page-back, #settings-back"), "height").size > 1) faults.add("the controls of the bar differ in height");
+  for (const each of document.querySelectorAll(".topbar :is(a, button), .nav :is(a, button), .dash :is(a, button), .camera-page :is(a, button), .list-page :is(a, button), .modal :is(a, button), .settings-shell :is(a, button, input[type=checkbox]), .settings-dialog :is(a, button, input[type=checkbox])")) {
     if (seen(each) && !each.closest(".watch-only") && Math.min(box(each).width, box(each).height) < 18) faults.add("too small: " + name(each));
   }
   return [...faults];
@@ -174,6 +177,65 @@ def test_the_lists_and_the_player_fit_every_size(admin, content):
     assert {name: faults for name, faults in found.items() if faults} == {}
 
 
+WINDOWS = {
+    "guide": ["Test alert"], "storage": ["Clean up"], "alerts": ["Test", "Pause", "Last alarm", "Bot"], "cameras": ["Pair a phone", "Hallway"],
+    "accounts": ["anna", "Family", "Add account"], "security": ["Second factor", "Recovery codes", "Pixel 9", "Lost a device"],
+    "outside": ["Connection", "30 days"], "server": ["Details", "Update server", "Log"],
+}
+
+
+@pytest.mark.parametrize("content", ["short", "long", "large"])
+@pytest.mark.parametrize("section", SECTIONS)
+def test_the_settings_and_their_windows_fit_every_size(admin, section, content):
+    draw(admin, remote={"devices": [{"name": LONG if content == "long" else "Pixel 9", "username": "admin", "since": NOW - 700}]})
+    label = LONG if content == "long" else "Kitchen"
+    admin.home.ask("PUT", "/admin/guards/cam-kitchen/setup", json={"label": label, "room_id": admin.home.hallway, "general_view": False})
+    admin.home.ask("PUT", "/admin/settings", json={"quota_bytes": 1_000_000_000_000})
+    page = admin.open(f"#/settings/{section}")
+    expect(page.locator(".settings .box:visible").first).to_be_visible()
+    if content == "large":
+        page.add_style_tag(content="html { font-size: 125%; }")
+    # One name in the drawn answers is always too long for a phone
+    is_long = content != "short" or section in ("security", "server")
+    found = {"page": faults_on_every_size(page, is_long)}
+    page.set_viewport_size(LAPTOP)
+    if section in ("storage", "alerts"):
+        page.locator(".stepper button").last.click()
+        expect(page.locator(".save-bar")).to_be_visible()
+        found["save bar"] = faults_on_every_size(page, is_long)
+        page.set_viewport_size(LAPTOP)
+        page.get_by_role("button", name="Discard").click()
+    for name in [*WINDOWS.get(section, []), *([label] if section == "cameras" else [])]:
+        row(page, name).first.click()
+        expect(dialog(page)).to_be_visible()
+        found[name] = faults_on_every_size(page, is_long)
+        page.set_viewport_size(LAPTOP)
+        page.keyboard.press("Escape")
+    assert {name: faults for name, faults in found.items() if faults} == {}
+
+
+@pytest.mark.parametrize("content", ["short", "large"])
+def test_the_list_of_the_settings_fits_every_size(admin, content):
+    draw(admin, "/admin/guide")
+    page = admin.open("#/settings")
+    expect(page.locator("#setup-count")).to_have_text("3 / 8")
+    if content == "large":
+        page.add_style_tag(content="html { font-size: 125%; }")
+    page.set_viewport_size(PHONE)
+    page.goto("/#/dashboard")
+    page.goto("/#/settings")
+    expect(page.locator(".is-list")).to_be_visible()
+    assert faults_on_every_size(page, content != "short") == {}
+
+
+def test_a_window_comes_from_below_on_a_phone(phone):
+    page = phone.open("#/settings/cameras")
+    row(page, "Kitchen camera").click()
+    box = page.locator(".settings-dialog").bounding_box()
+    assert (box["x"], box["width"]) == (0, PHONE["width"])
+    assert box["y"] > 0 and abs(box["y"] + box["height"] - PHONE["height"]) < 1
+
+
 def test_the_player_comes_from_below_on_a_phone(phone):
     page = phone.open("#/events")
     page.locator(".list-page .moment", has_text="Kitchen camera").first.click()
@@ -267,6 +329,25 @@ def test_every_text_can_be_read(visit, home, scheme):
     assert {address: faults for address, faults in found.items() if faults} == {}
 
 
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_every_text_of_the_settings_can_be_read(visit, home, scheme):
+    guest = visit(home, color_scheme=scheme).log_in(ADMIN, ADMIN_PASSWORD)
+    draw(guest, offline_alarm={"state": "failed"}, outside={"state": "broken", "reason": "The introducer did not answer.", "needs_update": True})
+    page = guest.open("#/settings/theme")
+    found = {}
+    for section in SECTIONS:
+        page.goto(f"/#/settings/{section}")
+        expect(page.locator(".settings .box:visible").first).to_be_visible()
+        page.wait_for_timeout(300)
+        found[section] = page.evaluate(FAINT)
+        for name in WINDOWS.get(section, []):
+            row(page, name).click()
+            expect(dialog(page)).to_be_visible()
+            found[f"{section} {name}"] = page.locator(".settings-backdrop").evaluate(FAINT.replace('"body *"', '".settings-dialog *"'))
+            page.keyboard.press("Escape")
+    assert {name: faults for name, faults in found.items() if faults} == {}
+
+
 def test_the_login_has_the_theme_too(visit, home):
     page = visit(home, color_scheme="light").open()
     expect(page.locator("form")).to_be_visible()
@@ -287,7 +368,7 @@ def test_the_bar_of_the_phone_floats_and_names_the_open_page(phone):
 
 def test_the_end_of_every_page_is_above_the_bar(phone):
     page = phone.open("#/dashboard")
-    for address, last in (("dashboard", ".dash-lower"), ("camera/cam-kitchen", ".cam-side .more-row"), ("cameras", ".camera-wall"), ("events", ".list-page .box"), ("settings", ".settings-section-list")):
+    for address, last in (("dashboard", ".dash-lower"), ("camera/cam-kitchen", ".cam-side .more-row"), ("cameras", ".camera-wall"), ("events", ".list-page .box"), ("settings", ".settings-nav")):
         page.goto(f"/#/{address}")
         page.locator(last).wait_for()
         page.wait_for_load_state("networkidle")

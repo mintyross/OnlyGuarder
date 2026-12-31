@@ -346,7 +346,7 @@ def test_the_state_of_the_camera_is_told(admin):
         "Connection": "Online", "Last seen": "Now", "Recording": "On", "Room": "Kitchen", "Phone": "Still", "Last moved": "Never",
     }
     page.get_by_role("link", name="Name and room").click()
-    expect(page.locator(".settings-heading h2")).to_have_text("Cameras and rooms")
+    expect(page.get_by_role("region", name="Cameras")).to_be_visible()
 
 
 @pytest.mark.parametrize("sent, shown", [

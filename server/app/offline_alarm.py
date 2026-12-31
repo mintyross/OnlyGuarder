@@ -286,7 +286,7 @@ class OfflineAlarm:
                     self.warn(
                         "The offline alarm does not reach a phone",
                         f"\"{phone.name}\" of {phone.username} gets alerts, but it has not confirmed today's test of the offline alarm. "
-                        "Open the Viewer app on this phone, and send a test in the settings, under Outside connection.",
+                        "Open the Viewer app on this phone, and send a test in the settings, under Alerts.",
                     )
             elif step == "test":
                 with self.open_db() as db:

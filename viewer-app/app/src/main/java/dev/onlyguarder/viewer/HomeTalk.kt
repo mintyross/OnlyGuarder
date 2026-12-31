@@ -47,7 +47,7 @@ class HomeTalk(private val key: DeviceKey, private val serverKey: String, privat
     fun ask(name: String, body: JSONObject, answer: String): JSONObject {
         if (!say(name, body)) throw AlertProblem(NO_CONNECTION, isPassing = true)
         val said = answer(answer, ANSWER_S)
-            ?: throw AlertProblem("Your home does not answer. Update the server, and then run the setup again in the viewer, under Outside connection.", isPassing = true)
+            ?: throw AlertProblem("Your home does not answer. Update the server, and then run the setup again in the viewer, under Remote access.", isPassing = true)
         // Home accepts only later times than before, also when the clock of this phone was changed
         if (said.optString("refused") != "time") return said
         if (lastTime >= said.getLong("newer_than") + 1) return said

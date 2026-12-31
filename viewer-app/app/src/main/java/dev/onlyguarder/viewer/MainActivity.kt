@@ -556,7 +556,7 @@ class MainActivity : Activity(), PageHost {
             if (!known) {
                 text("Do this at home, on your own Wi-Fi. The app then remembers your server and accepts no other one.")
                 button("Scan a code") { scan() }
-                text("The code is in the viewer on your computer: Settings, My security, Pair a device. Without a code, type the address:", muted = true)
+                text("The code is in the viewer on your computer: Settings, Security, Pair a device. Without a code, type the address:", muted = true)
             }
             first = field("Address of your home server", "192.168.1.50:8000", store.addresses.getOrNull(0))
             second = field("Second address, for example through Tailscale (optional)", "", store.addresses.getOrNull(1))
@@ -617,7 +617,7 @@ class MainActivity : Activity(), PageHost {
         AlertDialog.Builder(this).setTitle("Forget this home?")
             .setMessage(
                 "The app forgets the address, the server and your login. Your recordings stay on the server." +
-                    if (pairedHome.isPaired) " Also remove this phone in the viewer, under My security, Paired devices." else ""
+                    if (pairedHome.isPaired) " Also remove this phone in the viewer, under Security, Paired devices." else ""
             )
             .setPositiveButton("Forget") { _, _ ->
                 workers.execute {

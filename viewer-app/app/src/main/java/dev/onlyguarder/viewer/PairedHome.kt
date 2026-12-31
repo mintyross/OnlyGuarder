@@ -59,7 +59,7 @@ class PairedHome(private val context: Context, private val store: HomeStore, pri
      */
     fun pair(link: String, waiting: () -> Unit): Boolean? {
         val pairing = Pairing.ofLink(link, allowLocal = BuildConfig.DEBUG)
-            ?: throw PairingProblem("This is not a code for this app. Make one in the viewer, under My security.")
+            ?: throw PairingProblem("This is not a code for this app. Make one in the viewer, under Security.")
         val key = PhoneKey.create()
         var done = false
         isCancelled = false

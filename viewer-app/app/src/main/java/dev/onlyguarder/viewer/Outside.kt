@@ -249,7 +249,7 @@ class Outside(
         const val NO_ANSWER = "Your home did not answer. Try again in a moment. If it stays like this, your home server is too old for this. Update it at home."
         const val NOT_READY = "Your home server is not ready for video from outside. Try again in a minute."
         const val BUSY = "Too many other phones are connected from outside. Try again when one of them has left the app."
-        const val NO_SECOND_FACTOR = "From outside, your account needs a second factor. Set it up at home, under My security."
+        const val NO_SECOND_FACTOR = "From outside, your account needs a second factor. Set it up at home, under Security."
         const val WRONG_CLOCK = "The clock of this phone does not match the one at home. Set it right, or try again in a few minutes."
         const val FALSE_SERVER = "What answered from outside was not your home server, so nothing was sent to it."
     }

@@ -1,3 +1,17 @@
+## 2026-12-31, the settings in the new look (this commit, after 58de650)
+
+Before: CI passed for 58de650 in all seven jobs. The owner asked to go on with the settings pages.
+Done: `viewer/index.html` has new settings with nine sections: *Theme*, *Setup*, *Storage*, *Alerts*, *Cameras*, *People*, *Security*, *Remote access* and *Server*. Rows with an arrow open windows, which replace the cards and the menus with three dots. One bar saves the changes of a page. The rules are in `docs/DESIGN.md`. The messages of the server, the Viewer app and `introducer/setup.js`, and `docs/SETUP.md`, use the new names. Nothing else in the server changed.
+Changed on purpose: *Cloud limits* is now *Free allowance* in *Remote access*, and its old address still works. The offline alarm and Telegram moved to *Alerts*. The groups of an account can also be chosen in the window of the account.
+Repaired: a message in *Cameras* stays when the page changes under it. *No update has run yet.* is no longer shown in red. A storage limit of 0 is refused, because the server would then delete all footage that is not kept. An open window closes when the page changes, for example with *Back* on a phone.
+Verified on the Windows computer: 216 viewer tests pass, and none is marked as a known fault any more. `test_settings_states.py` is new and plays the states that need Cloudflare, Telegram or a phone. The layout check covers every section and its windows on ten sizes, with long names, large text, Verdana and Arial. Faults put into copies of the page are noticed, two of them only after a new test. The 99 tests of the Viewer app, the 70 of the introducer and the server tests of the changed messages pass.
+Not verified before the push: CI, a real phone, the real setups at Cloudflare and Telegram, and `viewer-app/device-test/outside.py`.
+Left for later: `introducer/page/page.js` still says *My security*, because a change there needs a new run of the setup. `README.md` still says *Cameras and rooms* and waits for the owner. The Viewer app shows its new texts only after its next release. The server itself still accepts a limit of 0.
+Pending, owner: *Update*, then a look at the settings on the phone, also from outside. The rest is as in the entries below.
+Next step: the login page and the windows that are still undrawn, then the Guard and the two small pages.
+
+---
+
 ## 2026-12-31, a server test waits for the clips made in the background (this commit, after 49268e1)
 
 Before: CI failed for 49268e1 in the job `server`, in `test_incident_clip_leaves_out_the_time_between_movements`. The other six jobs passed. That commit did not change the server.

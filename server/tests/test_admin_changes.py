@@ -1,6 +1,5 @@
 """Requests that could hide something need a recent check, and all admins are told about them."""
 import io
-import re
 import sqlite3
 import time
 from contextlib import closing
@@ -201,12 +200,9 @@ def test_the_list_of_all_requests_is_not_public(home):
 
 
 def test_the_viewer_never_reads_a_name_as_html():
-    """Names of devices, cameras and accounts come from other people. Only fixed drawings may be HTML."""
+    """Names of devices, cameras and accounts come from other people, so the page makes nothing from HTML in a text."""
     page = VIEWER_PAGE.read_text(encoding="utf-8")
-    values = re.findall(r"\.innerHTML\s*\+?=\s*([^;\n]+)", page)
-    allowed = re.compile(r"'<svg [^']*'?|info\.icon|HEALTH_ICONS\[name\]")
-    assert values and [value for value in values if not allowed.fullmatch(value)] == []
-    for way in ("outerHTML", "insertAdjacentHTML", "document.write", "createContextualFragment", "setHTMLUnsafe", "srcdoc"):
+    for way in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "createContextualFragment", "setHTMLUnsafe", "srcdoc"):
         assert way not in page, way
 
 

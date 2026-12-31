@@ -1,6 +1,6 @@
 # The look of OnlyGuarder
 
-Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes, the Dashboard, the page of a camera, Cameras, Events and the player. The settings have the colours, but still their old layout. The Guard, the Viewer app and the two small pages come later. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
+Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes, the Dashboard, the page of a camera, Cameras, Events, the player and the settings. The login page has only the colours. The Guard, the Viewer app and the two small pages come later. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
 
 ## Colours
 
@@ -56,6 +56,18 @@ The tiles of the cameras are those of the Dashboard, built by `createWall`. They
 An event is one row or one tile, built by `momentRow` on every page. It shows a picture, the camera, the length, the time and the score as a bar. Events stand under their day, 60 at a time.
 
 The player is one window for the whole page. It comes from below on a phone. The main button leads to the timeline, and only the button that deletes is red. What it has to say stands in one line between the video and the buttons.
+
+## The settings
+
+Nine sections stand beside the page, and on a phone they are a list of their own. A section is one or two columns of boxes, built by `settingsBox`. A box has a title, and at most one state beside it, such as *Watching*.
+
+A box holds rows, built by `settingsItem`. A row has a mark, a name and one thing at its end. With an arrow it opens a window, and without one it only tells something. Actions such as *Add room* are the last row. What deletes is red and stands last in its window.
+
+A window is built by `settingsDialog`. It has a title, one main button, and more actions as rows below it. It holds the keyboard, closes with Escape and gives the focus back. Another page takes it along, except for the recovery codes, which are shown only once. `openLive` makes a window that follows the server while it is open.
+
+A number has a button on each side, built by `settingsStepper`, and can also be typed. Changes of a page are saved together, by one bar at the bottom, which takes the place of the menu on a phone. A wrong value is explained below its field and nothing is saved.
+
+From outside, only what has the class `works-outside` can be pressed. The rest still tells its state, without the arrow.
 
 ## Rules
 

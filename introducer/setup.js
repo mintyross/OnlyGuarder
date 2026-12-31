@@ -1,7 +1,7 @@
 // Sets up the introducer from a computer:  node introducer/setup.js
 //
 // It opens Cloudflare's login, asks for the address of the home server and for the code from Settings,
-// Outside connection, puts the introducer into the Cloudflare account and tells the home server its address.
+// Remote access, puts the introducer into the Cloudflare account and tells the home server its address.
 // Running it again updates the same introducer.
 //
 // Cloudflare's own tool, Wrangler, does the login and the upload. Its login is kept in a temporary folder
@@ -48,7 +48,7 @@ async function logIn(wrangler, { ask, say }) {
 }
 
 async function begin({ ask, say }) {
-  say("\nStep 2 of 3: your home server. In the viewer, open Settings, Outside connection, and make a code.");
+  say("\nStep 2 of 3: your home server. In the viewer, open Settings, Remote access, Set up from a computer, and make a code.");
   let server = null;
   for (;;) {
     while (!server) {
@@ -122,7 +122,7 @@ export async function setUp({ ask, say, program = WRANGLER }) {
     const setup = await begin({ ask, say });
     const host = await deploy(wrangler, loginFolder, setup, { say });
     await finish(setup, host, { ask, say });
-    say("\nDone. Settings, Outside connection, shows when the home server is connected. The first time can take a few minutes.");
+    say("\nDone. Settings, Remote access, shows when the home server is connected. The first time can take a few minutes.");
   } finally {
     say("\nLogging out of Cloudflare.");
     const loggedOut = await wrangler(["logout"]).catch(() => false);
