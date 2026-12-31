@@ -1,3 +1,39 @@
+## 2026-12-29, CI names its failed tests, and the timed tests of the introducer have more room (this commit, after 884104d)
+
+Before: CI failed for 884104d in the job `introducer`, in `npm test`. The jobs server, guard and viewer-app passed. Which test failed is not known, because the log needs a login. The code of the introducer was the same as in 1930706, where CI had passed, so a test that depends on the speed of the computer is the likely cause, but this is not proven.
+Done, CI: a failed test of the introducer or of the server becomes an annotation of GitHub with its name and reason, which can be read without a login (`introducer/test/annotate.js`, `npm run test:ci`, and `pytest_terminal_summary` in `conftest.py`).
+Done, tests: in `introducer/test/fast.js` silence takes 1.8 seconds instead of 0.6, and the times of the alarm are 100 times shorter instead of 300. The tests in `alarms.test.js`, `connection.test.js`, `devices.test.js` and `test_outside_engine.py` follow this, and a wait for something that must happen may take 20 seconds. The program did not change, so the introducer needs no new setup.
+Verified: the introducer tests passed six times at the same time on Windows (55 each). Five faults made on purpose in copies were all found: an alarm that comes too early, a connection that is closed too early, a confirmation that is ignored, an alarm that is not repeated, and a goodbye that is ignored. `test_outside_engine.py` 9 passed, `test_packages.py` 6 passed on Windows and on Linux. A failure made on purpose was named in both test suites, but only locally.
+Note: `test_packages.py` fails on Windows while the introducer tests run beside it, because they make and delete folders in the same temporary folder. CI runs them in separate jobs.
+Pending, owner: *Update* on the home server, which runs only the server tests, and then a look at *Setup guide*. The rest is as in the entries below.
+Next step: after *Update*, part D of the plan.
+
+---
+
+## 2026-12-29, CI names its failed tests, and the timed tests of the introducer have more room (this commit, after 884104d)
+
+Before: CI failed for 884104d in the job `introducer`, in `npm test`. The jobs server, guard and viewer-app passed. Which test failed is not known, because the log needs a login. The code of the introducer was the same as in 1930706, where CI had passed, so a test that depends on the speed of the computer is the likely cause, but this is not proven.
+Done, CI: a failed test of the introducer or of the server becomes an annotation of GitHub with its name and reason, which can be read without a login (`introducer/test/annotate.js`, `npm run test:ci`, and `pytest_terminal_summary` in `conftest.py`).
+Done, tests: in `introducer/test/fast.js` silence takes 1.8 seconds instead of 0.6, and the times of the alarm are 100 times shorter instead of 300. The tests in `alarms.test.js`, `connection.test.js`, `devices.test.js` and `test_outside_engine.py` follow this, and a wait for something that must happen may take 20 seconds. The program did not change, so the introducer needs no new setup.
+Verified: the introducer tests passed six times at the same time on Windows (55 each). Five faults made on purpose in copies were all found: an alarm that comes too early, a connection that is closed too early, a confirmation that is ignored, an alarm that is not repeated, and a goodbye that is ignored. `test_outside_engine.py` 9 passed, `test_packages.py` 6 passed on Windows and on Linux. A failure made on purpose was named in both test suites, but only locally.
+Note: `test_packages.py` fails on Windows while the introducer tests run beside it, because they make and delete folders in the same temporary folder. CI runs them in separate jobs.
+Pending, owner: *Update* on the home server, which runs only the server tests, and then a look at *Setup guide*. The rest is as in the entries below.
+Next step: after *Update*, part D of the plan.
+
+---
+
+## 2026-12-31, prepared for version 1.0 (this commit, after 4bf7ad2)
+
+Before: CI passed for 3d5ed94 and 4bf7ad2. The owner decided to tidy up, make the look uniform and publish version 1.0 before the AI. The plan, in the owner's order, is the new `docs/RELEASE_1_PLAN.md`.
+Done: the viewer page has its first tests. `viewer/tests/` opens it in Chromium with a throwaway server, drawn cameras and a drawn minute of video, without ffmpeg. The tests log in, open every page and section of the settings, play and download footage, save the forms and ask the server whether it has the change. They cover an admin, a viewer and the width of a phone. CI runs them in the new job `viewer`. The two pictures of a real room are out of the README and deleted, and `SECURITY.md` says how to report a problem. The owner switched on private reports on GitHub.
+Found, not repaired: in *Cameras and rooms*, a message such as *Cellar added.* vanishes at once, because the page is rebuilt over it. The owner wants such faults repaired in step 1. The test for it is marked `xfail` and fails as soon as the repair works, so the mark must go then. In *Server*, the harmless line *No update has run yet.* is red like an error.
+Verified on the Windows computer: 80 tests pass, and the marked one fails as expected, in about a minute with six workers. Ten faults were put into copies of the page, such as a *Play* button without effect, a timeline that ignores the mouse, a page too wide for a phone and a syntax error, and the tests noticed each one.
+Not verified before the push: the new job in CI. The tests play a drawn WebM and not the H.264 of the phones, and they do not cover the video from outside, the pairing with a real phone or the setup at Cloudflare. The deleted pictures are still in the history.
+Pending, owner: *Update*, Guard 0.1.12 and **FPS** 15 on the camera phones, remove `test-1` and its footage, *Set up Telegram*, the phone tests of part F of step 4, and the decisions in section 10 of the plan.
+Next step: step 1 of the plan. Make one page of the viewer in the uniform look and show pictures of it before the look goes further.
+
+---
+
 ## 2026-12-30, handoff after the measurements of the live video (3d5ed94)
 
 Done: the cause of the low picture rate from outside was found, and the live view shows only the still picture or the video, never both. The entry below has the numbers. 3d5ed94 is pushed to main.

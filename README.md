@@ -35,9 +35,9 @@ The viewer pictures use drawn demo scenes and made-up data. The Guard pictures c
 
 ### Guard app
 
-| Live view | Controls | Pairing | Device |
-| :-: | :-: | :-: | :-: |
-| <img src="docs/images/guard-live.jpg" width="200" alt="Live view with the camera preview"> | <img src="docs/images/guard-controls.jpg" width="200" alt="Motion score, sensitivity and recording size"> | <img src="docs/images/guard-pairing.jpg" width="200" alt="Pairing screen"> | <img src="docs/images/guard-device.jpg" width="200" alt="Device status and updates"> |
+| Pairing | Device |
+| :-: | :-: |
+| <img src="docs/images/guard-pairing.jpg" width="200" alt="Pairing screen"> | <img src="docs/images/guard-device.jpg" width="200" alt="Device status and updates"> |
 
 ---
 
@@ -156,7 +156,7 @@ The full walkthrough, with exact commands and what each screen should show, is i
 - 🎙️ **Audio.** Recordings include sound. That can be illegal in some places without consent, so check the law where you live.
 
 > [!TIP]
-> Found a security problem? Report it privately through GitHub, not in a public issue.
+> Found a security problem? Report it privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
 
 ---
 

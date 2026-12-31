@@ -36,6 +36,26 @@ jobs:
           ONLYGUARDER_REQUIRE_LINE: "1"
           ONLYGUARDER_LINE_PACKAGES: ${{ runner.temp }}/line-packages/current
 
+  # The viewer in a real browser, with a throwaway home and drawn cameras
+  viewer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: viewer/tests
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            server/requirements.txt
+            viewer/tests/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: playwright install --with-deps chromium
+      - run: pytest -rs -n auto
+
   introducer:
     runs-on: ubuntu-latest
     defaults:
