@@ -37,6 +37,8 @@ data class GuardStatus(
     val pausedInViewer: Boolean,
     // Recording should run, but the camera gives nothing
     val cameraBlocked: Boolean,
+    // Nothing is recorded, because the waiting footage fills the phone
+    val phoneFull: Boolean,
     val batteryPercent: Int,
     val charging: Boolean,
     val moving: Boolean,
@@ -365,12 +367,18 @@ class GuardService : Service() {
 
     private fun isCameraBlocked(): Boolean = recording && recorder?.isCapturing == false
 
+    private fun isPhoneFull(): Boolean = recording && recorder?.isPhoneFull == true
+
     /** Asks for help when the camera gives nothing for a while. */
     private fun checkCamera() {
         val current = recorder ?: return
         blockedChecks = if (isCameraBlocked()) blockedChecks + 1 else 0
         if (blockedChecks == 0) RecordingRestart.done(this)
         if (blockedChecks != BLOCKED_CHECKS) return
+        if (isPhoneFull()) {
+            RecordingRestart.tell(this, "The phone is full. Recording goes on when there is room again.")
+            return
+        }
         Log.w(TAG, "The camera gives no recording")
         // A service that never recorded was started in the background. Otherwise another app probably uses the
         // camera, and this app must not jump in front of it
@@ -465,6 +473,7 @@ class GuardService : Service() {
                 pausedByOwner = pausedByOwner,
                 pausedInViewer = pausedInViewer,
                 cameraBlocked = isCameraBlocked(),
+                phoneFull = isPhoneFull(),
                 batteryPercent = batteryPercent(),
                 charging = isCharging(),
                 moving = moving,
@@ -538,6 +547,7 @@ class GuardService : Service() {
     private fun notificationText(): String = when {
         pausedByOwner -> "OnlyGuarder is paused by you"
         pausedInViewer -> "OnlyGuarder is paused in the viewer"
+        isPhoneFull() -> "OnlyGuarder is not recording, the phone is full"
         isCameraBlocked() -> "OnlyGuarder cannot use the camera"
         !PowerPolicy.shouldRecord(batteryPercent(), isCharging()) -> "OnlyGuarder is paused, battery low"
         else -> "OnlyGuarder is recording"

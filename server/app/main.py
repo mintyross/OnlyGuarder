@@ -38,7 +38,7 @@ from app import alerts, cloud_limits, guide, introducer_build, introducer_setup,
 from app.telegram import send_telegram
 
 log = logging.getLogger("onlyguarder")
-GUARD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+GUARD_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
 PAIRING_TTL_S = 600
 # The first wrong passwords cost nothing. Each further one starts the next wait, and the last wait repeats
@@ -127,6 +127,39 @@ OFFLINE_CHECK_S = 30
 NTFY_ENDS_AFTER_S = 5 * 60
 # Motion sensitivity positions the phones understand, set in the admin panel
 MotionSensitivityLevel = Literal["low", "medium", "high", "maximum"]
+
+
+def page_rules(page: str) -> str:
+    """
+    What the viewer page may do. It runs only its own scripts, known by their checksums, so a text that somehow became
+    a script does nothing. It talks to this server only, and no other page can show it inside of itself.
+    """
+    scripts = " ".join(
+        f"'sha256-{base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()}'" for script in re.findall(r"<script>(.*?)</script>", page, re.DOTALL)
+    )
+    none = "'none'"
+    return (
+        f"default-src 'none'; script-src {scripts or none}; style-src 'unsafe-inline'; img-src 'self' data:; "
+        "media-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    )
+
+
+class SafeHeaders:
+    """Adds the rules above to every answer. It only touches the headers, so videos still flow through piece by piece."""
+
+    def __init__(self, app, rules: str):
+        self.app = app
+        self.headers = [
+            (b"content-security-policy", rules.encode()), (b"x-frame-options", b"DENY"), (b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer"),
+        ]
+
+    async def __call__(self, scope, receive, send):
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": [*message.get("headers", []), *self.headers]}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers if scope["type"] == "http" else send)
 
 
 def unfinished_name(target: Path) -> Path:
@@ -948,7 +981,8 @@ def validate_jpeg_upload(data: bytes, max_bytes: int, max_side: int, label: str)
     if len(data) > max_bytes:
         raise HTTPException(status_code=413, detail=f"{label} is too large")
     try:
-        image = Image.open(io.BytesIO(data))
+        # Only the reader for JPEG, because the others are of no use here and each could have a fault
+        image = Image.open(io.BytesIO(data), formats=("JPEG",))
         if image.format != "JPEG":
             raise ValueError("not a JPEG")
         if max(image.size) > max_side:
@@ -1098,7 +1132,7 @@ def create_app(
         )
 
     def validate_guard_id(guard_id: str) -> None:
-        if not GUARD_ID_PATTERN.match(guard_id):
+        if not GUARD_ID_PATTERN.fullmatch(guard_id):
             raise HTTPException(status_code=400, detail="invalid guard id")
 
     def check_guard(guard_id: str, token: Optional[str]) -> None:
@@ -1687,6 +1721,9 @@ def create_app(
 
     # Without the pages that describe all requests, which FastAPI otherwise shows to everybody
     app = FastAPI(title="OnlyGuarder server", docs_url=None, redoc_url=None, openapi_url=None)
+    page = VIEWER_DIR / "index.html"
+    # Read as text, which turns every line break into one character, as the browser does before it counts the checksums
+    app.add_middleware(SafeHeaders, rules=page_rules(page.read_text(encoding="utf-8") if page.exists() else ""))
     app.state.setup_code = setup_state["code"]
 
     @app.exception_handler(RequestValidationError)

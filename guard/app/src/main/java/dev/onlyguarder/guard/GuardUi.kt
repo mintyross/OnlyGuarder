@@ -72,6 +72,7 @@ enum class GuardUiStatus {
     PAUSED_IN_VIEWER,
     PAUSED_BY_BATTERY,
     CAMERA_BLOCKED,
+    PHONE_FULL,
     STOPPED,
     STARTING,
 }
@@ -286,13 +287,14 @@ private fun stateOf(state: GuardUiState): Pair<String, Tone> = when (state.statu
     GuardUiStatus.RECORDING -> "Recording" to if (state.server == GuardUiServer.SILENT) Tone.WAITS else Tone.GOOD
     GuardUiStatus.PAUSED_BY_OWNER, GuardUiStatus.PAUSED_IN_VIEWER -> "Paused" to Tone.QUIET
     GuardUiStatus.PAUSED_BY_BATTERY -> "Battery low" to Tone.WAITS
-    GuardUiStatus.CAMERA_BLOCKED -> "Not recording" to Tone.ALERT
+    GuardUiStatus.CAMERA_BLOCKED, GuardUiStatus.PHONE_FULL -> "Not recording" to Tone.ALERT
     GuardUiStatus.STOPPED -> "Stopped" to Tone.QUIET
     GuardUiStatus.STARTING -> "Starting" to Tone.QUIET
 }
 
 private fun warningOf(state: GuardUiState): Pair<String, Tone>? = when {
     state.status == GuardUiStatus.CAMERA_BLOCKED -> "Another app uses the camera, or Android does not allow it. The Guard keeps trying." to Tone.ALERT
+    state.status == GuardUiStatus.PHONE_FULL -> "This phone is full. Recording goes on when there is room again." to Tone.ALERT
     state.status == GuardUiStatus.PAUSED_BY_BATTERY -> "Recording goes on at 20% or on the charger. Footage is still sent." to Tone.WAITS
     state.status == GuardUiStatus.PAUSED_IN_VIEWER -> "Paused in the viewer. It can only be resumed there." to Tone.WAITS
     state.status == GuardUiStatus.RECORDING && state.server == GuardUiServer.SILENT -> "The server does not answer. Footage waits on this phone." to Tone.WAITS

@@ -32,6 +32,12 @@ class MainActivityTest {
     @get:Rule val rule = createEmptyComposeRule()
 
     private val app = RuntimeEnvironment.getApplication()
+
+    @Test fun androidCopiesNothingOfTheAppAnywhere() {
+        // Its key to the server and the waiting footage would else go into a backup at Google
+        assertEquals(0, app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_ALLOW_BACKUP)
+    }
+
     private var refusesSensitivity = false
     private val server = FakeServer { request ->
         when {

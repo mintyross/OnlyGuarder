@@ -3,6 +3,7 @@ import time
 
 from playwright.sync_api import expect
 
+from conftest import until
 from home import CLIP
 
 
@@ -133,7 +134,7 @@ def test_the_grid_is_remembered(admin):
     page.get_by_role("button", name="Grid").click()
     tiles = page.locator(".moments.tiles .moment")
     expect(tiles).to_have_count(3)
-    page.wait_for_function("[...document.querySelectorAll('.moment-picture img')].filter((picture) => picture.naturalWidth > 0).length === 3")
+    until(page, "[...document.querySelectorAll('.moment-picture img')].filter((picture) => picture.naturalWidth > 0).length === 3")
     page.reload()
     expect(tiles).to_have_count(3)
     page.get_by_role("button", name="List").click()
@@ -145,8 +146,8 @@ def test_an_incident_plays_with_its_camera_and_time(admin):
     page = open_incident(admin)
     expect(page.locator(".modal .caption")).to_contain_text("Kitchen camera")
     expect(page.locator(".caption-time")).to_have_text(events_of(page).nth(1).locator(".moment-when span").first.inner_text())
-    page.wait_for_function("document.querySelector('.modal video').readyState >= 1")
-    page.wait_for_function("document.querySelector('.modal track')?.track.cues?.length > 0")
+    until(page, "document.querySelector('.modal video').readyState >= 1")
+    until(page, "document.querySelector('.modal track')?.track.cues?.length > 0")
     page.keyboard.press("Escape")
     expect(page.locator(".modal")).to_be_hidden()
     expect(events_of(page).nth(1)).to_be_focused()
@@ -212,7 +213,7 @@ def test_the_whole_recording_replaces_a_clip_that_fails(admin):
     events_of(page).filter(has_text="Kitchen camera").nth(1).click()
     expect(page.locator(".modal-note")).to_contain_text("the whole recording is shown")
     # Two seconds before the motion begins
-    page.wait_for_function("Math.abs(document.querySelector('.modal video').currentTime - 8) < 1.5")
+    until(page, "Math.abs(document.querySelector('.modal video').currentTime - 8) < 1.5")
 
 
 def test_a_recording_that_fails_too_says_so(admin):

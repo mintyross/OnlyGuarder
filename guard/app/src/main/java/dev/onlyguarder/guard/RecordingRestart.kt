@@ -63,7 +63,10 @@ object RecordingRestart {
             .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + SILENT_MS, silent)
     }
 
-    fun askForTap(context: Context) {
+    fun askForTap(context: Context) = tell(context, "Tap to open the app, so it can use the camera.")
+
+    /** Says that nothing is recorded, and why. It goes away once recording runs. */
+    fun tell(context: Context, why: String) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -77,7 +80,7 @@ object RecordingRestart {
             NOTIFICATION_ID,
             NotificationCompat.Builder(context, CHANNEL_ID)
                 .setContentTitle("OnlyGuarder is not recording")
-                .setContentText("Tap to open the app, so it can use the camera.")
+                .setContentText(why)
                 .setSmallIcon(R.drawable.ic_shield)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(tap)

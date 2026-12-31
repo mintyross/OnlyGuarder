@@ -1,4 +1,17 @@
-## 2026-12-31, bugs of the server under load and abuse (this commit, after f8a6798)
+## 2026-12-31, security review and a phone without room (this commit, after e2e86e4)
+
+Before: CI passed for e2e86e4 in all eight jobs, also the new `install`: a fresh Debian installs the package, updates by the button and takes a broken version back.
+Reviewed: login, rights of every request, pairing, the introducer, the updater, the installer, the permissions of both apps, and the packages. No serious finding is open.
+Repaired, server: every answer carries rules for the browser. The viewer page runs only its own two scripts, no other page can show it inside of itself, and it cannot send anything elsewhere (`page_rules` in `main.py`). Pictures of the phones go only to the reader for JPEG. An id of a camera can no longer end with a line break.
+Repaired, Guard: **Android could copy the key of the phone and waiting footage into a backup at Google.** That is off now. On a phone without room, recordings failed without a word while the app said *Recording*. With less than 300 MB left it now stops, says *Not recording* and why, tells the viewer, keeps the live picture and the motion, and goes on by itself. Phones get this with the next release.
+Verified: 833 tests of the server exist, and those around the changes pass. All viewer tests pass under the new rules, which the tests watch too. 100 tests of the Guard, one fails only on Windows, as before. On an emulator with Android 17, the phone was filled and emptied. Homes made by v0.1.10, v0.1.12, app-v0.7.0 and b9f55e7 keep accounts, keys and footage with the new server.
+Known and left: Pillow 13.0.0 has CVE-2026-137940, which needs functions that OnlyGuarder does not use, and there is no repaired version yet. `ws` inside of wrangler has four, which only matter for its test server on a developer's computer. An update is as trustworthy as the account at GitHub that publishes it.
+Not verified: CI, Android 7, 10 and 14, a slow disk, and a real power cut.
+Next step: README and documents.
+
+---
+
+## 2026-12-31, bugs of the server under load and abuse (e2e86e4)
 
 Before: CI for f8a6798 passed in seven of eight jobs. The new job `install` failed: the updater runs the tests of the server with settings of its own, and the tests of the updater took them over. A home that updated from a package would have stopped there. `conftest.py` removes them now. The commit before this one took away unused code and moved the throwaway home of the Viewer app to `viewer-app/device-test/viewer_home.py`.
 Repaired, footage: a recording is written to the disk completely before the phone hears that it is stored, because the phone deletes its copy then. A recording or picture that arrives twice at the same time no longer fails. Half-stored files are removed at the start. With less than 500 MB of free space the server refuses new recordings, tells the admins once, and the phones keep theirs.

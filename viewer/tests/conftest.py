@@ -3,6 +3,7 @@ Opens the viewer in a real browser. Every test has a home of its own, and it als
 the server answers with one that the test did not name, or when the page asks for anything outside this home.
 """
 import os
+import time
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
@@ -46,6 +47,14 @@ def strict_home(tmp_path):
     home.stop()
 
 
+def until(page, words, seconds=8):
+    """Waits until these words of JavaScript are true. Playwright's own way runs a text inside of the page, which the page forbids."""
+    ends = time.monotonic() + seconds
+    while not page.evaluate(words):
+        assert time.monotonic() < ends, f"never true: {words}"
+        page.wait_for_timeout(30)
+
+
 class Visit:
     """One browser at one home. expected holds the answers that a test provokes, such as (401, "/login")."""
 
@@ -61,6 +70,8 @@ class Visit:
             self.context.add_init_script(APP)
         self.page = self.context.new_page()
         self.page.on("pageerror", lambda error: self.faults.append(f"the page threw: {error}"))
+        # The server tells the browser what the page may do. Something new in the page may need a change in page_rules()
+        self.page.on("console", lambda line: self.faults.append(line.text) if "Content Security Policy" in line.text else None)
         self.page.on("response", self.check_answer)
         self.page.on("request", self.check_address)
 

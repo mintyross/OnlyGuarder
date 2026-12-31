@@ -269,3 +269,27 @@ def test_a_limit_of_nothing_from_an_older_version_deletes_nothing(careful, tmp_p
     for start in (1000, 1060):
         assert admin.post("/guards/guard-1/segments", data={"started_at": start, "ended_at": start + 60}, files=video, headers={"X-Guard-Token": "token-1"}).status_code == 200
     assert len(admin.get("/guards/guard-1/segments").json()) == 2 and admin.get("/admin/settings").json()["quota_bytes"] is None
+
+
+def test_every_answer_carries_the_rules_for_the_browser(tmp_path):
+    client = TestClient(create_app(data_dir=tmp_path, admin_password=ADMIN))
+    for path, status in (("/", 200), ("/layout", 401), ("/nothing-here", 404)):
+        reply = client.get(path)
+        assert reply.status_code == status
+        rules = reply.headers["content-security-policy"]
+        assert "frame-ancestors 'none'" in rules and reply.headers["x-content-type-options"] == "nosniff"
+        # Both scripts of the page are named, and no other one may run
+        scripts = next(rule for rule in rules.split("; ") if rule.startswith("script-src "))
+        assert scripts.count("'sha256-") == client.get("/").text.count("<script>") == 2 and "unsafe" not in scripts
+
+
+def test_a_picture_that_is_not_a_jpeg_never_reaches_its_reader(monkeypatch):
+    held = io.BytesIO()
+    Image.new("I", (8, 8)).save(held, "TIFF")
+    with pytest.raises(main.HTTPException):
+        main.validate_jpeg_upload(held.getvalue(), 10**6, 1000, "picture")
+    asked = []
+    original = main.Image.open
+    monkeypatch.setattr(main.Image, "open", lambda file, formats=None: asked.append(formats) or original(file, formats=formats))
+    main.validate_jpeg_upload(PICTURE, 10**6, 1000, "picture")
+    assert asked == [("JPEG",)]

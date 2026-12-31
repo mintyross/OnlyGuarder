@@ -16,6 +16,9 @@
     <application
         android:icon="@mipmap/ic_launcher"
         android:label="OnlyGuarder"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/nothing_leaves_this_phone"
         android:usesCleartextTraffic="true">
 
         <!-- Plain HTTP is allowed only because the server sits on the home LAN. HTTPS comes later. -->

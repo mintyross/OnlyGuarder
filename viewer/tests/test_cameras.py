@@ -2,6 +2,7 @@
 import pytest
 from playwright.sync_api import expect
 
+from conftest import until
 from home import JPEG, picture
 
 
@@ -17,7 +18,7 @@ def test_the_cameras_stand_room_by_room(admin):
     page = admin.open("#/cameras")
     expect(names(page)).to_have_text(["Front door", "Kitchen camera", "Garage camera"])
     kitchen, garage = page.locator(".wall-tile").nth(1), page.locator(".wall-tile").nth(2)
-    page.wait_for_function("document.querySelector('.wall-tile img')?.naturalWidth > 0")
+    until(page, "document.querySelector('.wall-tile img')?.naturalWidth > 0")
     expect(kitchen.locator(".state-dot")).to_have_class("state-dot")
     expect(garage.locator(".wall-state")).to_have_text("Offline")
     expect(garage).to_contain_text("No picture yet")

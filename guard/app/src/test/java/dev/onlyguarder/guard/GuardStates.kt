@@ -25,6 +25,7 @@ object GuardStates {
         "paused in viewer" to camera.copy(status = GuardUiStatus.PAUSED_IN_VIEWER),
         "battery" to camera.copy(status = GuardUiStatus.PAUSED_BY_BATTERY, battery = "12%"),
         "blocked" to camera.copy(status = GuardUiStatus.CAMERA_BLOCKED),
+        "phone is full" to camera.copy(status = GuardUiStatus.PHONE_FULL, server = GuardUiServer.SILENT, waitingToSend = 4210),
         "stopped" to camera.copy(status = GuardUiStatus.STOPPED, serviceRunning = false, roomName = "", cameraName = "guard-1", waitingToSend = 0),
         "message" to camera.copy(message = "Not saved. The server refused it (HTTP 500) and may need an update.", messageIsAlert = true),
         "quiet message" to camera.copy(message = "Pair this phone first."),

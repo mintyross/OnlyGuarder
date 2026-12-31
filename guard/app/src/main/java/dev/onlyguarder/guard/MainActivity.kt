@@ -717,6 +717,7 @@ class MainActivity : ComponentActivity() {
             current == null -> if (config.isComplete && GuardConfig.isServiceEnabled(this) && mayRecord()) GuardUiStatus.STARTING else GuardUiStatus.STOPPED
             current.pausedByOwner -> GuardUiStatus.PAUSED_BY_OWNER
             current.pausedInViewer -> GuardUiStatus.PAUSED_IN_VIEWER
+            current.phoneFull -> GuardUiStatus.PHONE_FULL
             // A camera that has only just been opened gives nothing either
             blocked -> if (SystemClock.elapsedRealtime() - blockedSinceMs < CAMERA_OPENS_MS) GuardUiStatus.STARTING else GuardUiStatus.CAMERA_BLOCKED
             current.recording -> GuardUiStatus.RECORDING

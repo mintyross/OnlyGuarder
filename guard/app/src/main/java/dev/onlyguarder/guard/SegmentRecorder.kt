@@ -93,6 +93,10 @@ class SegmentRecorder(
     @Volatile var hasRecorded = false
         private set
 
+    /** True while nothing is recorded because the phone has no room left. The picture and the motion go on. */
+    @Volatile var isPhoneFull = false
+        private set
+
     /** False when the recorder should record but gets nothing, for example because Android refuses the camera. */
     val isCapturing: Boolean
         get() = idleSinceMs.let { it == 0L || SystemClock.elapsedRealtime() - it < IDLE_GRACE_MS }
@@ -341,6 +345,15 @@ class SegmentRecorder(
         if (cameraDevice == null) return
         val tmp = File(outputDir, TEMP_NAME)
         tmp.delete()
+        // A recording on a full phone fails without a word, and the phone itself needs some room to keep working
+        isPhoneFull = outputDir.usableSpace < KEPT_FREE_BYTES
+        if (isPhoneFull) {
+            Log.w(TAG, "No room for recordings")
+            if (captureSession == null) openSession()
+            handler.removeCallbacks(retrySegment)
+            handler.postDelayed(retrySegment, RETRY_MS)
+            return
+        }
         try {
             if (analysisReader == null) throw IllegalStateException("Analysis reader is not ready")
             val rec = MediaRecorder()
@@ -554,6 +567,8 @@ class SegmentRecorder(
         // Longer than the gap between two segments and one new try
         private const val IDLE_GRACE_MS = 10_000L
         private const val STOP_TIMEOUT_MS = 3_000L
+        // About ten recordings of a minute in the largest size
+        private const val KEPT_FREE_BYTES = 300_000_000L
         private const val SETTLE_MS = 2_000L
         // Most phones mount the back camera this way, used only if the camera does not report its mounting
         private const val DEFAULT_SENSOR_ORIENTATION = 90

@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pytest
 from playwright.sync_api import expect
 
-from conftest import PHONE
+from conftest import PHONE, until
 from home import ADMIN, ADMIN_PASSWORD
 
 DAY_S = 86_400
@@ -15,7 +15,7 @@ SHOWN = "[...document.querySelectorAll('.live-frame video')].find((video) => !vi
 def open_at(visit, seconds):
     """The camera page at this many seconds after the start of the footage, already playing."""
     page = visit.open(f"#/camera/cam-kitchen?t={int(visit.home.footage_from + seconds)}")
-    page.wait_for_function(f"{SHOWN}?.readyState >= 2")
+    until(page, f"{SHOWN}?.readyState >= 2")
     return page
 
 
@@ -45,7 +45,7 @@ def drag(page, start, end):
 
 def pause(page):
     page.locator(".stage-bar .play").click()
-    page.wait_for_function(f"{SHOWN}.paused && !{SHOWN}.seeking")
+    until(page, f"{SHOWN}.paused && !{SHOWN}.seeking")
 
 
 def moment(page):
@@ -55,7 +55,7 @@ def moment(page):
 
 def test_the_live_picture_is_shown(admin):
     page = open_live(admin)
-    page.wait_for_function("document.querySelector('.live-frame img')?.naturalWidth > 0")
+    until(page, "document.querySelector('.live-frame img')?.naturalWidth > 0")
     live = page.get_by_role("button", name="Live", exact=True)
     expect(live).to_have_class(re.compile(r"\bon\b"))
     expect(live).to_be_disabled()
@@ -91,14 +91,14 @@ def test_play_pause_and_back_to_live(admin):
     play = page.locator(".stage-bar .play")
     expect(play).to_have_accessible_name("Play (K)")
     play.click()
-    page.wait_for_function(f"{SHOWN}?.currentTime > 0.3")
+    until(page, f"{SHOWN}?.currentTime > 0.3")
     # From the live picture, the newest recording follows
     assert moment(page)[0] == admin.home.segments[-1]
     expect(play).to_have_accessible_name("Pause (K)")
     expect(page.locator(".live-frame img")).to_be_hidden()
     pause(page)
     play.click()
-    page.wait_for_function(f"!{SHOWN}.paused")
+    until(page, f"!{SHOWN}.paused")
     page.get_by_role("button", name="Live", exact=True).click()
     expect(page.locator(".live-frame img")).to_be_visible()
     expect(page.locator(".stage-time")).to_be_empty()
@@ -112,7 +112,7 @@ def test_live_leads_back_to_today(admin):
     expect(page.locator(".tl-playhead")).to_be_hidden()
     page.get_by_role("button", name="Today").click()
     page.locator(".stage-bar .play").click()
-    page.wait_for_function(f"{SHOWN}?.readyState >= 2")
+    until(page, f"{SHOWN}?.readyState >= 2")
     page.get_by_role("button", name="Previous day").click()
     expect(page.locator(".tl-note")).to_have_text("No footage")
     page.get_by_role("button", name="Live", exact=True).click()
@@ -129,7 +129,7 @@ def test_an_address_with_a_moment_opens_there(admin):
 
 def test_playback_goes_on_into_the_next_recording(admin):
     page = open_at(admin, 58)
-    page.wait_for_function(f"Number({SHOWN}.dataset.segId) === {admin.home.segments[1]} && {SHOWN}.currentTime > 0.2")
+    until(page, f"Number({SHOWN}.dataset.segId) === {admin.home.segments[1]} && {SHOWN}.currentTime > 0.2")
     expect(page.locator(".stage-bar .play")).to_have_accessible_name("Pause (K)")
 
 
@@ -138,10 +138,10 @@ def test_a_motion_plays_in_the_page_or_as_its_clip(admin):
     expect(page.locator(".cam-side h2")).to_have_text("2 today")
     row = page.locator(".moment-row").last
     row.locator(".moment").click()
-    page.wait_for_function(f"{SHOWN}?.readyState >= 2 && {SHOWN}.currentTime >= 10")
+    until(page, f"{SHOWN}?.readyState >= 2 && {SHOWN}.currentTime >= 10")
     assert moment(page)[0] == admin.home.segments[1]
     row.get_by_role("button", name="Open the clip").click()
-    page.wait_for_function("document.querySelector('.modal video').readyState >= 1")
+    until(page, "document.querySelector('.modal video').readyState >= 1")
     page.locator(".modal").get_by_role("button", name="Close").click()
     expect(page.locator(".modal")).to_be_hidden()
 
@@ -162,9 +162,9 @@ def test_the_buttons_jump_ten_seconds(admin):
     pause(page)
     before = moment(page)[1]
     page.get_by_role("button", name="Forward 10 seconds").click()
-    page.wait_for_function(f"Math.abs({SHOWN}.currentTime - {before + 10}) < 0.6")
+    until(page, f"Math.abs({SHOWN}.currentTime - {before + 10}) < 0.6")
     page.get_by_role("button", name="Back 10 seconds").click()
-    page.wait_for_function(f"Math.abs({SHOWN}.currentTime - {before}) < 0.6")
+    until(page, f"Math.abs({SHOWN}.currentTime - {before}) < 0.6")
 
 
 @pytest.mark.parametrize("key, change", [("ArrowRight", 5), ("ArrowLeft", -5), ("l", 10), ("j", -10)])
@@ -173,7 +173,7 @@ def test_the_keyboard_jumps(admin, key, change):
     pause(page)
     before = moment(page)[1]
     page.keyboard.press(key)
-    page.wait_for_function(f"Math.abs({SHOWN}.currentTime - {before + change}) < 0.6")
+    until(page, f"Math.abs({SHOWN}.currentTime - {before + change}) < 0.6")
 
 
 def test_the_keyboard_plays_mutes_and_fills_the_screen(admin):
@@ -182,14 +182,14 @@ def test_the_keyboard_plays_mutes_and_fills_the_screen(admin):
     page.locator("body").focus()
     page.evaluate("document.activeElement.blur()")
     page.keyboard.press("k")
-    page.wait_for_function(f"!{SHOWN}.paused")
+    until(page, f"!{SHOWN}.paused")
     page.keyboard.press("m")
     expect(page.get_by_role("button", name="Unmute")).to_be_visible()
     assert page.evaluate(f"{SHOWN}.muted")
     page.keyboard.press("f")
-    page.wait_for_function("document.fullscreenElement?.className.includes('live-frame')")
+    until(page, "document.fullscreenElement?.className.includes('live-frame')")
     page.keyboard.press("f")
-    page.wait_for_function("!document.fullscreenElement")
+    until(page, "!document.fullscreenElement")
 
 
 def test_keys_typed_into_a_field_do_not_play(admin):
@@ -205,7 +205,7 @@ def test_the_speed_changes(admin):
     assert page.evaluate(f"{SHOWN}.playbackRate") == 4
     # The keys belong to the video again, not to the list of speeds
     page.keyboard.press("k")
-    page.wait_for_function(f"{SHOWN}.paused")
+    until(page, f"{SHOWN}.paused")
 
 
 def test_the_timeline_seeks_and_zooms(admin):
@@ -222,7 +222,7 @@ def test_the_timeline_seeks_and_zooms(admin):
     expect(page.locator(".day-choice")).to_contain_text(re.compile(r"\d\d:\d\d:\d\d"))
     assert moment(page)[0] == admin.home.segments[1]
     page.mouse.up()
-    page.wait_for_function(f"Number({SHOWN}?.dataset.segId) === {admin.home.segments[0]} && {SHOWN}.currentTime > 25")
+    until(page, f"Number({SHOWN}?.dataset.segId) === {admin.home.segments[0]} && {SHOWN}.currentTime > 25")
     assert moment(page)[1] < 40
     expect(page.locator(".day-choice")).to_contain_text("Today")
 
@@ -300,7 +300,7 @@ def test_a_finger_moves_a_zoomed_timeline_and_a_tap_seeks(touched):
     footage = touched.locator(".tl-seg").last.bounding_box()
     fingers.send("Start", (footage["x"] + footage["width"] * 0.8 - fingers.box["x"]) / fingers.box["width"])
     fingers.send("End")
-    touched.wait_for_function(f"{SHOWN}?.dataset.segId !== '{before[0]}'")
+    until(touched, f"{SHOWN}?.dataset.segId !== '{before[0]}'")
 
 
 def test_a_second_finger_ends_the_choice_of_a_part(touched):
@@ -312,7 +312,7 @@ def test_a_second_finger_ends_the_choice_of_a_part(touched):
     fingers.send("Start", 0.45, 0.6)
     expect(touched.locator(".tl-selection")).to_be_hidden()
     fingers.send("Move", 0.3, 0.8)
-    touched.wait_for_function(f"{ZOOM} > 2")
+    until(touched, f"{ZOOM} > 2")
     fingers.send("End")
 
 
@@ -322,7 +322,7 @@ def test_a_finger_scrolls_the_page_over_the_timeline(touched):
     fingers = Fingers(touched)
     fingers.move((0.5,), (0.5,), lower=-200)
     fingers.send("End")
-    touched.wait_for_function(f"scrollY > {top + 50}")
+    until(touched, f"scrollY > {top + 50}")
     assert moment(touched) == before
 
 
@@ -331,7 +331,7 @@ def test_a_click_near_a_mark_opens_its_beginning(admin):
     mark = page.locator(".tl-inc").last.bounding_box()
     # Four pixels are five minutes, so without help nobody would hit the motion
     page.mouse.click(mark["x"] + mark["width"] + 4, mark["y"] + 5)
-    page.wait_for_function(f"{SHOWN}?.readyState >= 2")
+    until(page, f"{SHOWN}?.readyState >= 2")
     segment, second = moment(page)
     assert segment == admin.home.segments[2] and 10 <= second < 15
 
@@ -498,10 +498,10 @@ def test_the_footage_is_listed_and_plays(admin):
     expect(rows.first).to_contain_text("1 min 0 s")
     expect(rows.first).to_contain_text("1 motion")
     rows.nth(1).locator(".moment").click()
-    page.wait_for_function(f"{SHOWN}?.readyState >= 2")
+    until(page, f"{SHOWN}?.readyState >= 2")
     assert moment(page)[0] == admin.home.segments[1]
     rows.first.get_by_role("button", name="Open the recording").click()
-    page.wait_for_function("document.querySelector('.modal video').readyState >= 1")
+    until(page, "document.querySelector('.modal video').readyState >= 1")
     page.locator(".modal").get_by_role("button", name="Close").click()
     expect(page.locator(".modal")).to_be_hidden()
 
@@ -554,7 +554,7 @@ def test_the_day_stays_where_it_is_when_a_phone_is_turned(phone):
     middle = "(() => { const wrap = document.querySelector('.timeline-wrap'); return wrap.scrollLeft / wrap.scrollWidth; })()"
     before = page.evaluate(middle)
     page.set_viewport_size({"width": 844, "height": 390})
-    page.wait_for_function(f"document.querySelector('.timeline-wrap').clientWidth > 600 && Math.abs({middle} - {before}) < 0.001")
+    until(page, f"document.querySelector('.timeline-wrap').clientWidth > 600 && Math.abs({middle} - {before}) < 0.001")
 
 
 def test_new_motion_appears_without_stopping_the_video(admin):

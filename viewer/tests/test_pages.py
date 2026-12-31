@@ -2,7 +2,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from conftest import PHONE
+from conftest import PHONE, until
 from home import ADMIN, ADMIN_PASSWORD
 
 SECTIONS = {
@@ -248,5 +248,5 @@ def test_the_timeline_arrives_exactly_at_the_step(moving):
         button = page.get_by_role("button", name=step, exact=True)
         button.click()
         expect(button).to_have_attribute("aria-pressed", "true")
-        page.wait_for_function(f"Math.abs({wide} - {zoom}) < 0.05")
+        until(page, f"Math.abs({wide} - {zoom}) < 0.05")
     expect(page.locator(".timeline-wrap")).to_have_class("timeline-wrap")
