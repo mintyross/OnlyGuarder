@@ -78,7 +78,7 @@ object RecordingRestart {
             NotificationCompat.Builder(context, CHANNEL_ID)
                 .setContentTitle("OnlyGuarder is not recording")
                 .setContentText("Tap to open the app, so it can use the camera.")
-                .setSmallIcon(android.R.drawable.ic_menu_camera)
+                .setSmallIcon(R.drawable.ic_shield)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(tap)
                 .build(),

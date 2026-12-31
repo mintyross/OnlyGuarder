@@ -65,4 +65,10 @@ class ReleaseUpdateTest {
         assertFalse(ReleaseUpdate.isUpdate("dev.onlyguarder.viewer", 3_000, app, 1_008))
         assertFalse(ReleaseUpdate.isUpdate(null, null, app, 1_008))
     }
+
+    @Test
+    fun notesAreShownWithoutTheMarksOfGitHub() {
+        val notes = "## What's Changed\r\n* The **Guard** has a new look\r\n- It is faster\r\n\r\n\r\n**Full Changelog**: https://github.com/x/compare/v1...v2"
+        assertEquals("\u2022 The Guard has a new look\n\u2022 It is faster", ReleaseUpdate.plainNotes(notes))
+    }
 }

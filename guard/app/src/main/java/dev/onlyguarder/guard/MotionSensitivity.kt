@@ -9,14 +9,15 @@ enum class MotionSensitivity(
     val pixelDelta: Int,
     /** Share of blocks that must change before a frame counts as motion. */
     val changedFraction: Double,
+    val label: String,
 ) {
     // Blocks average 16 pixels, so sensor noise is about four times smaller than on single pixels.
     // These values came from a simulation with noise of 12 levels per pixel, which gave no false events
     // at any position. They are a starting point and are tuned on the phone.
-    LOW(pixelDelta = 25, changedFraction = 0.04),
-    MEDIUM(pixelDelta = 20, changedFraction = 0.015),
-    HIGH(pixelDelta = 18, changedFraction = 0.007),
-    MAXIMUM(pixelDelta = 15, changedFraction = 0.004);
+    LOW(pixelDelta = 25, changedFraction = 0.04, label = "Low"),
+    MEDIUM(pixelDelta = 20, changedFraction = 0.015, label = "Medium"),
+    HIGH(pixelDelta = 18, changedFraction = 0.007, label = "High"),
+    MAXIMUM(pixelDelta = 15, changedFraction = 0.004, label = "Max");
 
     companion object {
         val DEFAULT = MEDIUM

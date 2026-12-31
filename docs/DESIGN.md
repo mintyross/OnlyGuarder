@@ -73,6 +73,16 @@ A number has a button on each side, built by `settingsStepper`, and can also be 
 
 From outside, only what has the class `works-outside` can be pressed. The rest still tells its state, without the arrow.
 
+## The Guard
+
+The Guard has the same look, drawn with Compose. `Look.kt` holds its colours, sizes and signs, and `Parts.kt` its boxes, rows, buttons, fields and windows. `GuardColorsTest` compares the colours and signs with `viewer/index.html`, so a change there must be made in both.
+
+It has three pages, *Camera*, *Setup* and *Device*, and the title of the first is the state of the recording. Its menu floats like the one of the viewer. On its side, or on a tablet, it becomes a rail, and the picture stays still beside the rest. Controls are 48 high, because they are always pressed with a finger. With very large letters, two texts of a row stand below each other, and so do the parts of a choice.
+
+The lock is the door of the Guard, in the form of the login. Behind it nothing of the app exists on the screen, not even for a screen reader, and no window can stand over it. It says that recording goes on only while that is true.
+
+The icon is the sign on the dark surface. The Viewer app gets a matching one.
+
 ## Rules
 
 A label stands on one line and never leaves its box. A name that is too long is cut, with the full name under the mouse, and a state such as *offline* is never cut. The title of the Dashboard is the state of the home. It says *All quiet* only when every camera is online and records.

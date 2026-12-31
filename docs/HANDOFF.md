@@ -1,3 +1,18 @@
+## 2026-12-31, the Guard in the new look (this commit, after 5275691)
+
+Before: CI passed for 5275691 in all seven jobs. The owner asked for the Guard next.
+Done: every screen of the Guard has the look of the viewer, with the same colours, signs, menu and three themes: *Camera*, *Setup* in three steps, *Device*, the lock and all windows. The app has an icon of its own. `Look.kt` and `Parts.kt` are new, and the hidden old views of `MainActivity.kt` and `MotionMeterView.kt` are gone. What the Guard records and sends did not change. The rules are in `docs/DESIGN.md`.
+Changed on purpose: the steps of the setup have a way back. An address without `http://` is accepted. A warning appears before another camera's id would delete footage that was not sent. Notes of a new version are shown without the marks of GitHub. A debug build has an id of its own.
+Repaired: a wrong password said nothing. The question *Stop the Guard service?* and the window of an update could stay above the lock. The lock said that recording continues also while it was stopped. The room was always *Room not set*. A recording size that the server refused was not explained.
+Verified on the Windows computer: 98 of 99 tests pass, and the last one fails only on Windows, as before. New are 26 tests that measure 35 states on six sizes with three sizes of letters, check the contrast in both themes, press every button, and use the whole app against a small server. Six faults put into a copy are all noticed.
+Verified on an emulator (Android 17) with a throwaway home: password, pairing, name, room, the questions of Android, live picture, stop and start, both themes, the keyboard, the phone on its side, letters at 200%, and the lock after sleep.
+Not verified before the push: CI, a real phone, Android 7 to 16, and an update from 0.1.12.
+Lost by mistake: a script of this session cleared the data of the older Guard in the emulator, which played `test-1`. That camera stays offline. Its footage at home is untouched.
+Pending, owner: remove `test-1`, which was planned anyway. Phones get this Guard only with a release. The rest is as in the entries below.
+Next step: the pairing page at Cloudflare in one go, and then the colours, bars and icon of the Viewer app.
+
+---
+
 ## 2026-12-31, the first account is created in the viewer (this commit, after d90bfd2)
 
 Before: CI passed for d90bfd2 in all seven jobs. The owner asked for the page that creates the admin account next.

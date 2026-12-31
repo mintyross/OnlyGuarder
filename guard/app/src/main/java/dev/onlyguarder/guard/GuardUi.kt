@@ -1,523 +1,630 @@
 package dev.onlyguarder.guard
 
 import android.view.TextureView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.util.Locale
 
-/** Destinations rendered by [GuardUi]. Navigation remains owned by the hosting Activity. */
+/** The places of the menu. The activity decides which one is open. */
 enum class GuardUiScreen { GUARD, SETUP, DEVICE }
 
-/** Runtime status shown on the Guard destination. */
+/** What the phone does now. */
 enum class GuardUiStatus {
-    RECORDING_CONNECTED,
-    RECORDING_UNREACHABLE,
+    RECORDING,
     PAUSED_BY_OWNER,
     PAUSED_IN_VIEWER,
     PAUSED_BY_BATTERY,
     CAMERA_BLOCKED,
-    MOVING,
     STOPPED,
     STARTING,
 }
 
-/** Update check state shown on the Device destination. */
+/** Whether the server at home answers. */
+enum class GuardUiServer { UNKNOWN, CONNECTED, SILENT }
+
 enum class GuardUiUpdateStatus { IDLE, CHECKING, CURRENT, AVAILABLE, FAILED }
 
-/** Lock overlay mode. The host owns authentication, persistence, and lock timing. */
+/** The screen before all others. The activity checks the password and decides when it is asked for. */
 enum class GuardUiLockMode { NONE, LOCKED, SET_PASSWORD }
 
+/** A window over the screen. */
+sealed interface GuardUiWindow {
+    object StopService : GuardUiWindow
+    object ForgotPassword : GuardUiWindow
+    data class Update(val version: String, val notes: String) : GuardUiWindow
+    data class UpdateProblem(val text: String) : GuardUiWindow
+}
+
+data class GuardUiRoom(val id: Int?, val name: String)
+
 /**
- * Immutable presentation model for the Guard Compose surface.
- *
- * Text values are safe-to-display UI copy. Do not pass credentials or device tokens through
- * [statusDetail], [updateDetail], or other status strings. The host owns persistence and service
- * state; this object only tells the UI what to render.
+ * Everything that the screens show. They keep nothing themselves, except how far they are scrolled.
+ * It never holds the token of the phone.
  */
 data class GuardUiState(
     val screen: GuardUiScreen = GuardUiScreen.GUARD,
+    val dark: Boolean = true,
+    val theme: GuardTheme = GuardTheme.SYSTEM,
     val status: GuardUiStatus = GuardUiStatus.STOPPED,
-    val statusDetail: String = "Ready to start.",
-    val cameraName: String = "Unnamed camera",
-    val roomName: String = "Room not set",
-    val serverConnected: Boolean = false,
-    val lastContact: String = "Not available",
+    val moving: Boolean = false,
+    val server: GuardUiServer = GuardUiServer.UNKNOWN,
+    val lastContact: String = "",
+    val waitingToSend: Int = 0,
+    val cameraName: String = "",
+    val roomName: String = "",
     val motionScore: Double = 0.0,
-    val motionThreshold: Double = 0.0,
-    val sensitivity: String = "Normal",
-    val sensitivityChoices: List<String> = listOf("Low", "Normal", "High"),
-    val resolution: String = "Default",
-    val resolutionChoices: List<String> = listOf("Low", "Default", "High"),
-    val actualResolution: String = "Not available",
+    val sensitivity: MotionSensitivity = MotionSensitivity.DEFAULT,
+    val resolution: VideoResolution = VideoResolution.DEFAULT,
+    /** What the phone records, or null while it does not */
+    val actualResolution: VideoResolution? = null,
     val audioEnabled: Boolean = false,
+    val serviceRunning: Boolean = false,
+    val previewFrameWidth: Int = 16,
+    val previewFrameHeight: Int = 9,
+    val paired: Boolean = false,
+    val removed: Boolean = false,
+    val pairingStep: Int = 1,
     val serverUrl: String = "",
     val guardId: String = "",
     val pairingCode: String = "",
     val pairingName: String = "",
-    val pairingRoom: String = "",
-    val roomChoices: List<String> = emptyList(),
-    val pairingStep: Int = 1,
-    val setupMessage: String = "",
-    val setupError: Boolean = false,
+    /** Null when they could not be read */
+    val rooms: List<GuardUiRoom>? = null,
+    val pairingRoom: Int? = null,
+    /** Whether footage would be deleted, because another address or id makes this phone another camera */
+    val dropsFootage: Boolean = false,
+    val formError: String = "",
+    val formBusy: Boolean = false,
     val appVersion: String = "",
     val androidVersion: String = "",
-    val batterySummary: String = "Not available",
-    val permissionSummary: String = "Not available",
-    val cameraPermission: String = "Not available",
-    val microphonePermission: String = "Not available",
-    val serviceRunning: Boolean = false,
-    // Null on phones that need no setting to record again after a restart
+    val battery: String = "",
+    val cameraAllowed: Boolean = true,
+    val microphoneAllowed: Boolean = true,
+    /** Null on phones that need no setting to record again after a restart */
     val missingForRestart: List<RestartSetting>? = null,
-    val previewFrameWidth: Int = 16,
-    val previewFrameHeight: Int = 9,
     val updateStatus: GuardUiUpdateStatus = GuardUiUpdateStatus.IDLE,
-    val updateDetail: String = "",
+    val updateVersion: String = "",
+    val updateNotes: String = "",
     val lockMode: GuardUiLockMode = GuardUiLockMode.NONE,
     val lockValue: String = "",
     val lockConfirmValue: String = "",
     val lockError: String = "",
-    val previewLabel: String = "Preview is local",
+    val lockBusy: Boolean = false,
+    val window: GuardUiWindow? = null,
+    val message: String = "",
+    val messageIsAlert: Boolean = false,
 )
 
-/**
- * User intents emitted by [GuardUi]. Implement these in the Activity/ViewModel and report the
- * resulting state back through [GuardUiState]. No callback starts or stops services automatically.
- */
+/** What can be pressed. The activity does it and answers with a new [GuardUiState]. */
 data class GuardUiCallbacks(
     val onNavigate: (GuardUiScreen) -> Unit = {},
     val onPauseResume: () -> Unit = {},
     val onStopService: () -> Unit = {},
     val onOpenRestartSetting: (RestartSetting) -> Unit = {},
     val onAudioChanged: (Boolean) -> Unit = {},
-    val onSensitivityChanged: (String) -> Unit = {},
-    val onResolutionChanged: (String) -> Unit = {},
+    val onSensitivityChanged: (MotionSensitivity) -> Unit = {},
+    val onResolutionChanged: (VideoResolution) -> Unit = {},
+    val onThemeChanged: (GuardTheme) -> Unit = {},
     val onServerUrlChanged: (String) -> Unit = {},
     val onGuardIdChanged: (String) -> Unit = {},
     val onPairingCodeChanged: (String) -> Unit = {},
     val onPairingNameChanged: (String) -> Unit = {},
-    val onPairingRoomChanged: (String) -> Unit = {},
+    val onPairingRoomChanged: (Int?) -> Unit = {},
+    /** The main button of the setup, in each of its steps */
     val onPair: () -> Unit = {},
-    val onSaveIdentity: () -> Unit = {},
+    val onSetupBack: () -> Unit = {},
+    val onChangeNameAndRoom: () -> Unit = {},
     val onCheckUpdates: () -> Unit = {},
+    val onInstallUpdate: () -> Unit = {},
     val onLockValueChanged: (String) -> Unit = {},
     val onLockConfirmChanged: (String) -> Unit = {},
     val onLockSubmit: () -> Unit = {},
-    val onUnlock: () -> Unit = {},
-    val onInstallUpdate: () -> Unit = {},
+    val onForgotPassword: () -> Unit = {},
+    /** The main button of the open window */
+    val onWindowConfirmed: () -> Unit = {},
+    val onWindowClosed: () -> Unit = {},
+    val onMessageClosed: () -> Unit = {},
 )
 
-/**
- * Reusable, stateless Material 3 presentation layer. Pass the Activity-owned TextureView as
- * [previewView]; this composable only attaches it to the visible preview slot.
- */
+/** The whole app. [previewView] belongs to the activity and is only shown here. */
 @Composable
-fun GuardUi(
-    state: GuardUiState,
-    callbacks: GuardUiCallbacks = GuardUiCallbacks(),
-    previewView: TextureView? = null,
-    modifier: Modifier = Modifier,
-) {
-    val colors = remember {
-        darkColorScheme(
-            primary = Color(0xFF9CD6C2),
-            onPrimary = Color(0xFF09241D),
-            secondary = Color(0xFFB7C9FF),
-            onSecondary = Color(0xFF172747),
-            tertiary = Color(0xFFF3C775),
-            background = Color(0xFF0D1211),
-            surface = Color(0xFF141C19),
-            surfaceVariant = Color(0xFF202B27),
-            onSurface = Color(0xFFE5EEE9),
-            onSurfaceVariant = Color(0xFFB9C9C1),
-            error = Color(0xFFFFB4AB),
-        )
-    }
-    MaterialTheme(colorScheme = colors) {
-        Box(modifier.fillMaxSize()) {
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = MaterialTheme.colorScheme.background,
-                bottomBar = {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        listOf(
-                            GuardUiScreen.GUARD to "Guard",
-                            GuardUiScreen.SETUP to "Camera setup",
-                            GuardUiScreen.DEVICE to "Device",
-                        ).forEach { (screen, label) ->
-                            NavigationBarItem(
-                                selected = state.screen == screen,
-                                onClick = { callbacks.onNavigate(screen) },
-                                icon = { Text(label.take(1), fontWeight = FontWeight.Bold) },
-                                label = { Text(label) },
-                                modifier = Modifier.height(64.dp),
-                            )
-                        }
-                    }
-                },
-            ) { insets ->
-                // The height between the status bar and the bottom navigation, which limits the preview
-                BoxWithConstraints(Modifier.fillMaxSize().padding(insets)) {
-                    val viewportHeight = maxHeight
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.ime)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        Text(
-                            when (state.screen) {
-                                GuardUiScreen.GUARD -> "Guard"
-                                GuardUiScreen.SETUP -> "Camera setup"
-                                GuardUiScreen.DEVICE -> "Device"
-                            },
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        when (state.screen) {
-                            GuardUiScreen.GUARD -> GuardHome(state, callbacks, previewView, viewportHeight)
-                            GuardUiScreen.SETUP -> SetupScreen(state, callbacks)
-                            GuardUiScreen.DEVICE -> DeviceScreen(state, callbacks)
-                        }
-                    }
-                }
-            }
-            if (state.lockMode != GuardUiLockMode.NONE) {
-                LockSurface(state, callbacks)
+fun GuardUi(state: GuardUiState, callbacks: GuardUiCallbacks = GuardUiCallbacks(), previewView: TextureView? = null) {
+    val colors = if (state.dark) Palette.DARK else Palette.LIGHT
+    // Only what Material itself still draws, such as the touch of a finger
+    val scheme = if (state.dark) darkColorScheme(primary = colors.accent, surface = colors.surface, onSurface = colors.text)
+    else lightColorScheme(primary = colors.accent, surface = colors.surface, onSurface = colors.text)
+    MaterialTheme(colorScheme = scheme) {
+        CompositionLocalProvider(LocalPalette provides colors) {
+            Box(Modifier.fillMaxSize().background(colors.bg)) {
+                // Nothing of the app exists behind the lock, neither for a finger nor for a screen reader
+                if (state.lockMode == GuardUiLockMode.NONE) Places(state, callbacks, previewView) else Lock(state, callbacks)
+                OpenWindow(state, callbacks)
             }
         }
     }
 }
 
 @Composable
-private fun GuardHome(state: GuardUiState, callbacks: GuardUiCallbacks, previewView: TextureView?, viewportHeight: Dp) {
-    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 720
-    val status = statusCopy(state.status)
-    // Room for the card around the picture and, side by side, for the camera name below the card
-    val previewMaxHeight = (viewportHeight - if (wide) 104.dp else 68.dp).coerceAtLeast(96.dp)
+private fun isWide(): Boolean = LocalConfiguration.current.run { screenWidthDp >= 900 || (screenWidthDp >= 640 && screenWidthDp > screenHeightDp) }
+
+/** Wider with large letters, so that the names fit. */
+@Composable
+private fun railWidth(): Dp = maxOf(Sizes.rail, with(LocalDensity.current) { Sizes.small.toDp() } * 4.4f)
+
+@Composable
+private fun Places(state: GuardUiState, callbacks: GuardUiCallbacks, previewView: TextureView?) {
+    val colors = LocalPalette.current
+    val wide = isWide()
+    val rail = railWidth()
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    BackHandler(state.screen == GuardUiScreen.SETUP && state.pairingStep > 1, callbacks.onSetupBack)
+    BackHandler(state.screen == GuardUiScreen.DEVICE || (state.screen == GuardUiScreen.SETUP && state.pairingStep == 1 && state.paired)) {
+        callbacks.onNavigate(GuardUiScreen.GUARD)
+    }
+    // Above the bar of Android and the keyboard
+    val edges = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+    Column(Modifier.fillMaxSize().windowInsetsPadding(edges).padding(start = if (wide) rail else 0.dp)) {
+        TopBar(state)
+        // The height below the bar, which limits the picture
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val room = maxHeight
+            // The bar floats over the end of the page, so the page ends above it
+            val end = if (wide || typing) Sizes.gap else Sizes.menu + Sizes.menuEdge * 2
+            when (state.screen) {
+                GuardUiScreen.GUARD -> CameraScreen(state, callbacks, previewView, wide, room, end)
+                GuardUiScreen.SETUP -> Page(end) { SetupScreen(state, callbacks) }
+                GuardUiScreen.DEVICE -> Page(end) { DeviceScreen(state, callbacks) }
+            }
+        }
+    }
+    val places = listOf(
+        Place("Camera", Sign.CAMERA, state.screen == GuardUiScreen.GUARD) { callbacks.onNavigate(GuardUiScreen.GUARD) },
+        Place("Setup", Sign.SERVER, state.screen == GuardUiScreen.SETUP) { callbacks.onNavigate(GuardUiScreen.SETUP) },
+        Place(
+            "Device", Sign.PHONE, state.screen == GuardUiScreen.DEVICE,
+            waits = state.updateStatus == GuardUiUpdateStatus.AVAILABLE || !state.missingForRestart.isNullOrEmpty(),
+        ) { callbacks.onNavigate(GuardUiScreen.DEVICE) },
+    )
+    Box(Modifier.fillMaxSize().windowInsetsPadding(edges)) {
+        if (wide) {
+            Menu(true, places, Modifier.width(rail).fillMaxHeight().background(colors.surface).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)))
+        } else if (!typing) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, .62f to colors.bg))
+                    .padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = Sizes.menuEdge),
+                contentAlignment = Alignment.Center,
+            ) { Menu(false, places) }
+        }
+        if (state.message.isNotEmpty()) {
+            Toast(
+                state.message, state.messageIsAlert, callbacks.onMessageClosed,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide || typing) 16.dp else Sizes.menu + Sizes.menuEdge + 16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopBar(state: GuardUiState) {
+    val colors = LocalPalette.current
+    Column(Modifier.fillMaxWidth().background(colors.surface).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = Sizes.bar).padding(horizontal = Sizes.inset),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val title = when (state.screen) {
+                GuardUiScreen.GUARD -> stateOf(state)
+                GuardUiScreen.SETUP -> "Setup" to null
+                GuardUiScreen.DEVICE -> "Device" to null
+            }
+            title.second?.let { Box(Modifier.size(10.dp).clip(CircleShape).background(it.color())) }
+            Label(title.first, Modifier.semantics { heading() }, size = Sizes.headline)
+        }
+        Line(colors.line)
+    }
+}
+
+/** The state of the camera is the title of its page. */
+private fun stateOf(state: GuardUiState): Pair<String, Tone> = when (state.status) {
+    GuardUiStatus.RECORDING -> "Recording" to if (state.server == GuardUiServer.SILENT) Tone.WAITS else Tone.GOOD
+    GuardUiStatus.PAUSED_BY_OWNER, GuardUiStatus.PAUSED_IN_VIEWER -> "Paused" to Tone.QUIET
+    GuardUiStatus.PAUSED_BY_BATTERY -> "Battery low" to Tone.WAITS
+    GuardUiStatus.CAMERA_BLOCKED -> "Not recording" to Tone.ALERT
+    GuardUiStatus.STOPPED -> "Stopped" to Tone.QUIET
+    GuardUiStatus.STARTING -> "Starting" to Tone.QUIET
+}
+
+private fun warningOf(state: GuardUiState): Pair<String, Tone>? = when {
+    state.status == GuardUiStatus.CAMERA_BLOCKED -> "Another app uses the camera, or Android does not allow it. The Guard keeps trying." to Tone.ALERT
+    state.status == GuardUiStatus.PAUSED_BY_BATTERY -> "Recording goes on at 20% or on the charger. Footage is still sent." to Tone.WAITS
+    state.status == GuardUiStatus.PAUSED_IN_VIEWER -> "Paused in the viewer. It can only be resumed there." to Tone.WAITS
+    state.status == GuardUiStatus.RECORDING && state.server == GuardUiServer.SILENT -> "The server does not answer. Footage waits on this phone." to Tone.WAITS
+    else -> null
+}
+
+@Composable
+private fun Page(end: Dp, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(start = Sizes.gap, end = Sizes.gap, top = Sizes.gap, bottom = end),
+            verticalArrangement = Arrangement.spacedBy(Sizes.gap),
+        ) { content() }
+    }
+}
+
+@Composable
+private fun CameraScreen(state: GuardUiState, callbacks: GuardUiCallbacks, previewView: TextureView?, wide: Boolean, room: Dp, end: Dp) {
+    val scroll = rememberScrollState()
     // Both arrangements use this one layout with the same three children, so the preview view
     // is never taken out of the window when the phone turns and its stream stays alive
     Layout(
         content = {
-            Column { StateCard(state, status.first, status.second) }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                PreviewCard(previewView, state.previewLabel, state.previewFrameWidth, state.previewFrameHeight, previewMaxHeight)
-                if (wide) Text("${state.cameraName} · ${state.roomName}", style = MaterialTheme.typography.titleMedium)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                MotionCard(state)
-                PrimaryGuardAction(state.status, callbacks)
-                GuardControls(state, callbacks)
+            Column { warningOf(state)?.let { (text, tone) -> Warning(text, tone); Spacer(Modifier.height(Sizes.gap)) } }
+            Picture(state, previewView)
+            Column(verticalArrangement = Arrangement.spacedBy(Sizes.gap)) {
+                MainAction(state, callbacks)
+                MotionPanel(state, callbacks)
+                CameraPanel(state, callbacks)
+                ServerPanel(state)
             }
         },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(start = Sizes.gap, end = Sizes.gap, top = Sizes.gap, bottom = end),
     ) { measurables, constraints ->
-        val gap = 14.dp.roundToPx()
-        val columnGap = 16.dp.roundToPx()
+        val gap = Sizes.gap.roundToPx()
         val width = constraints.maxWidth
-        // Side by side, the preview column is a little wider than the column of cards and controls
-        val cardsWidth = if (wide) ((width - columnGap) / 2.2f).toInt() else width
-        val previewWidth = if (wide) width - columnGap - cardsWidth else width
-        val top = measurables[0].measure(Constraints.fixedWidth(cardsWidth))
-        val preview = measurables[1].measure(Constraints.fixedWidth(previewWidth))
-        val rest = measurables[2].measure(Constraints.fixedWidth(cardsWidth))
+        val side = if (wide) minOf(((width - gap) * .45f).toInt(), 380.dp.roundToPx()) else width
+        val warning = measurables[0].measure(Constraints.fixedWidth(side))
+        // On a narrow screen, the button and the menu below the picture stay in view
+        val taken = if (wide) gap * 2 else gap * 2 + warning.height + (Sizes.control + end).roundToPx()
+        val pictureWidth = if (wide) width - gap - side else width
+        val picture = measurables[1].measure(
+            Constraints(pictureWidth, pictureWidth, 0, (room.roundToPx() - taken).coerceAtLeast(170.dp.roundToPx())),
+        )
+        val rest = measurables[2].measure(Constraints.fixedWidth(side))
         if (wide) {
-            layout(width, maxOf(top.height + gap + rest.height, preview.height)) {
-                top.place(0, 0)
-                preview.place(cardsWidth + columnGap, 0)
-                rest.place(0, top.height + gap)
+            layout(width, maxOf(warning.height + rest.height, picture.height)) {
+                // The picture stays while the column beside it is scrolled
+                picture.place(0, scroll.value)
+                warning.place(width - side, 0)
+                rest.place(width - side, warning.height)
             }
         } else {
-            layout(width, top.height + preview.height + rest.height + 2 * gap) {
-                top.place(0, 0)
-                preview.place(0, top.height + gap)
-                rest.place(0, top.height + gap + preview.height + gap)
-            }
-        }
-    }
-}
-
-private fun statusCopy(status: GuardUiStatus): Pair<String, String> = when (status) {
-    GuardUiStatus.RECORDING_CONNECTED -> "Recording · Connected" to "Recording locally and reaching the server."
-    GuardUiStatus.RECORDING_UNREACHABLE -> "Recording · Server unreachable" to "Local recording continues while the app retries the server."
-    GuardUiStatus.PAUSED_BY_OWNER -> "Paused by you" to "Capture is paused until you resume. Queued uploads continue."
-    GuardUiStatus.PAUSED_IN_VIEWER -> "Paused in the viewer" to "An admin paused this camera. Resume it in the viewer. Queued uploads continue."
-    GuardUiStatus.CAMERA_BLOCKED -> "Camera not available" to "Nothing is recorded now. Another app uses the camera, or Android does not allow it. The Guard keeps trying."
-    GuardUiStatus.PAUSED_BY_BATTERY -> "Paused by battery policy" to "Recording resumes when charging or at 20% battery. Uploads continue while recording is paused."
-    GuardUiStatus.MOVING -> "Phone moving" to "Motion scoring is paused temporarily while the phone is moved."
-    GuardUiStatus.STOPPED -> "Stopped" to "Recording is stopped. Start when the camera is in place."
-    GuardUiStatus.STARTING -> "Starting / reconnecting" to "Please wait while the Guard updates its state."
-}
-
-@Composable
-private fun StateCard(state: GuardUiState, title: String, detail: String) {
-    val healthy = state.status == GuardUiStatus.RECORDING_CONNECTED
-    val warning = state.status == GuardUiStatus.RECORDING_UNREACHABLE || state.status == GuardUiStatus.PAUSED_BY_BATTERY ||
-        state.status == GuardUiStatus.CAMERA_BLOCKED
-    val marker = when {
-        healthy -> Color(0xFF9CD6C2)
-        warning -> Color(0xFFF3C775)
-        else -> MaterialTheme.colorScheme.secondary
-    }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-        Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Surface(shape = CircleShape, color = marker, modifier = Modifier.size(16.dp).semantics { contentDescription = title }) {}
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(detail, style = MaterialTheme.typography.bodyLarge)
-                if (state.statusDetail.isNotBlank()) Text(state.statusDetail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Server: ${if (state.serverConnected) "Connected" else "Unreachable"} · Last contact: ${state.lastContact}", style = MaterialTheme.typography.bodyMedium)
+            layout(width, warning.height + picture.height + gap + rest.height) {
+                warning.place(0, 0)
+                picture.place(0, warning.height)
+                rest.place(0, warning.height + picture.height + gap)
             }
         }
     }
 }
 
 @Composable
-private fun PreviewCard(previewView: TextureView?, label: String, frameWidth: Int, frameHeight: Int, maxHeight: Dp) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF060908)), shape = RoundedCornerShape(20.dp)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.frameShape(frameWidth, frameHeight, maxHeight), contentAlignment = Alignment.Center) {
+private fun Picture(state: GuardUiState, previewView: TextureView?) {
+    val colors = LocalPalette.current
+    val shape = RoundedCornerShape(Sizes.corner)
+    Column(Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.line, shape)) {
+        Box(Modifier.weight(1f, fill = false).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
+            Box(Modifier.frameShape(state.previewFrameWidth, state.previewFrameHeight), contentAlignment = Alignment.Center) {
                 if (previewView != null) {
-                    AndroidView(
-                        factory = { previewView },
-                        modifier = Modifier.fillMaxSize().semantics { contentDescription = "Local camera preview" },
-                    )
-                } else {
-                    Text("Camera preview unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().semantics { contentDescription = "Picture of the camera" })
+                }
+                // The last picture would look like a live one
+                if (state.status != GuardUiStatus.RECORDING) {
+                    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                        Icon(Sign.CAMERA, Palette.DARK.muted, 34.dp)
+                    }
                 }
             }
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Line(colors.line)
+        Apart(Modifier.heightIn(min = 48.dp).padding(horizontal = Sizes.inset, vertical = 6.dp)) {
+            Label(state.cameraName, name = true)
+            Label(state.roomName, color = colors.muted, weight = FontWeight.Normal, name = true)
         }
     }
 }
 
-/** Gives the content the frame's shape, as large as the width and the height limit allow, and centres it. */
-private fun Modifier.frameShape(frameWidth: Int, frameHeight: Int, maxHeight: Dp): Modifier =
+/** Gives the content the frame's shape, as large as its place allows, and centres it. */
+private fun Modifier.frameShape(frameWidth: Int, frameHeight: Int): Modifier =
     layout { measurable, constraints ->
-        val fit = PreviewFit.fit(constraints.maxWidth, maxHeight.roundToPx(), frameWidth, frameHeight)
+        val fit = PreviewFit.fit(constraints.maxWidth, constraints.maxHeight, frameWidth, frameHeight)
         val placeable = measurable.measure(Constraints.fixed(fit.width, fit.height))
         layout(constraints.maxWidth, fit.height) { placeable.place(fit.left, 0) }
     }
 
 @Composable
-private fun MotionCard(state: GuardUiState) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Motion detector", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("Score ${"%.1f".format(java.util.Locale.US, state.motionScore)} · threshold ${"%.1f".format(java.util.Locale.US, state.motionThreshold)}", style = MaterialTheme.typography.bodyLarge)
-            Text("Detector signal, not a count of people.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun PrimaryGuardAction(status: GuardUiStatus, callbacks: GuardUiCallbacks) {
-    val stopped = status == GuardUiStatus.STOPPED
-    val batteryPaused = status == GuardUiStatus.PAUSED_BY_BATTERY
-    val viewerPaused = status == GuardUiStatus.PAUSED_IN_VIEWER
-    Button(
-        onClick = callbacks.onPauseResume,
-        enabled = status != GuardUiStatus.STARTING && !batteryPaused && !viewerPaused,
-        modifier = Modifier.fillMaxWidth().height(56.dp),
-        shape = RoundedCornerShape(16.dp),
-    ) { Text(when {
-        batteryPaused -> "Waiting for charge or 20%"
-        viewerPaused -> "Resume in the viewer"
-        stopped -> "Start recording"
-        status == GuardUiStatus.PAUSED_BY_OWNER -> "Resume recording"
+private fun MainAction(state: GuardUiState, callbacks: GuardUiCallbacks) {
+    val label = when (state.status) {
+        GuardUiStatus.STOPPED -> "Start recording"
+        GuardUiStatus.PAUSED_BY_OWNER, GuardUiStatus.PAUSED_IN_VIEWER, GuardUiStatus.PAUSED_BY_BATTERY -> "Resume recording"
         else -> "Pause recording"
-    }) }
+    }
+    val possible = state.status !in listOf(GuardUiStatus.STARTING, GuardUiStatus.PAUSED_BY_BATTERY, GuardUiStatus.PAUSED_IN_VIEWER)
+    Action(label, callbacks.onPauseResume, enabled = possible, main = state.status != GuardUiStatus.RECORDING)
 }
 
 @Composable
-private fun GuardControls(state: GuardUiState, callbacks: GuardUiCallbacks) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Camera settings", style = MaterialTheme.typography.titleMedium)
-        Text("Sensitivity", style = MaterialTheme.typography.labelLarge)
-        ChoiceGroup(state.sensitivityChoices, state.sensitivity, callbacks.onSensitivityChanged)
-        Text("Recording size", style = MaterialTheme.typography.labelLarge)
-        ChoiceGroup(state.resolutionChoices, state.resolution, callbacks.onResolutionChanged)
-        FilledTonalButton(onClick = { callbacks.onAudioChanged(!state.audioEnabled) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text(if (state.audioEnabled) "Live audio: On" else "Live audio: Off")
+private fun MotionPanel(state: GuardUiState, callbacks: GuardUiCallbacks) {
+    val threshold = state.sensitivity.changedFraction
+    val counts = state.status == GuardUiStatus.RECORDING && !state.moving
+    val score = if (counts) state.motionScore else 0.0
+    val (word, tone) = when {
+        state.status != GuardUiStatus.RECORDING -> "Off" to Tone.QUIET
+        state.moving -> "Phone moves" to Tone.WAITS
+        score >= threshold -> "Detected" to Tone.WAITS
+        else -> "Quiet" to Tone.QUIET
+    }
+    Panel("Motion", word, tone) {
+        Column(Modifier.fillMaxWidth().padding(start = Sizes.inset, end = Sizes.inset, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Meter(score, threshold)
+            Apart {
+                Label("Now ${percent(score)}", size = Sizes.small, color = LocalPalette.current.muted, weight = FontWeight.Normal)
+                Label("Counts from ${percent(threshold)}", size = Sizes.small, color = LocalPalette.current.muted, weight = FontWeight.Normal)
+            }
+        }
+        Choice("Sensitivity", MotionSensitivity.values().map { it to it.label }, state.sensitivity, callbacks.onSensitivityChanged)
+    }
+}
+
+private fun percent(share: Double): String = String.format(Locale.US, "%.1f%%", share * 100)
+
+@Composable
+private fun CameraPanel(state: GuardUiState, callbacks: GuardUiCallbacks) {
+    Panel("Camera") {
+        Choice("Size", VideoResolution.values().map { it to it.label }, state.resolution, callbacks.onResolutionChanged)
+        if (state.actualResolution != null && state.actualResolution != state.resolution) {
+            Line()
+            Note("This phone refused ${state.resolution.label} and records ${state.actualResolution.label}.", Tone.WAITS)
+        }
+        Line()
+        Toggle("Live audio", state.audioEnabled, state.serviceRunning, callbacks.onAudioChanged)
+    }
+}
+
+@Composable
+private fun ServerPanel(state: GuardUiState) {
+    val (word, tone) = when (state.server) {
+        GuardUiServer.CONNECTED -> "Connected" to Tone.GOOD
+        GuardUiServer.SILENT -> "No answer" to Tone.WAITS
+        GuardUiServer.UNKNOWN -> "" to Tone.QUIET
+    }
+    Panel("Server", word, tone) {
+        Fact("Last contact", state.lastContact.ifEmpty { "None yet" })
+        Line()
+        Fact("Waiting to be sent", if (state.waitingToSend == 1) "1 clip" else "${state.waitingToSend} clips")
+    }
+}
+
+@Composable
+private fun ColumnScope.SetupScreen(state: GuardUiState, callbacks: GuardUiCallbacks) {
+    val step = state.pairingStep.coerceIn(1, 3)
+    if (step == 1 && state.removed) {
+        Warning("This phone was removed at home. Footage that was not sent waits here, and is sent after you pair it again with the same address and id.", Tone.WAITS)
+    }
+    if (step == 1 && state.paired) {
+        Panel("This camera", "Paired", Tone.GOOD) {
+            Fact("Name", state.cameraName, isName = true)
+            Line()
+            Fact("Room", state.roomName.ifEmpty { "None" }, isName = true)
+            Line()
+            Item("Change name or room", callbacks.onChangeNameAndRoom)
+        }
+    }
+    val title = when (step) {
+        1 -> if (state.paired) "Pair again" else "Pair this phone"
+        2 -> "Name"
+        else -> "Room"
+    }
+    Panel(title, if (step == 1 && state.paired) "" else "$step of 3") {
+        when (step) {
+            1 -> {
+                if (!state.paired) Note("Create a code in the viewer: Settings, Cameras, Pair a phone.")
+                Field("Server", state.serverUrl, callbacks.onServerUrlChanged, "http://192.168.1.50:8000", KeyboardType.Uri)
+                Field("Guard id", state.guardId, callbacks.onGuardIdChanged, "guard-1")
+                Field("Pairing code", state.pairingCode, callbacks.onPairingCodeChanged, keyboard = KeyboardType.Number, code = true, onSend = callbacks.onPair)
+                if (state.dropsFootage) Note("This makes the phone another camera. Footage that was not sent yet is deleted.", Tone.WAITS)
+            }
+            2 -> Field("Camera name", state.pairingName, callbacks.onPairingNameChanged, "Kitchen window", onSend = callbacks.onPair)
+            else -> state.rooms?.let { rooms ->
+                Column(Modifier.selectableGroup()) {
+                    rooms.forEachIndexed { index, room ->
+                        if (index > 0) Line()
+                        Pick(room.name, room.id == state.pairingRoom) { callbacks.onPairingRoomChanged(room.id) }
+                    }
+                }
+                Line()
+            } ?: Note("The rooms could not be loaded, so the camera keeps its room.")
+        }
+        if (state.formError.isNotEmpty()) Note(state.formError, Tone.ALERT)
+        Foot { Action(if (step == 3) "Save" else "Continue", callbacks.onPair, busy = state.formBusy) }
+        if (step > 1) {
+            Line()
+            Item("Back", callbacks.onSetupBack, sign = Sign.LEFT, arrow = false)
         }
     }
 }
 
 @Composable
-private fun ChoiceGroup(options: List<String>, selected: String, onSelected: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        options.forEach { option ->
-            if (option == selected) {
-                FilledTonalButton(onClick = { onSelected(option) }, modifier = Modifier.weight(1f).height(50.dp)) { Text(option) }
+private fun ColumnScope.DeviceScreen(state: GuardUiState, callbacks: GuardUiCallbacks) {
+    state.missingForRestart?.let { missing ->
+        Panel("After a restart", if (missing.isEmpty()) "Records again" else "Needs you", if (missing.isEmpty()) Tone.GOOD else Tone.WAITS) {
+            if (missing.isEmpty()) {
+                Note("OnlyGuarder opens itself when the phone restarts.")
             } else {
-                OutlinedButton(onClick = { onSelected(option) }, modifier = Modifier.weight(1f).height(50.dp)) { Text(option) }
+                Note("To open itself and record again, OnlyGuarder needs:")
+                missing.forEach { Line(); Item(it.label, { callbacks.onOpenRestartSetting(it) }) }
+            }
+        }
+    }
+    UpdatePanel(state, callbacks)
+    Panel("Phone") {
+        // Known only while the Guard runs
+        if (state.battery.isNotEmpty()) { Fact("Battery", state.battery); Line() }
+        Fact("Camera", if (state.cameraAllowed) "Allowed" else "Not allowed", if (state.cameraAllowed) Tone.PLAIN else Tone.ALERT)
+        Line()
+        Fact("Microphone", if (state.microphoneAllowed) "Allowed" else "Not allowed", if (state.microphoneAllowed) Tone.PLAIN else Tone.ALERT)
+        Line()
+        Fact("Android", state.androidVersion)
+    }
+    Panel("Theme") { ThemeChoice(state.theme, callbacks.onThemeChanged) }
+    Panel("Recording", if (state.serviceRunning) "Runs" else "Stopped", if (state.serviceRunning) Tone.GOOD else Tone.QUIET) {
+        if (state.serviceRunning) Item("Stop the Guard", callbacks.onStopService, Tone.ALERT)
+        else Item("Start the Guard", callbacks.onStopService)
+    }
+}
+
+@Composable
+private fun UpdatePanel(state: GuardUiState, callbacks: GuardUiCallbacks) {
+    val (word, tone) = when (state.updateStatus) {
+        GuardUiUpdateStatus.CURRENT -> "Up to date" to Tone.GOOD
+        GuardUiUpdateStatus.AVAILABLE -> "New version" to Tone.WAITS
+        else -> "" to Tone.QUIET
+    }
+    Panel("App", word, tone) {
+        Fact("Version", state.appVersion)
+        Line()
+        if (state.updateStatus == GuardUiUpdateStatus.AVAILABLE) {
+            Fact("New", state.updateVersion, Tone.WAITS)
+            if (state.updateNotes.isNotEmpty()) { Line(); Note(state.updateNotes) }
+            Foot { Action("Install", callbacks.onInstallUpdate) }
+        } else {
+            if (state.updateStatus == GuardUiUpdateStatus.FAILED) Note("GitHub does not answer. Check the connection.", Tone.ALERT)
+            Foot { Action("Find updates", callbacks.onCheckUpdates, main = false, busy = state.updateStatus == GuardUiUpdateStatus.CHECKING) }
+        }
+    }
+}
+
+/** The three themes as small pictures of a page. */
+@Composable
+private fun ThemeChoice(chosen: GuardTheme, onChoose: (GuardTheme) -> Unit) {
+    // Their names do not fit beside each other in very large letters
+    if (LocalDensity.current.fontScale > 1.4f) return Choice(null, GuardTheme.values().map { it to it.label }, chosen, onChoose)
+    val colors = LocalPalette.current
+    val shape = RoundedCornerShape(11.dp)
+    Row(Modifier.fillMaxWidth().padding(12.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        GuardTheme.values().forEach { theme ->
+            val on = theme == chosen
+            Column(
+                Modifier.weight(1f).clip(shape).border(if (on) 2.dp else 1.dp, if (on) colors.accent else colors.line, shape)
+                    .selectable(on, role = Role.RadioButton) { onChoose(theme) }.padding(7.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val dark = Palette.DARK.bg
+                val light = Palette.LIGHT.bg
+                val page = when (theme) {
+                    GuardTheme.SYSTEM -> Brush.linearGradient(.5f to light, .505f to dark)
+                    GuardTheme.LIGHT -> Brush.linearGradient(listOf(light, light))
+                    GuardTheme.DARK -> Brush.linearGradient(listOf(dark, dark))
+                }
+                val part = when (theme) {
+                    GuardTheme.SYSTEM -> Color(0xFF7D8A84)
+                    GuardTheme.LIGHT -> Color(0xFFA9B6AF)
+                    GuardTheme.DARK -> Color(0xFF4A534F)
+                }
+                Column(
+                    Modifier.fillMaxWidth().aspectRatio(120f / 74f).clip(RoundedCornerShape(6.dp)).background(page).padding(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.weight(2f).fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(part))
+                    Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(part.copy(alpha = .6f)))
+                }
+                Label(theme.label, color = if (on) colors.text else colors.muted)
             }
         }
     }
 }
 
+/** The same form as the login of the viewer: the sign, and below it one box with one main button. */
 @Composable
-private fun SetupScreen(state: GuardUiState, callbacks: GuardUiCallbacks) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Pair your camera", style = MaterialTheme.typography.titleLarge)
-            Text("Step ${state.pairingStep.coerceIn(1, 3)} of 3 · Connect, identify, place", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            InputField("Server address", state.serverUrl, callbacks.onServerUrlChanged, keyboard = KeyboardType.Uri)
-            InputField("Guard ID", state.guardId, callbacks.onGuardIdChanged)
-            InputField("Six-digit pairing code", state.pairingCode, callbacks.onPairingCodeChanged, keyboard = KeyboardType.Number)
-            if (state.pairingStep >= 2) InputField("Camera name", state.pairingName, callbacks.onPairingNameChanged)
-            if (state.pairingStep >= 3) {
-                Text("Room", style = MaterialTheme.typography.labelLarge)
-                if (state.roomChoices.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        state.roomChoices.forEach { room ->
-                            if (room == state.pairingRoom) {
-                                FilledTonalButton(onClick = { callbacks.onPairingRoomChanged(room) }, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text(room) }
-                            } else {
-                                OutlinedButton(onClick = { callbacks.onPairingRoomChanged(room) }, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text(room) }
-                            }
-                        }
+private fun Lock(state: GuardUiState, callbacks: GuardUiCallbacks) {
+    val colors = LocalPalette.current
+    val isNew = state.lockMode == GuardUiLockMode.SET_PASSWORD
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        val room = maxHeight
+        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.heightIn(min = room).widthIn(max = 424.dp).fillMaxWidth().padding(Sizes.gap),
+                verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                ) {
+                    Icon(Sign.SHIELD, colors.text, 34.dp)
+                    Label("OnlyGuarder", Modifier.semantics { heading() }, size = Sizes.headline, weight = FontWeight.Bold)
+                }
+                Panel(if (isNew) "Protect this app" else "Locked") {
+                    if (isNew) Note("The app asks for this password each time it is opened.")
+                    else if (state.status == GuardUiStatus.RECORDING) Note("Recording goes on.")
+                    Field(
+                        if (isNew) "New password" else "Password", state.lockValue, callbacks.onLockValueChanged, if (isNew) "At least 8 characters" else "",
+                        secret = true, wrong = state.lockError.isNotEmpty(), onSend = if (isNew) null else callbacks.onLockSubmit,
+                    )
+                    if (isNew) {
+                        Field("Again", state.lockConfirmValue, callbacks.onLockConfirmChanged, secret = true, wrong = state.lockError.isNotEmpty(), onSend = callbacks.onLockSubmit)
                     }
-                } else {
-                    Text("The room list is unavailable. The camera will keep its current room.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Text("LAN HTTP may be used on your trusted home network.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (state.setupMessage.isNotBlank()) {
-                Text(state.setupMessage, color = if (state.setupError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            }
-            Button(onClick = if (state.pairingStep < 3) callbacks.onPair else callbacks.onSaveIdentity, modifier = Modifier.fillMaxWidth().height(54.dp)) {
-                Text(if (state.pairingStep < 3) "Continue" else "Save and finish")
-            }
-        }
-    }
-}
-
-@Composable
-private fun InputField(label: String, value: String, onChange: (String) -> Unit, keyboard: KeyboardType = KeyboardType.Text) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-    )
-}
-
-@Composable
-private fun DeviceScreen(state: GuardUiState, callbacks: GuardUiCallbacks) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        InfoCard("Device status", listOf("App version" to state.appVersion, "Android" to state.androidVersion, "Battery" to state.batterySummary, "Actual resolution" to state.actualResolution, "Last server contact" to state.lastContact), listOf("Camera" to state.cameraPermission, "Microphone" to state.microphonePermission))
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Updates", style = MaterialTheme.typography.titleLarge)
-                Text(updateCopy(state), style = MaterialTheme.typography.bodyLarge)
-                if (state.updateDetail.isNotBlank()) Text(state.updateDetail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = callbacks.onCheckUpdates, enabled = state.updateStatus != GuardUiUpdateStatus.CHECKING, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                    Text(if (state.updateStatus == GuardUiUpdateStatus.CHECKING) "Checking…" else "Check for updates")
-                }
-                if (state.updateStatus == GuardUiUpdateStatus.AVAILABLE) {
-                    FilledTonalButton(onClick = callbacks.onInstallUpdate, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                        Text("Download and install")
-                    }
-                }
-            }
-        }
-        if (state.missingForRestart != null) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("After a restart", style = MaterialTheme.typography.titleLarge)
-                    if (state.missingForRestart.isEmpty()) {
-                        Text("When the phone restarts, OnlyGuarder opens itself and records again.")
-                    } else {
-                        Text("When the phone restarts, it records only after OnlyGuarder was opened. To let the app open itself, allow these settings for it:")
-                        state.missingForRestart.forEach { setting ->
-                            Button(onClick = { callbacks.onOpenRestartSetting(setting) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                                Text(setting.label, textAlign = TextAlign.Center)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        OutlinedButton(onClick = callbacks.onStopService, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(if (state.serviceRunning) "Stop service" else "Start service") }
-        Text(if (state.serviceRunning) "Stopping ends recording and may leave the camera stopped after reboot." else "Starting resumes recording and uploads." , style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-private fun updateCopy(state: GuardUiState): String = when (state.updateStatus) {
-    GuardUiUpdateStatus.IDLE -> "Check whether a newer version is available."
-    GuardUiUpdateStatus.CHECKING -> "Checking for updates…"
-    GuardUiUpdateStatus.CURRENT -> "This app is up to date."
-    GuardUiUpdateStatus.AVAILABLE -> "An update is available. Review its version and release notes before downloading."
-    GuardUiUpdateStatus.FAILED -> "Update check failed. Check the connection and retry."
-}
-
-@Composable
-private fun InfoCard(title: String, rows: List<Pair<String, String>>, bullets: List<Pair<String, String>> = emptyList()) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            rows.forEach { (label, value) ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(value.ifBlank { "Not available" }, modifier = Modifier.weight(1f).padding(start = 16.dp), textAlign = TextAlign.End, fontWeight = FontWeight.Medium)
-                }
-            }
-            if (bullets.isNotEmpty()) {
-                Text("Permissions", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                bullets.forEach { (label, value) ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Text("• $label: $value", modifier = Modifier.weight(1f), textAlign = TextAlign.End, fontWeight = FontWeight.Medium)
+                    if (state.lockError.isNotEmpty()) Note(state.lockError, Tone.ALERT)
+                    Foot(top = if (state.lockError.isEmpty()) 14.dp else 0.dp) { Action(if (isNew) "Set password" else "Unlock", callbacks.onLockSubmit, busy = state.lockBusy) }
+                    if (!isNew) {
+                        Line()
+                        Item("I forgot the password", callbacks.onForgotPassword)
                     }
                 }
             }
@@ -526,46 +633,28 @@ private fun InfoCard(title: String, rows: List<Pair<String, String>>, bullets: L
 }
 
 @Composable
-private fun LockSurface(state: GuardUiState, callbacks: GuardUiCallbacks) {
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-        Column(
-            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(if (state.lockMode == GuardUiLockMode.SET_PASSWORD) "Set app password" else "Guard locked", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(8.dp))
-            Text("Recording and uploads continue while the screen is locked.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(18.dp))
-            OutlinedTextField(
-                value = state.lockValue,
-                onValueChange = callbacks.onLockValueChanged,
-                label = { Text(if (state.lockMode == GuardUiLockMode.SET_PASSWORD) "Create password" else "Password") },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (state.lockMode == GuardUiLockMode.SET_PASSWORD) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = state.lockConfirmValue,
-                    onValueChange = callbacks.onLockConfirmChanged,
-                    label = { Text("Confirm password") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                Spacer(Modifier.height(8.dp))
-                Text("If you forget the password, clear app data and pair this Guard again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (state.lockError.isNotBlank()) Text(state.lockError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = if (state.lockMode == GuardUiLockMode.SET_PASSWORD) callbacks.onLockSubmit else callbacks.onUnlock, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                Text(if (state.lockMode == GuardUiLockMode.SET_PASSWORD) "Set password" else "Unlock")
-            }
+private fun OpenWindow(state: GuardUiState, callbacks: GuardUiCallbacks) {
+    val window = state.window ?: return
+    // Behind the lock, only the help for a lost password may open
+    if (state.lockMode != GuardUiLockMode.NONE && window !is GuardUiWindow.ForgotPassword) return
+    val wide = isWide()
+    when (window) {
+        GuardUiWindow.StopService -> Sheet("Stop the Guard?", wide, callbacks.onWindowClosed) {
+            Note("Nothing is recorded or sent until you start it again, also after a restart of the phone.")
+            Foot(top = 0.dp) { Action("Stop", callbacks.onWindowConfirmed, danger = true) }
+        }
+        GuardUiWindow.ForgotPassword -> Sheet("Lost password", wide, callbacks.onWindowClosed) {
+            Note("Nobody can read it. Clear the data of OnlyGuarder in the settings of Android, and pair this phone again.")
+            Note("Footage that was not sent yet is lost with it.", Tone.WAITS)
+        }
+        is GuardUiWindow.Update -> Sheet("New version", wide, callbacks.onWindowClosed) {
+            Fact("Version", window.version)
+            if (window.notes.isNotEmpty()) { Line(); Note(window.notes) }
+            Foot { Action("Install", callbacks.onWindowConfirmed) }
+        }
+        is GuardUiWindow.UpdateProblem -> Sheet("The update failed", wide, callbacks.onWindowClosed) {
+            Note(window.text)
+            Foot(top = 0.dp) { Action("Open GitHub", callbacks.onWindowConfirmed) }
         }
     }
 }

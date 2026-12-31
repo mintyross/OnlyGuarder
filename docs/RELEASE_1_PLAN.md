@@ -1,6 +1,6 @@
 # Plan for the first serious release: OnlyGuarder 1.0
 
-Status: draft, written on 2026-12-31 against commit `4bf7ad2`. The owner decided that this comes before the AI, and gave the order of the steps on the same day. The details, the goals and the answers in section 10 are proposals. The preparation in section 2 is done, and of step 1 the frame, both themes, the phone menu, the Dashboard, the page of a camera, Cameras, Events and the player are built.
+Status: draft, written on 2026-12-31 against commit `4bf7ad2`. The owner decided that this comes before the AI, and gave the order of the steps on the same day. The details, the goals and the answers in section 10 are proposals. The preparation in section 2 is done, and of step 1 the frame, both themes, the phone menu, the Dashboard, the page of a camera, Cameras, Events, the player, the settings, everything before the login and the Guard are built. The pairing page and the Viewer app follow.
 
 ## The plan in short
 

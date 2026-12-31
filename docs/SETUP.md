@@ -266,16 +266,17 @@ Where the phone sits decides what it sees, so choose the spot before you pair it
 ### 2.4 Pair the phone
 
 1. Open **OnlyGuarder** on the phone.
-2. Allow **camera**, **microphone** and **notifications** when the app asks.
+2. Choose a **password** for the app and tap **Set password**. The app asks for it each time it is opened, so nobody who holds the phone can stop the recording.
 3. In the viewer, open **Settings**, then **Cameras**, and tap **Pair a phone**. Type a name for this phone in **Guard id**, for example `guard-1`. Tap **Create code**.
 4. The window shows a six-digit **pairing code**. It is valid for 10 minutes. If a camera with this name exists already, the viewer asks first, because the new phone takes its place. The name, the room and the footage stay.
 5. On the phone, fill in the three boxes:
    - **Server**: the address of the server, such as `http://192.168.1.50:8000`.
    - **Guard id**: the same name you typed in the viewer, such as `guard-1`.
    - **Pairing code**: the six digits.
-6. Tap **Pair and start**.
+6. Tap **Continue**. Type a name for the camera, tap **Continue** again, choose its room and tap **Save**. Rooms are created in part 3, so *No room* is fine for now.
+7. Allow **camera**, **microphone** and **notifications** when Android asks, and unlock the app once more.
 
-The live view opens, with a motion meter. The phone also appears under **Phones** on the same page.
+The **Camera** page opens, with the live picture and a motion meter. The phone also appears under **Phones** on the same page.
 
 > [!TIP]
 > Give each phone its own guard name (`guard-1`, `guard-2`, and so on), so you can tell the cameras apart in the viewer.

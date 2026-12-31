@@ -37,6 +37,12 @@ object ReleaseUpdate {
         return GuardRelease(tag, url, release.optString("body"), code)
     }
 
+    /** The notes as plain sentences, without the marks and the link that GitHub adds. */
+    fun plainNotes(notes: String): String = notes.lines()
+        .filterNot { it.contains("Full Changelog") || it.trimStart('#', '*', ' ').startsWith("What's Changed") }
+        .joinToString("\n") { line -> line.trim().replace("**", "").replace(Regex("^#+ *"), "").replace(Regex("^[*-] +"), "\u2022 ") }
+        .replace(Regex("\n{3,}"), "\n\n").trim()
+
     /** Says whether a downloaded file is a newer version of the installed app. A null means it could not be read. */
     fun isUpdate(filePackage: String?, fileVersion: Long?, installedPackage: String, installedVersion: Long): Boolean =
         filePackage == installedPackage && fileVersion != null && fileVersion > installedVersion

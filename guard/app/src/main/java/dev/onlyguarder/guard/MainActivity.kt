@@ -1,8 +1,8 @@
 package dev.onlyguarder.guard
 
 import android.Manifest
-import android.app.Activity
 import android.app.DownloadManager
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -17,38 +17,30 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.ColorDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
-import android.text.InputFilter
-import android.text.InputType
-import android.util.Size
 import android.view.Surface
 import android.view.TextureView
-import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Switch
-import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import org.json.JSONException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
 
 /** Hosts the Compose Guard UI and binds its visible preview to the recording service. */
 class MainActivity : ComponentActivity() {
@@ -57,7 +49,7 @@ class MainActivity : ComponentActivity() {
         val allGranted = requiredPermissions().all { permission ->
             grants[permission] == true || checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
         }
-        if (allGranted) startRecording() else showMessage("Camera and microphone permissions are needed.", error = true)
+        if (allGranted) startRecording() else say("OnlyGuarder needs the camera and the microphone.", isAlert = true)
     }
     private val updatePrefs by lazy { getSharedPreferences("guard_update", MODE_PRIVATE) }
     private val downloadComplete = object : BroadcastReceiver() {
@@ -78,44 +70,35 @@ class MainActivity : ComponentActivity() {
     private var activeScreen = SCREEN_SETUP
     private var composeReady = false
     private var lifecyclePaused = false
-    private var uiMessage = ""
-    private var uiMessageError = false
-    private var uiLockMode = GuardUiLockMode.NONE
+    private var theme = GuardTheme.SYSTEM
+    private var dressedInDark: Boolean? = null
+    private var openWindow: GuardUiWindow? = null
+    private var message = ""
+    private var messageIsAlert = false
     private var uiState by mutableStateOf(GuardUiState())
     private var updateStatus = GuardUiUpdateStatus.IDLE
-    private var updateDetail = ""
     private var availableRelease: GuardRelease? = null
+    private var blockedSinceMs = 0L
+    // Shown as chosen until the server has stored it
+    private var wantedSensitivity: MotionSensitivity? = null
 
-    private lateinit var liveRoot: View
-    private lateinit var setupRoot: View
     private lateinit var previewView: TextureView
-    private lateinit var statusLine: TextView
-    private lateinit var meterView: MotionMeterView
-    private lateinit var meterText: TextView
-    private lateinit var messageLine: TextView
-    private lateinit var audioSwitch: Switch
-    private lateinit var pauseButton: Button
-    private lateinit var serviceButton: Button
-    private val sensitivityButtons = LinkedHashMap<MotionSensitivity, Button>()
-    private lateinit var resolutionNote: TextView
-    private val resolutionButtons = LinkedHashMap<VideoResolution, Button>()
 
-    // Setup screen state
-    private lateinit var serverUrl: EditText
-    private lateinit var guardId: EditText
-    private lateinit var pairingCode: EditText
-    private lateinit var setupStatus: TextView
-    private lateinit var pairButton: Button
-    private lateinit var backButton: Button
+    // The lock
+    private var uiLockMode = GuardUiLockMode.NONE
+    private var lockInput = ""
+    private var lockConfirmInput = ""
+    private var lockError = ""
+    private var lockBusy = false
 
-    // Setup steps after pairing: step 2 names the camera, step 3 picks its room
-    private lateinit var nameRoot: View
-    private lateinit var roomRoot: View
-    private lateinit var nameInput: EditText
-    private lateinit var nameStatus: TextView
-    private lateinit var roomList: LinearLayout
-    private lateinit var roomStatus: TextView
-    private val roomButtons = LinkedHashMap<Int?, Button>()
+    // The three steps of the setup
+    private var serverUrl = ""
+    private var guardId = ""
+    private var pairingCode = ""
+    private var nameInput = ""
+    private var formError = ""
+    private var formBusy = false
+    private var wasRemoved = false
     // The name and room saved on the server, or null when they could not be read
     private var loadedSetup: GuardSetup? = null
     private var chosenRoomId: Int? = null
@@ -124,13 +107,11 @@ class MainActivity : ComponentActivity() {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             binder = service as? GuardService.GuardBinder
             pushPreview()
-            updateControls()
             updateStatus()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             binder = null
-            updateControls()
             updateStatus()
         }
     }
@@ -180,12 +161,9 @@ class MainActivity : ComponentActivity() {
         // The receiver acts only on the saved download id, after the download manager confirms the download.
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadComplete, filter, RECEIVER_EXPORTED)
         else registerReceiver(downloadComplete, filter)
-        window.statusBarColor = BACKGROUND
-        window.navigationBarColor = BACKGROUND
-        setupRoot = buildSetupScreen()
-        nameRoot = buildNameScreen()
-        roomRoot = buildRoomScreen()
-        liveRoot = buildLiveScreen()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        theme = GuardTheme.load(this)
+        previewView = TextureView(this).apply { surfaceTextureListener = previewListener }
         uiLockMode = if (GuardPasswordStore.hasPassword(this)) GuardUiLockMode.LOCKED else GuardUiLockMode.SET_PASSWORD
         if (uiLockMode == GuardUiLockMode.LOCKED) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (savedInstanceState != null) {
@@ -278,7 +256,6 @@ class MainActivity : ComponentActivity() {
         updatePrefs.edit().putLong("last_check", now).apply()
         if (manual) {
             updateStatus = GuardUiUpdateStatus.CHECKING
-            updateDetail = "Contacting GitHub Releases."
             renderCompose()
         }
         Thread {
@@ -296,28 +273,15 @@ class MainActivity : ComponentActivity() {
                 when {
                     release == null || current == null -> {
                         updateStatus = if (manual) GuardUiUpdateStatus.FAILED else GuardUiUpdateStatus.IDLE
-                        updateDetail = if (manual) "Could not verify the latest release. Check the connection and try again." else ""
                         availableRelease = null
                     }
                     release.versionCode > current -> {
                         updateStatus = GuardUiUpdateStatus.AVAILABLE
-                        updateDetail = "${release.tag}\n${release.notes.ifBlank { "Release notes are not available." }}"
                         availableRelease = release
-                        if (!manual) {
-                            android.app.AlertDialog.Builder(this)
-                                .setTitle("Guard update ${release.tag}")
-                                .setMessage(release.notes.ifBlank { "A newer Guard app is available on GitHub." } + "\n\nAndroid will ask you to confirm installation.")
-                                .setNegativeButton("Later", null)
-                                .setPositiveButton("Download and install") { _, _ -> beginGuardUpdate(release.apkUrl) }
-                                .show()
-                        }
+                        if (!manual && openWindow == null) openWindow = GuardUiWindow.Update(release.tag, ReleaseUpdate.plainNotes(release.notes))
                     }
                     else -> {
                         updateStatus = if (manual) GuardUiUpdateStatus.CURRENT else GuardUiUpdateStatus.IDLE
-                        updateDetail = if (manual) {
-                            val installedName = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
-                            "Installed version $installedName is current."
-                        } else ""
                         availableRelease = null
                     }
                 }
@@ -356,26 +320,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showUpdateProblem(message: String) {
-        android.app.AlertDialog.Builder(this).setMessage(message)
-            .setPositiveButton("Open Releases") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mintyross/OnlyGuarder/releases"))) }
-            .setNegativeButton("Close", null).show()
+    private fun showUpdateProblem(text: String) {
+        openWindow = GuardUiWindow.UpdateProblem(text)
+        renderCompose()
+    }
+
+    private fun openReleases() {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mintyross/OnlyGuarder/releases"))) } catch (_: ActivityNotFoundException) {
+            say("This phone has no browser.", isAlert = true)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_SCREEN, activeScreen)
-        outState.putString(STATE_SERVER_URL, serverUrl.text.toString())
-        outState.putString(STATE_GUARD_ID, guardId.text.toString())
-        outState.putString(STATE_NAME_INPUT, nameInput.text.toString())
+        outState.putString(STATE_SERVER_URL, serverUrl)
+        outState.putString(STATE_GUARD_ID, guardId)
+        outState.putString(STATE_NAME_INPUT, nameInput)
         chosenRoomId?.let { outState.putInt(STATE_ROOM_ID, it) }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (activeScreen == SCREEN_LIVE) {
-            refreshPreviewShape()
-        }
+        // Also follows the phone from day to night
+        refreshPreviewShape()
     }
 
     /** Matches the preview box and picture to the current turn of the display. */
@@ -406,6 +374,9 @@ class MainActivity : ComponentActivity() {
             uiLockMode = GuardUiLockMode.LOCKED
             lockInput = ""
             lockConfirmInput = ""
+            lockError = ""
+            // A question that is still open must not wait for whoever unlocks the phone next
+            if (openWindow == GuardUiWindow.StopService) openWindow = null
             binder?.setPreview(null)
             previewSurface?.release()
             previewSurface = null
@@ -439,31 +410,18 @@ class MainActivity : ComponentActivity() {
     private fun showSetup(populateFromConfig: Boolean = true) {
         val config = GuardConfig.load(this)
         if (populateFromConfig) {
-            serverUrl.setText(config.serverUrl)
-            guardId.setText(config.guardId)
+            serverUrl = config.serverUrl
+            guardId = config.guardId
         }
-        backButton.visibility = if (config.isComplete) View.VISIBLE else View.GONE
-        val removed = GuardConfig.takeRemovedNotice(this)
-        setupStatus.text = when {
-            removed -> "The owner removed this phone from the server. Recordings that were not sent are still here. " +
-                "They are sent when you pair it again with the same address and guard id, and deleted when you change one of them."
-            config.isComplete -> "Paired. Enter a new code only to pair with another server. " +
-                "When the address or the guard id changes, recordings that were not sent yet are deleted."
-            else -> "Not paired. Enter a pairing code from the server owner."
-        }
-        uiMessage = setupStatus.text.toString()
-        uiMessageError = removed
+        wasRemoved = !config.isComplete && (GuardConfig.takeRemovedNotice(this) || wasRemoved)
+        formError = ""
         activeScreen = SCREEN_SETUP
         renderCompose()
     }
 
     private fun showLive() {
         activeScreen = SCREEN_LIVE
-        val chosen = GuardConfig.loadResolution(this)
-        updatePreviewResolution(chosen)
-        updateResolutionButtons(chosen)
-        updateSensitivityButtons()
-        updateControls()
+        updatePreviewResolution(GuardConfig.loadResolution(this))
         if (visible) {
             bindGuard(create = false)
             if (uiLockMode == GuardUiLockMode.NONE && previewSurface == null && previewView.isAvailable) {
@@ -476,10 +434,9 @@ class MainActivity : ComponentActivity() {
 
     private fun restoreDraftState(saved: Bundle) {
         val screen = saved.getString(STATE_SCREEN)
-        serverUrl.setText(saved.getString(STATE_SERVER_URL, ""))
-        guardId.setText(saved.getString(STATE_GUARD_ID, ""))
-        pairingCode.setText("")
-        nameInput.setText(saved.getString(STATE_NAME_INPUT, ""))
+        serverUrl = saved.getString(STATE_SERVER_URL, "")
+        guardId = saved.getString(STATE_GUARD_ID, "")
+        nameInput = saved.getString(STATE_NAME_INPUT, "")
         chosenRoomId = if (saved.containsKey(STATE_ROOM_ID)) saved.getInt(STATE_ROOM_ID) else null
         when (screen) {
             SCREEN_LIVE -> if (GuardConfig.load(this).isComplete) showLive() else showSetup(populateFromConfig = false)
@@ -499,135 +456,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun buildNameScreen(): View {
-        nameInput = styledEdit("Camera name, e.g. Kitchen window")
-        nameStatus = textView("", 14f, MUTED)
-        val column = screenColumn()
-        column.addView(textView("Step 2 of 3: name this camera", 22f, TEXT))
-        column.addView(textView("Optional. The name is shown in the viewer and the admin panel.", 14f, MUTED), matchWidth(top = 8))
-        column.addView(nameInput, matchWidth(top = 16))
-        column.addView(button("Next") { onNameNext() }, matchWidth(top = 12))
-        column.addView(button("Back to pairing") { showSetup() }, matchWidth(top = 8))
-        column.addView(nameStatus, matchWidth(top = 12))
-        return ScrollView(this).apply {
-            setBackgroundColor(BACKGROUND)
-            addView(column)
-        }
-    }
-
-    private fun buildRoomScreen(): View {
-        roomList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        roomStatus = textView("", 14f, MUTED)
-        val column = screenColumn()
-        column.addView(textView("Step 3 of 3: choose the room", 22f, TEXT))
-        column.addView(textView("The room decides which camera the room card shows.", 14f, MUTED), matchWidth(top = 8))
-        column.addView(roomList, matchWidth(top = 12))
-        column.addView(roomStatus, matchWidth(top = 8))
-        column.addView(button("Save and start") { onSaveSetupPressed() }, matchWidth(top = 16))
-        column.addView(button("Back") {
-            activeScreen = SCREEN_NAME
-            renderCompose()
-        }, matchWidth(top = 8))
-        return ScrollView(this).apply {
-            setBackgroundColor(BACKGROUND)
-            addView(column)
-        }
-    }
-
-    private fun buildSetupScreen(): View {
-        serverUrl = styledEdit("Server, e.g. http://192.168.1.50:8000").apply {
-            inputType = InputType.TYPE_TEXT_VARIATION_URI
-        }
-        guardId = styledEdit("Guard id")
-        pairingCode = styledEdit("Pairing code (6 digits)").apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            filters = arrayOf<InputFilter>(InputFilter.LengthFilter(6))
-        }
-        setupStatus = textView("", 14f, MUTED)
-        pairButton = button("Pair and continue") { onPairPressed() }
-        backButton = button("Back to the live view") { showLive() }
-
-        val column = screenColumn()
-        column.addView(textView("Step 1 of 3: pair this phone", 22f, TEXT))
-        column.addView(serverUrl, matchWidth(top = 16))
-        column.addView(guardId, matchWidth(top = 8))
-        column.addView(pairingCode, matchWidth(top = 8))
-        column.addView(pairButton, matchWidth(top = 12))
-        column.addView(backButton, matchWidth(top = 8))
-        column.addView(setupStatus, matchWidth(top = 12))
-        return ScrollView(this).apply {
-            setBackgroundColor(BACKGROUND)
-            addView(column)
-        }
-    }
-
-    private fun buildLiveScreen(): View {
-        statusLine = textView("", 14f, MUTED)
-        // The Compose screen hosts this view and sizes it
-        previewView = TextureView(this).apply {
-            surfaceTextureListener = previewListener
-        }
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        meterView = MotionMeterView(this)
-        controls.addView(meterView, matchWidth(top = 12, height = dp(14)))
-        meterText = textView("", 13f, MUTED)
-        controls.addView(meterText, matchWidth(top = 4))
-
-        controls.addView(textView("Sensitivity of this phone", 14f, MUTED), matchWidth(top = 16))
-        val sensitivityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (level in MotionSensitivity.values()) {
-            val levelButton = button(level.label()) { onSensitivityPressed(level) }
-            sensitivityButtons[level] = levelButton
-            sensitivityRow.addView(levelButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(dp(2), 0, dp(2), 0)
-            })
-        }
-        controls.addView(sensitivityRow, matchWidth(top = 6))
-
-        controls.addView(textView("Recording size", 14f, MUTED), matchWidth(top = 16))
-        val resolutionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (choice in VideoResolution.values()) {
-            val choiceButton = button(choice.label) { onResolutionPressed(choice) }
-            resolutionButtons[choice] = choiceButton
-            resolutionRow.addView(choiceButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(dp(2), 0, dp(2), 0)
-            })
-        }
-        controls.addView(resolutionRow, matchWidth(top = 6))
-        resolutionNote = textView("", 13f, MUTED)
-        controls.addView(resolutionNote, matchWidth(top = 4))
-
-        audioSwitch = Switch(this).apply {
-            text = "Live audio"
-            setTextColor(TEXT)
-            setOnCheckedChangeListener { _, checked -> onAudioToggled(checked) }
-        }
-        controls.addView(audioSwitch, matchWidth(top = 16))
-
-        pauseButton = button("Pause recording") { onPausePressed() }
-        controls.addView(pauseButton, matchWidth(top = 12))
-        serviceButton = button("Stop service") { onServicePressed() }
-        controls.addView(serviceButton, matchWidth(top = 8))
-        controls.addView(button("Change pairing") { showSetup() }, matchWidth(top = 16))
-
-        messageLine = textView("", 14f, MUTED)
-        controls.addView(messageLine, matchWidth(top = 12))
-
-        return ScrollView(this).apply {
-            setBackgroundColor(BACKGROUND)
-            addView(controls)
-        }
+    /** What was typed as the address, in the form that is saved. Without a scheme it is an address at home. */
+    private fun typedAddress(): String {
+        val typed = serverUrl.trim().trimEnd('/')
+        return if (typed.isEmpty() || "://" in typed) typed else "http://$typed"
     }
 
     private fun onPairPressed() {
-        val url = serverUrl.text.toString().trim().trimEnd('/')
-        val id = guardId.text.toString().trim()
-        val code = pairingCode.text.toString().trim()
+        val url = typedAddress()
+        val id = guardId.trim()
+        val code = pairingCode.trim()
         if (url.isBlank() || id.isBlank()) {
-            showMessage("Enter the server address and guard id.", error = true)
+            showFormError("Enter the server and the guard id.")
             return
         }
 
@@ -636,22 +476,26 @@ class MainActivity : ComponentActivity() {
         val canReuse = code.isEmpty() && saved.deviceToken.isNotBlank() &&
             saved.serverUrl == url && saved.guardId == id
         if (canReuse) {
-            GuardConfig.save(this, GuardConfig(url, id, saved.deviceToken, saved.motionSensitivity))
             showNameStep()
             return
         }
 
         if (!Regex("\\d{6}").matches(code)) {
-            showMessage("Enter the six-digit pairing code from the server owner.", error = true)
+            showFormError("Enter the six digits of the pairing code.")
             return
         }
         pair(url, id, code)
     }
 
+    private fun showFormError(text: String) {
+        formError = text
+        renderCompose()
+    }
+
     /** Exchanges the code on a background thread, because the network may not be used on the main thread. */
     private fun pair(url: String, id: String, code: String) {
-        pairButton.isEnabled = false
-        showMessage("Pairing...")
+        formBusy = true
+        showFormError("")
         Thread {
             var token: String? = null
             var error: String? = null
@@ -660,22 +504,22 @@ class MainActivity : ComponentActivity() {
             } catch (e: Pairing.Rejected) {
                 error = e.message
             } catch (e: IOException) {
-                error = "The server cannot be reached. Check the address and the network."
+                error = "The server does not answer. Check the address and the Wi-Fi."
             } catch (e: JSONException) {
                 error = "The server sent an unexpected reply."
             }
             val paired = token
             runOnUiThread {
-                pairButton.isEnabled = true
+                formBusy = false
+                pairingCode = ""
                 if (paired != null) {
                     // Keeps the sensitivity the server last sent, so re-pairing does not reset it
                     val keep = GuardConfig.load(this).motionSensitivity
                     GuardConfig.save(this, GuardConfig(url, id, paired, keep))
-                    pairingCode.setText("")
+                    wasRemoved = false
                     showNameStep()
                 } else {
-                    pairingCode.setText("")
-                    showMessage(error ?: "Pairing failed.", error = true)
+                    showFormError(error ?: "Pairing failed.")
                 }
             }
         }.start()
@@ -685,83 +529,56 @@ class MainActivity : ComponentActivity() {
 
     private fun showNameStep() {
         loadedSetup = null
-        nameInput.setText("")
-        uiMessage = "Loading the saved name..."
-        uiMessageError = false
+        nameInput = ""
+        formError = ""
+        formBusy = true
         activeScreen = SCREEN_NAME
         renderCompose()
         loadSetup {
-            loadedSetup?.let { nameInput.setText(it.label) }
-            uiMessage = if (loadedSetup == null) {
-                "The server cannot be reached right now, so the saved name stays as it is."
-            } else {
-                ""
-            }
+            formBusy = false
+            loadedSetup?.let { nameInput = it.label }
+            if (loadedSetup == null) formError = "The server does not answer, so the saved name stays."
             renderCompose()
         }
     }
 
     private fun onNameNext() {
+        formError = ""
         if (loadedSetup != null) {
             showRoomStep()
             return
         }
-        uiMessage = "Loading..."
+        formBusy = true
         renderCompose()
-        loadSetup { showRoomStep() }
+        loadSetup {
+            formBusy = false
+            showRoomStep()
+        }
     }
 
     private fun showRoomStep() {
-        val setup = loadedSetup
-        chosenRoomId = setup?.roomId
-        buildRoomButtons(setup)
-        uiMessage = if (setup == null) "The rooms could not be loaded, so the camera keeps its room." else ""
-        uiMessageError = setup == null
+        chosenRoomId = loadedSetup?.roomId
         activeScreen = SCREEN_ROOM
         renderCompose()
     }
 
-    private fun buildRoomButtons(setup: GuardSetup?) {
-        roomList.removeAllViews()
-        roomButtons.clear()
-        if (setup != null) {
-            addRoomButton(null, "No room")
-            for ((id, name) in setup.rooms) addRoomButton(id, name)
-        }
-        updateRoomButtons()
-    }
-
-    private fun addRoomButton(roomId: Int?, label: String) {
-        roomButtons[roomId] = button(label) { onRoomPressed(roomId) }
-        roomList.addView(roomButtons.getValue(roomId), matchWidth(top = 6))
-    }
-
-    private fun onRoomPressed(roomId: Int?) {
-        chosenRoomId = roomId
-        updateRoomButtons()
-    }
-
-    private fun updateRoomButtons() {
-        val known = loadedSetup != null
-        for ((id, choice) in roomButtons) {
-            val selected = known && id == chosenRoomId
-            choice.setBackgroundColor(if (selected) SELECTED else CARD)
-            choice.setTextColor(if (selected) TEXT else MUTED)
+    private fun onSetupBack() {
+        if (activeScreen == SCREEN_ROOM) {
+            activeScreen = SCREEN_NAME
+            formError = ""
+            renderCompose()
+        } else {
+            showSetup()
         }
     }
 
-    /**
-     * Saves the name and room, then starts recording. A failure is shown, but the phone still starts,
-     * because the owner can change the name and room later with Change pairing.
-     */
+    /** Saves the name and room, then starts recording. A failure is shown, but the phone still starts. */
     private fun onSaveSetupPressed() {
         val config = GuardConfig.load(this)
-        val typed = nameInput.text.toString().trim()
-        val label = if (typed.isEmpty()) null else typed
+        val label = nameInput.trim().ifEmpty { null }
         val roomsKnown = loadedSetup != null
         val room = chosenRoomId
-        uiMessage = "Saving..."
-        uiMessageError = false
+        formBusy = true
         renderCompose()
         Thread {
             val saved = try {
@@ -770,11 +587,10 @@ class MainActivity : ComponentActivity() {
                 false
             }
             runOnUiThread {
+                formBusy = false
                 showLive()
                 ensurePermissionsThenStart()
-                if (!saved) {
-                    showMessage("The name and room could not be saved. Change them later with Change pairing.")
-                }
+                if (!saved) say("The name and room were not saved. Try again in Setup.", isAlert = true)
             }
         }.start()
     }
@@ -791,7 +607,8 @@ class MainActivity : ComponentActivity() {
                 null
             }
             runOnUiThread {
-                loadedSetup = setup
+                // Without an answer, what is known stays
+                loadedSetup = setup ?: loadedSetup
                 then()
             }
         }.start()
@@ -801,8 +618,9 @@ class MainActivity : ComponentActivity() {
 
     private fun onSensitivityPressed(level: MotionSensitivity) {
         val config = GuardConfig.load(this)
-        if (!config.isComplete || level == config.motionSensitivity) return
-        showMessage("Saving sensitivity...")
+        if (!config.isComplete || level == config.motionSensitivity || wantedSensitivity != null) return
+        wantedSensitivity = level
+        renderCompose()
         // The phone applies the change only after the server has stored it, so the two never disagree
         Thread {
             // -1 means the server could not be reached at all
@@ -812,185 +630,190 @@ class MainActivity : ComponentActivity() {
                 -1
             }
             runOnUiThread {
+                wantedSensitivity = null
                 when (code) {
-                    in 200..299 -> {
-                        GuardConfig.save(this, config.copy(motionSensitivity = level))
-                        showMessage("Sensitivity set to ${level.label()}.")
-                    }
-                    -1 -> showMessage("Server unreachable, change not saved.")
-                    else -> showMessage("Server refused the change (HTTP $code). The server may be older than this app; run the install script again on the server.")
+                    in 200..299 -> GuardConfig.save(this, config.copy(motionSensitivity = level))
+                    -1 -> say("Not saved. The server does not answer.", isAlert = true)
+                    else -> say("Not saved. The server refused it (HTTP $code) and may need an update.", isAlert = true)
                 }
-                updateSensitivityButtons()
+                renderCompose()
             }
         }.start()
     }
 
     private fun onAudioToggled(on: Boolean) {
         val guard = binder ?: return
-        val started = guard.setLiveAudio(on)
-        if (on && !started) {
-            showMessage("The microphone is busy, live audio is off.")
-            audioSwitch.isChecked = false
-        }
-    }
-
-    private fun onPausePressed() {
-        val guard = binder ?: return
-        val paused = lastStatus?.pausedByOwner ?: false
-        guard.setPausedByOwner(!paused)
-        showMessage(if (paused) "Recording resumed." else "Recording paused.")
-    }
-
-    private fun onPrimaryGuardAction() {
-        if (binder == null || lastStatus == null) {
-            ensurePermissionsThenStart()
-        } else if (lastStatus?.pausedInViewer == true && lastStatus?.pausedByOwner != true) {
-            showMessage("An admin paused this camera. Resume it in the viewer.")
-        } else if (lastStatus?.recording == false && lastStatus?.pausedByOwner != true) {
-            showMessage("Recording resumes when charging or when battery reaches 20%. Uploads continue while recording is paused.")
-        } else {
-            onPausePressed()
-        }
-    }
-
-    private fun onServicePressed() {
-        val guard = binder
-        if (guard == null) {
-            ensurePermissionsThenStart()
-            return
-        }
-        guard.stopGuard()
-        unbindGuard()
-        showMessage("Service stopped. It stays stopped after a reboot until you start it again.")
-        updateControls()
+        if (!guard.setLiveAudio(on)) say("Another app uses the microphone.", isAlert = true)
         updateStatus()
     }
 
-    private fun onStopServiceConfirmed() {
+    private fun onPrimaryGuardAction() {
+        val guard = binder
+        val status = lastStatus
+        if (guard == null || status == null) ensurePermissionsThenStart()
+        else guard.setPausedByOwner(!status.pausedByOwner)
+    }
+
+    private fun stopGuard() {
+        val guard = binder ?: return
+        guard.stopGuard()
+        unbindGuard()
+        updateStatus()
+    }
+
+    private fun onStopServicePressed() {
         if (binder == null || !GuardConfig.isServiceEnabled(this)) {
             ensurePermissionsThenStart()
             return
         }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Stop the Guard service?")
-            .setMessage("Recording and uploads will stop. The service stays stopped after reboot until you start it again.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Stop service") { _, _ -> onServicePressed() }
-            .show()
+        openWindow = GuardUiWindow.StopService
+        renderCompose()
+    }
+
+    private fun onWindowConfirmed() {
+        val window = openWindow
+        openWindow = null
+        renderCompose()
+        when (window) {
+            GuardUiWindow.StopService -> stopGuard()
+            is GuardUiWindow.Update -> availableRelease?.let { beginGuardUpdate(it.apkUrl) }
+            is GuardUiWindow.UpdateProblem -> openReleases()
+            GuardUiWindow.ForgotPassword, null -> Unit
+        }
     }
 
     private fun renderCompose() {
         if (!::previewView.isInitialized) return
         uiState = buildUiState()
+        dressWindow(uiState.dark)
         if (composeReady) return
         composeReady = true
         setContent {
-            GuardUi(
-                state = uiState,
-                callbacks = buildUiCallbacks(),
-                previewView = previewView,
-            )
+            GuardUi(uiState, callbacks, previewView)
         }
+    }
+
+    /** Gives the window behind the app and the signs in the bars of Android the colours of the theme. */
+    private fun dressWindow(dark: Boolean) {
+        if (dressedInDark == dark) return
+        dressedInDark = dark
+        val colors = if (dark) Palette.DARK else Palette.LIGHT
+        window.setBackgroundDrawable(ColorDrawable(colors.bg.toArgb()))
+        // The app draws behind the bars. Android 7 can only draw light signs at the bottom
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = if (Build.VERSION.SDK_INT >= 26) Color.TRANSPARENT else Palette.DARK.bg.toArgb()
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+
+    private fun statusOf(current: GuardStatus?, config: GuardConfig): GuardUiStatus {
+        val blocked = current != null && !current.pausedByOwner && !current.pausedInViewer && current.cameraBlocked
+        if (!blocked) blockedSinceMs = 0L
+        else if (blockedSinceMs == 0L) blockedSinceMs = SystemClock.elapsedRealtime()
+        return when {
+            current == null -> if (config.isComplete && GuardConfig.isServiceEnabled(this) && mayRecord()) GuardUiStatus.STARTING else GuardUiStatus.STOPPED
+            current.pausedByOwner -> GuardUiStatus.PAUSED_BY_OWNER
+            current.pausedInViewer -> GuardUiStatus.PAUSED_IN_VIEWER
+            // A camera that has only just been opened gives nothing either
+            blocked -> if (SystemClock.elapsedRealtime() - blockedSinceMs < CAMERA_OPENS_MS) GuardUiStatus.STARTING else GuardUiStatus.CAMERA_BLOCKED
+            current.recording -> GuardUiStatus.RECORDING
+            !PowerPolicy.shouldRecord(current.batteryPercent, current.charging) -> GuardUiStatus.PAUSED_BY_BATTERY
+            else -> GuardUiStatus.STARTING
+        }
+    }
+
+    private fun lastContactText(atMs: Long): String {
+        val date = java.util.Date(atMs)
+        return if (android.text.format.DateUtils.isToday(atMs)) android.text.format.DateFormat.getTimeFormat(this).format(date)
+        else java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(date)
+    }
+
+    /** Whether the typed address and id would make this phone another camera, which deletes what was not sent. */
+    private fun wouldDropFootage(config: GuardConfig): Boolean {
+        val typed = GuardConfig(typedAddress(), guardId.trim(), "")
+        if (typed.serverUrl.isEmpty() || typed.guardId.isEmpty()) return false
+        val isAnother = config.isComplete && (config.serverUrl != typed.serverUrl || config.guardId != typed.guardId)
+        return isAnother || GuardConfig.hasForeignRecordings(this, typed)
     }
 
     private fun buildUiState(): GuardUiState {
         val config = GuardConfig.load(this)
         val current = lastStatus ?: binder?.status()
-        val status = when {
-            current == null && config.isComplete && GuardConfig.isServiceEnabled(this) && mayRecord() -> GuardUiStatus.STARTING
-            current == null -> GuardUiStatus.STOPPED
-            current.pausedByOwner -> GuardUiStatus.PAUSED_BY_OWNER
-            current.pausedInViewer -> GuardUiStatus.PAUSED_IN_VIEWER
-            current.cameraBlocked -> GuardUiStatus.CAMERA_BLOCKED
-            !current.recording && current.batteryPercent in 0..19 && !current.charging -> GuardUiStatus.PAUSED_BY_BATTERY
-            !current.recording -> GuardUiStatus.STOPPED
-            current.moving -> GuardUiStatus.MOVING
-            current.serverReachable == false -> GuardUiStatus.RECORDING_UNREACHABLE
-            current.serverReachable == null -> GuardUiStatus.STARTING
-            else -> GuardUiStatus.RECORDING_CONNECTED
-        }
-        val sensitivity = config.motionSensitivity
-        val roomName = loadedSetup?.rooms?.firstOrNull { it.first == chosenRoomId }?.second ?: "Room not set"
-        val cameraName = loadedSetup?.label?.takeIf { it.isNotBlank() } ?: config.guardId.ifBlank { "Unnamed camera" }
-        val lastContact = current?.lastServerContactAtMs?.let {
-            java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(it))
-        } ?: "Not yet confirmed"
-        val setupStep = when (activeScreen) {
-            SCREEN_NAME -> 2
-            SCREEN_ROOM -> 3
-            else -> 1
-        }
-        val screen = when (activeScreen) {
-            SCREEN_DEVICE -> GuardUiScreen.DEVICE
-            SCREEN_LIVE -> GuardUiScreen.GUARD
-            else -> GuardUiScreen.SETUP
-        }
-        val batterySummary = current?.let {
-            "${it.batteryPercent}% · ${if (it.charging) "charging" else "not charging"}"
-        } ?: "Not available"
-        val cameraPermission = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        val microphonePermission = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
-        val statusDetail = when {
-            uiMessage.isNotBlank() -> uiMessage
-            status == GuardUiStatus.PAUSED_BY_BATTERY -> "Recording resumes when charging or when battery reaches 20%. Uploads continue while recording is paused."
-            else -> ""
-        }
-        val roomText = loadedSetup?.rooms?.firstOrNull { it.first == chosenRoomId }?.second.orEmpty()
-        val roomChoices = loadedSetup?.let { listOf("No room") + it.rooms.map { room -> room.second } }.orEmpty()
+        val setup = loadedSetup
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val previewFrame = PreviewFit.uprightFrame(
             previewResolution.width, previewResolution.height, sensorOrientation, displayRotation() * 90,
         )
         return GuardUiState(
-            screen = screen,
-            status = status,
-            statusDetail = statusDetail,
-            cameraName = cameraName,
-            roomName = roomName,
-            serverConnected = current?.serverReachable == true,
-            lastContact = lastContact,
-            motionScore = (current?.motionScore ?: 0.0) * 100.0,
-            motionThreshold = sensitivity.changedFraction * 100.0,
-            sensitivity = sensitivity.label(),
-            sensitivityChoices = MotionSensitivity.values().map { it.label() },
-            resolution = GuardConfig.loadResolution(this).label,
-            resolutionChoices = VideoResolution.values().map { it.label },
-            actualResolution = current?.resolution?.label ?: "Not available",
+            screen = when (activeScreen) {
+                SCREEN_DEVICE -> GuardUiScreen.DEVICE
+                SCREEN_LIVE -> GuardUiScreen.GUARD
+                else -> GuardUiScreen.SETUP
+            },
+            dark = theme.isDark(night),
+            theme = theme,
+            status = statusOf(current, config),
+            moving = current?.moving == true,
+            server = when (current?.serverReachable) {
+                true -> GuardUiServer.CONNECTED
+                false -> GuardUiServer.SILENT
+                null -> GuardUiServer.UNKNOWN
+            },
+            lastContact = current?.lastServerContactAtMs?.let(::lastContactText).orEmpty(),
+            waitingToSend = current?.queued ?: 0,
+            cameraName = setup?.label?.takeIf { it.isNotBlank() } ?: config.guardId,
+            roomName = setup?.rooms?.firstOrNull { it.first == setup.roomId }?.second.orEmpty(),
+            motionScore = current?.motionScore ?: 0.0,
+            sensitivity = wantedSensitivity ?: config.motionSensitivity,
+            resolution = GuardConfig.loadResolution(this),
+            actualResolution = current?.takeIf { it.recording }?.resolution,
             audioEnabled = current?.liveAudio == true,
-            serverUrl = serverUrl.text?.toString().orEmpty(),
-            guardId = guardId.text?.toString().orEmpty(),
-            pairingCode = pairingCode.text?.toString().orEmpty(),
-            pairingName = nameInput.text?.toString().orEmpty(),
-            pairingRoom = roomText.ifBlank { if (loadedSetup == null) "" else "No room" },
-            roomChoices = roomChoices,
-            pairingStep = setupStep,
-            setupMessage = uiMessage,
-            setupError = uiMessageError,
-            appVersion = version,
-            androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-            batterySummary = batterySummary,
-            permissionSummary = "Camera ${if (cameraPermission) "allowed" else "not allowed"} · Microphone ${if (microphonePermission) "allowed" else "not allowed"}",
-            cameraPermission = if (cameraPermission) "Allowed" else "Not allowed",
-            microphonePermission = if (microphonePermission) "Allowed" else "Not allowed",
             serviceRunning = binder != null && GuardConfig.isServiceEnabled(this),
-            missingForRestart = RestartSettings.missing(this),
             previewFrameWidth = previewFrame.width,
             previewFrameHeight = previewFrame.height,
+            paired = config.isComplete,
+            removed = wasRemoved,
+            pairingStep = when (activeScreen) {
+                SCREEN_NAME -> 2
+                SCREEN_ROOM -> 3
+                else -> 1
+            },
+            serverUrl = serverUrl,
+            guardId = guardId,
+            pairingCode = pairingCode,
+            pairingName = nameInput,
+            rooms = setup?.let { known -> listOf(GuardUiRoom(null, "No room")) + known.rooms.map { GuardUiRoom(it.first, it.second) } },
+            pairingRoom = chosenRoomId,
+            dropsFootage = activeScreen == SCREEN_SETUP && wouldDropFootage(config),
+            formError = formError,
+            formBusy = formBusy,
+            appVersion = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty(),
+            androidVersion = Build.VERSION.RELEASE,
+            battery = current?.let { "${it.batteryPercent}%${if (it.charging) ", charging" else ""}" }.orEmpty(),
+            cameraAllowed = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+            microphoneAllowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+            missingForRestart = RestartSettings.missing(this),
             updateStatus = updateStatus,
-            updateDetail = updateDetail,
+            updateVersion = availableRelease?.tag.orEmpty(),
+            updateNotes = availableRelease?.let { ReleaseUpdate.plainNotes(it.notes) }.orEmpty(),
             lockMode = uiLockMode,
             lockValue = lockInput,
             lockConfirmValue = lockConfirmInput,
+            lockError = lockError,
+            lockBusy = lockBusy,
+            window = openWindow,
+            message = message,
+            messageIsAlert = messageIsAlert,
         )
     }
 
-    private var lockInput = ""
-    private var lockConfirmInput = ""
-
-    private fun buildUiCallbacks() = GuardUiCallbacks(
+    private val callbacks = GuardUiCallbacks(
         onNavigate = { screen ->
             when (screen) {
-                GuardUiScreen.GUARD -> showLive()
+                GuardUiScreen.GUARD -> if (GuardConfig.load(this).isComplete) showLive() else say("Pair this phone first.")
                 GuardUiScreen.SETUP -> showSetup()
                 GuardUiScreen.DEVICE -> {
                     activeScreen = SCREEN_DEVICE
@@ -999,62 +822,59 @@ class MainActivity : ComponentActivity() {
             }
         },
         onPauseResume = { onPrimaryGuardAction() },
-        onStopService = { onStopServiceConfirmed() },
+        onStopService = { onStopServicePressed() },
         onOpenRestartSetting = { RestartSettings.open(this, it) },
         onAudioChanged = { onAudioToggled(it) },
-        onSensitivityChanged = { label -> MotionSensitivity.values().firstOrNull { it.label() == label }?.let(::onSensitivityPressed) },
-        onResolutionChanged = { label -> VideoResolution.values().firstOrNull { it.label == label }?.let(::onResolutionPressed) },
-        onServerUrlChanged = { setDraft(serverUrl, it) },
-        onGuardIdChanged = { setDraft(guardId, it) },
-        onPairingCodeChanged = { setDraft(pairingCode, it.take(6)) },
-        onPairingNameChanged = { setDraft(nameInput, it) },
-        onPairingRoomChanged = { room ->
-            chosenRoomId = if (room == "No room") null else loadedSetup?.rooms?.firstOrNull { it.second == room }?.first
-            renderCompose()
-        },
+        onSensitivityChanged = { onSensitivityPressed(it) },
+        onResolutionChanged = { onResolutionPressed(it) },
+        onThemeChanged = { theme = it; GuardTheme.save(this, it); renderCompose() },
+        onServerUrlChanged = { serverUrl = it; renderCompose() },
+        onGuardIdChanged = { guardId = it; renderCompose() },
+        onPairingCodeChanged = { typed -> pairingCode = typed.filter { it in '0'..'9' }.take(6); renderCompose() },
+        onPairingNameChanged = { nameInput = it; renderCompose() },
+        onPairingRoomChanged = { chosenRoomId = it; renderCompose() },
         onPair = {
-            when (activeScreen) {
+            if (!formBusy) when (activeScreen) {
                 SCREEN_SETUP -> onPairPressed()
                 SCREEN_NAME -> onNameNext()
                 else -> onSaveSetupPressed()
             }
         },
-        onSaveIdentity = { onSaveSetupPressed() },
+        onSetupBack = { onSetupBack() },
+        onChangeNameAndRoom = { showNameStep() },
         onCheckUpdates = { checkForGuardUpdate(manual = true) },
         onInstallUpdate = { availableRelease?.let { beginGuardUpdate(it.apkUrl) } },
-        onLockValueChanged = { lockInput = it; renderCompose() },
-        onLockConfirmChanged = { lockConfirmInput = it; renderCompose() },
-        onLockSubmit = { submitLockPassword() },
-        onUnlock = { verifyLockPassword() },
+        onLockValueChanged = { lockInput = it; lockError = ""; renderCompose() },
+        onLockConfirmChanged = { lockConfirmInput = it; lockError = ""; renderCompose() },
+        onLockSubmit = {
+            if (!lockBusy) if (uiLockMode == GuardUiLockMode.SET_PASSWORD) submitLockPassword() else verifyLockPassword()
+        },
+        onForgotPassword = { openWindow = GuardUiWindow.ForgotPassword; renderCompose() },
+        onWindowConfirmed = { onWindowConfirmed() },
+        onWindowClosed = { openWindow = null; renderCompose() },
+        onMessageClosed = { say("") },
     )
 
-    private fun setDraft(field: EditText, value: String) {
-        if (field.text.toString() != value) field.setText(value)
+    private fun showLockError(text: String) {
+        lockError = text
+        lockBusy = false
         renderCompose()
     }
 
     private fun submitLockPassword() {
         val password = lockInput
-        if (password.length < 8) {
-            uiMessageError = true
-            uiMessage = "Use at least eight characters."
-            renderCompose()
-            return
-        }
-        if (password != lockConfirmInput) {
-            uiMessageError = true
-            uiMessage = "The passwords do not match."
-            renderCompose()
-            return
-        }
+        if (password.length < 8) return showLockError("The password must be at least 8 characters.")
+        if (password != lockConfirmInput) return showLockError("The two passwords are not the same.")
+        lockBusy = true
+        renderCompose()
         Thread {
             val result = runCatching { GuardPasswordStore.setPassword(this, password) }
             runOnUiThread {
                 if (result.isSuccess) {
                     lockInput = ""
                     lockConfirmInput = ""
-                    uiMessage = ""
-                    uiMessageError = false
+                    lockError = ""
+                    lockBusy = false
                     uiLockMode = if (lifecyclePaused) GuardUiLockMode.LOCKED else GuardUiLockMode.NONE
                     if (uiLockMode == GuardUiLockMode.LOCKED) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -1063,9 +883,7 @@ class MainActivity : ComponentActivity() {
                         previewView.surfaceTexture?.let { attachPreview(it) }
                     }
                 } else {
-                    uiMessageError = true
-                    uiMessage = "Could not save the password. Try again."
-                    renderCompose()
+                    showLockError("The password could not be saved. Try again.")
                 }
             }
         }.start()
@@ -1074,6 +892,8 @@ class MainActivity : ComponentActivity() {
     private fun verifyLockPassword() {
         val password = lockInput
         lockInput = ""
+        lockError = ""
+        lockBusy = true
         renderCompose()
         Thread {
             // Whatever is typed on the locked screen, it must never end the app, because recording would end with it
@@ -1084,15 +904,13 @@ class MainActivity : ComponentActivity() {
                         uiLockMode = GuardUiLockMode.NONE
                         window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     }
-                    uiMessage = ""
+                    lockBusy = false
                     renderCompose()
                     if (visible && activeScreen == SCREEN_LIVE && previewSurface == null && previewView.isAvailable) {
                         previewView.surfaceTexture?.let { attachPreview(it) }
                     }
                 } else {
-                    uiMessageError = true
-                    uiMessage = "Password did not match. If it is forgotten, clear app data and pair this Guard again."
-                    renderCompose()
+                    showLockError("Wrong password.")
                 }
             }
         }.start()
@@ -1174,8 +992,7 @@ class MainActivity : ComponentActivity() {
     private fun startRecording() {
         GuardService.start(this)
         bindGuard(create = true)
-        showMessage("Recording started.")
-        updateControls()
+        updateStatus()
     }
 
     private fun requiredPermissions(): List<String> {
@@ -1190,60 +1007,23 @@ class MainActivity : ComponentActivity() {
 
     private fun updateStatus() {
         if (!composeReady) return
-        // The owner removed this phone while the live screen was open, so the pairing screen takes over
+        // The phone was removed at home while the camera was shown, so the pairing takes over
         if (activeScreen == SCREEN_LIVE && !GuardConfig.load(this).isComplete) {
             showSetup()
             return
         }
-        // Read from the saved settings on every refresh, so a change made in the admin panel shows at once
-        updateSensitivityButtons()
         val current = binder?.status()
         lastStatus = current
-        val threshold = GuardConfig.load(this).motionSensitivity.changedFraction
-        if (current == null) {
-            statusLine.text = "Stopped. Press Start to record again."
-            meterView.update(0.0, threshold)
-            meterText.text = "Motion meter is off while the service is stopped."
-            renderCompose()
-            return
-        }
-
-        val state = when {
-            current.pausedByOwner -> "Paused by you"
-            current.pausedInViewer -> "Paused in the viewer"
-            current.cameraBlocked -> "Camera not available"
-            !current.recording -> "Paused, battery low"
-            current.moving -> "Phone moving, scoring paused"
-            else -> "Recording"
-        }
-        statusLine.text = state
-
-        meterView.update(current.motionScore, threshold)
-        meterText.text = "Motion ${percent(current.motionScore)} % · threshold ${percent(threshold)} %"
-        pauseButton.text = if (current.pausedByOwner) "Resume recording" else "Pause recording"
-        if (audioSwitch.isChecked != current.liveAudio) audioSwitch.isChecked = current.liveAudio
-        updateResolutionButtons(GuardConfig.loadResolution(this))
+        // The phone can refuse a larger size and record at 480p instead
+        if (current != null) updatePreviewResolution(current.resolution)
         renderCompose()
-    }
-
-    private fun updateControls() {
-        val running = binder != null
-        pauseButton.isEnabled = running
-        audioSwitch.isEnabled = running
-        serviceButton.text = if (running) "Stop service" else "Start service"
-        updateSensitivityButtons()
     }
 
     private fun onResolutionPressed(choice: VideoResolution) {
         val guard = binder
-        if (guard != null) {
-            guard.setResolution(choice)
-        } else {
-            GuardConfig.saveResolution(this, choice)
-        }
+        if (guard != null) guard.setResolution(choice) else GuardConfig.saveResolution(this, choice)
         updatePreviewResolution(choice)
-        updateResolutionButtons(choice)
-        showMessage("Recording size set to ${choice.label}.")
+        renderCompose()
     }
 
     /** Switches the preview to the recording size. */
@@ -1251,88 +1031,23 @@ class MainActivity : ComponentActivity() {
         if (resolution == previewResolution) return
         previewResolution = resolution
         // A new buffer size needs a new surface, so the camera session is rebuilt with that size
-        if (visible && ::previewView.isInitialized && previewView.isAvailable) {
-            previewView.surfaceTexture?.let { attachPreview(it) }
-        }
+        if (visible && previewView.isAvailable) previewView.surfaceTexture?.let { attachPreview(it) }
     }
 
-    private fun updateResolutionButtons(chosen: VideoResolution) {
-        if (resolutionButtons.isEmpty()) return
-        for ((choice, button) in resolutionButtons) {
-            button.setBackgroundColor(if (choice == chosen) SELECTED else CARD)
-            button.setTextColor(if (choice == chosen) TEXT else MUTED)
-        }
-        // The phone can refuse a larger size and record at 480p instead, so the screen says so
-        val recorded = lastStatus?.resolution ?: chosen
-        if (recorded != previewResolution) {
-            updatePreviewResolution(recorded)
-        }
-        resolutionNote.text = if (recorded == chosen) "" else "Recording at ${recorded.label}, the phone refused ${chosen.label}."
-    }
+    private val closeMessage = Runnable { say("") }
 
-    private fun updateSensitivityButtons() {
-        if (sensitivityButtons.isEmpty()) return
-        val current = GuardConfig.load(this).motionSensitivity
-        for ((level, button) in sensitivityButtons) {
-            button.setBackgroundColor(if (level == current) SELECTED else CARD)
-            button.setTextColor(if (level == current) TEXT else MUTED)
-        }
-    }
-
-    private fun showMessage(text: String, error: Boolean = false) {
-        uiMessage = text
-        uiMessageError = error
-        if (::messageLine.isInitialized) messageLine.text = text
-        if (::setupStatus.isInitialized) setupStatus.text = text
+    /** Shows a short message over the screen. It goes away by itself. */
+    private fun say(text: String, isAlert: Boolean = false) {
+        handler.removeCallbacks(closeMessage)
+        message = text
+        messageIsAlert = isAlert
+        if (text.isNotEmpty()) handler.postDelayed(closeMessage, if (isAlert) 10_000 else 5_000)
         renderCompose()
     }
 
-    // ---- View helpers ----
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    private fun screenColumn(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(16), dp(16), dp(24))
-        setBackgroundColor(BACKGROUND)
-    }
-
-    private fun matchWidth(top: Int, height: Int = ViewGroup.LayoutParams.WRAP_CONTENT): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height).apply { topMargin = dp(top) }
-
-    private fun textView(text: String, sizeSp: Float, color: Int): TextView = TextView(this).apply {
-        this.text = text
-        textSize = sizeSp
-        setTextColor(color)
-    }
-
-    private fun styledEdit(hintText: String): EditText = EditText(this).apply {
-        hint = hintText
-        setHintTextColor(MUTED)
-        setTextColor(TEXT)
-        setBackgroundColor(CARD)
-        setPadding(dp(12), dp(12), dp(12), dp(12))
-    }
-
-    private fun button(label: String, onClick: () -> Unit): Button = Button(this).apply {
-        text = label
-        isAllCaps = false
-        setTextColor(TEXT)
-        setBackgroundColor(CARD)
-        setOnClickListener { onClick() }
-    }
-
-    private fun MotionSensitivity.label(): String = when (this) {
-        MotionSensitivity.LOW -> "Low"
-        MotionSensitivity.MEDIUM -> "Mid"
-        MotionSensitivity.HIGH -> "High"
-        MotionSensitivity.MAXIMUM -> "Max"
-    }
-
-    private fun percent(fraction: Double): String = String.format(Locale.US, "%.2f", fraction * 100)
-
     companion object {
         private const val REFRESH_MS = 500L
+        private const val CAMERA_OPENS_MS = 4_000L
         private const val SCREEN_SETUP = "setup"
         private const val SCREEN_NAME = "name"
         private const val SCREEN_ROOM = "room"
@@ -1343,10 +1058,5 @@ class MainActivity : ComponentActivity() {
         private const val STATE_GUARD_ID = "guard_id"
         private const val STATE_NAME_INPUT = "name_input"
         private const val STATE_ROOM_ID = "room_id"
-        private val BACKGROUND = Color.parseColor("#0E1116")
-        private val CARD = Color.parseColor("#1A1F27")
-        private val SELECTED = Color.parseColor("#2E4A63")
-        private val TEXT = Color.parseColor("#E6EAF0")
-        private val MUTED = Color.parseColor("#9AA4B2")
     }
 }

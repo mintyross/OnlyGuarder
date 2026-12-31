@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what is seen before the app draws itself. The colours of the app are in Look.kt -->
+<resources>
+    <style name="Guard" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">#0F1110</item>
+    </style>
+    <color name="background">#ECEFEC</color>
+</resources>

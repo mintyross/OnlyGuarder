@@ -21,6 +21,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // A test build stands beside the installed app and leaves its pairing and footage alone
+            applicationIdSuffix = ".test"
+        }
         release {
             isMinifyEnabled = false
             val storePath = providers.gradleProperty("guardStoreFile").orNull
@@ -48,6 +52,12 @@ android {
         compose = true
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // The screens are drawn beside the other tests
+        unitTests.all { it.maxParallelForks = 3; it.maxHeapSize = "1g" }
+    }
+
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
     }
@@ -65,4 +75,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // The unit test android.jar has only stubs of org.json
     testImplementation("org.json:json:20240303")
+    // Draws the screens without a phone, so the tests can measure them
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(platform("androidx.compose:compose-bom:2024.09.03"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
