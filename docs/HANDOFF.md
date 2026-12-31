@@ -15,7 +15,19 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
-## 2026-12-31, the package is tested before a release (this commit, after bf1e658)
+## 2027-01-01, version 1.0.0 (this commit, after 24bc961)
+
+Before: CI passed for 24bc961 in all nine jobs. Server, Guard and Viewer app 0.9.0 are published from it, and the *latest* release is the Guard. **The owner tried 0.9.0 at home** and named two faults, both in the viewer. After their repair, the release of 1.0.0 is approved.
+Done: all notifications have the same parts at the same places, with a sign and a colour for their kind. A single camera stands beside its day on a wide screen, at most half as wide as the page, and its line in *Today* keeps its height. With two or more cameras nothing changes.
+Done: the notes for 1.0.0, the guide, the README, `CLAUDE.md` and the plan. The code of both apps is that of 0.9.0.
+Verified: new tests for one camera and for every kind of notification on ten sizes and in both themes. The two that measure the faults fail with the page before.
+Not verified before the push: CI and the release workflows. The guide was not followed by hand on a fresh Debian, and there was no run of 24 hours and no real power cut.
+Pending, owner: the update to 1.0.0 at home, the page of the project at GitHub (step 9 in section 7 of `docs/RELEASE_1_PLAN.md`), and the question whether a full disk should delete the oldest footage when no limit is set.
+Next step: the tags `server-v1.0.0`, `v1.0.0` and `app-v1.0.0`, once CI has passed. Then the first homes of people that the owner knows.
+
+---
+
+## 2026-12-31, the package is tested before a release (24bc961)
 
 Before: CI passed for bf1e658 in all eight jobs, also in `separation (ubuntu)`. The tag `server-v0.9.0` was set on it.
 Found: **the release workflow of the server stopped before it published anything.** `test_introducer_setup.py` needs `introducer/test/fake-cloudflare.js`, which the package leaves out. The test was skipped where Node.js is missing, so the installation proof did not see it. A home with Node.js could not have updated.

@@ -72,6 +72,10 @@ Both pages begin with their filters, which are lists of equal size with a drawn 
 
 The tiles of the cameras are those of the Dashboard, built by `createWall`. They stand room by room, with the general view first. *Removed* is a choice among the rooms. A general view that is offline shows the picture of another camera in its room and says so.
 
+A single camera on the Dashboard stands beside its day and the latest motion from 900 pixels on. It takes at most half of the page. A line of the day is as high with one camera as with many.
+
+A notification is one row, built by `notifRow`: the sign of its kind from `NOTIF_KINDS`, the title, the time, and one text below. For a camera the title is its name and the text says what happened. A new kind of the server gets a sign there, and until then the bell.
+
 An event is one row or one tile, built by `momentRow` on every page. It shows a picture, the camera, the length, the time and the score as a bar. Events stand under their day, 60 at a time.
 
 The player is one window for the whole page. It comes from below on a phone. The main button leads to the timeline, and only the button that deletes is red. What it has to say stands in one line between the video and the buttons.

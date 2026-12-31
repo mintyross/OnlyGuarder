@@ -211,10 +211,10 @@ Found while trying the Viewer app: on a phone on its side, the sign at the top o
 | 2 | The viewer, both apps and the updates are tried at home, with the list from the last report | Owner |
 | 3 | The list in section 4 is deleted. Done on 2026-12-31 | Agent |
 | 4 | Trial version: the tags `server-v0.9.0`, `v0.9.0` and `app-v0.9.0`, one after another. Each workflow must pass, and the *latest* release must still be a Guard. The owner asked for it on 2026-12-31 | Agent |
-| 5 | Both apps offer their update, and the server goes from main to 0.9.0 and says so | Owner |
-| 6 | The guide from nothing: a fresh Debian and a phone without the app, with the files of the release | Both |
-| 7 | `CHANGELOG.md` gets the parts for 1.0.0, part 1.3 of `docs/SETUP.md` names 1.0.0, and the badge and the sentence about the trial version leave the README. `CLAUDE.md` no longer says that there are no public users | Agent |
-| 8 | CI passes, then the tags `server-v1.0.0`, `v1.0.0` and `app-v1.0.0`. The server comes first, because the Viewer app needs it | Agent |
+| 5 | Both apps offer their update, and the server goes from main to 0.9.0 and says so. Tried on 2027-01-01: the notifications and the dashboard with one camera were repaired | Owner |
+| 6 | The guide from nothing: a fresh Debian and a phone without the app, with the files of the release. CI does the part of the server on a fresh system. By hand it is still to be done | Both |
+| 7 | `CHANGELOG.md` gets the parts for 1.0.0, part 1.3 of `docs/SETUP.md` names 1.0.0, and the badge and the sentence about the trial version leave the README. `CLAUDE.md` no longer says that there are no public users. Done on 2027-01-01 | Agent |
+| 8 | CI passes, then the tags `server-v1.0.0`, `v1.0.0` and `app-v1.0.0`. The server comes first, because the Viewer app needs it. The owner approved it on 2027-01-01 | Agent |
 | 9 | The page of the project at GitHub gets a description, topics, a picture and *Discussions* | Owner |
 
 **Notes for people come from `CHANGELOG.md`.** Each workflow reads the part of its version with `.github/release_notes.py` and stops when there is none, or when it still says *not released yet*.
@@ -271,7 +271,7 @@ Not stars. **Ten homes of strangers that still run after a month** are worth mor
 
 **Public users bring duties.** Security problems must be repaired quickly, and questions come at bad times. An update that breaks something then breaks it in homes that you cannot reach. You can say in the README that this is a hobby, and you should.
 
-`CLAUDE.md` says today that the project *has no public users*. That sentence, and the rules that follow from it, change with version 1.0.
+`CLAUDE.md` said until version 1.0 that the project *has no public users*. It now says that strangers may run it too.
 
 ## 10. Decisions for the owner
 

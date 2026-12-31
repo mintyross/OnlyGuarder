@@ -237,7 +237,7 @@ def test_the_bell_counts_and_opens_the_incident(admin):
     expect(page.locator("#bell-count")).to_be_visible()
     page.get_by_role("button", name="Notifications").click()
     expect(page.locator("#bell-count")).to_be_hidden()
-    page.locator("#notif-panel .notif-row", has_text="Motion: Kitchen camera").click()
+    page.locator("#notif-panel .notif-row", has_text="Kitchen camera").first.click()
     expect(page.locator(".modal .caption")).to_contain_text("Kitchen camera")
     expect(page.locator("#notif-panel")).to_be_hidden()
 

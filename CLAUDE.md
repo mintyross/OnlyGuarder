@@ -4,7 +4,7 @@ Read this file first, then the newest entry in `docs/HANDOFF.md`. Together they 
 
 ## What the project is
 
-OnlyGuarder is a personal, non-commercial home security system for one home. Old Android phones record the house and send footage to a home server. A viewer and an admin panel show the footage. It is not for sale and has no public users.
+OnlyGuarder is a personal, non-commercial home security system. Old Android phones record the house and send footage to a home server. A viewer and an admin panel show the footage. It is not for sale. Since version 1.0, strangers may run it too, so an update must never break a home that nobody here can reach.
 
 ## Folder map
 
@@ -33,7 +33,7 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 ## Commands
 
 - Server tests: `cd server && .venv/bin/python -m pytest -q -p no:cacheprovider`. There were 833 tests on 2026-12-31, and `-n 6` runs six at a time. `test_rights.py` tries every request without the right to it, and `test_storing.py` ends the server suddenly and fills its disk. On Windows, the ones that need ffmpeg or the line service are skipped and the 18 in `test_update.py` that need Linux fail. CI runs them all.
-- Viewer tests: `cd viewer/tests && ../../server/.venv/bin/python -m pytest -q -n 6 -p no:cacheprovider`, after `pip install -r requirements.txt` and `playwright install chromium`. The count was 272 on 2026-12-31. They take about three minutes. `states.py` draws the answers that need Cloudflare, Google, Telegram or a real phone, and a test compares their names with those of the server. They do not belong in `server/tests`, because the Update button runs that folder at home. They notice syntax errors in the viewer too.
+- Viewer tests: `cd viewer/tests && ../../server/.venv/bin/python -m pytest -q -n 6 -p no:cacheprovider`, after `pip install -r requirements.txt` and `playwright install chromium`. The count was 279 on 2027-01-01. They take about three minutes. `states.py` draws the answers that need Cloudflare, Google, Telegram or a real phone, and a test compares their names with those of the server. They do not belong in `server/tests`, because the Update button runs that folder at home. They notice syntax errors in the viewer too.
 - Introducer tests: `cd introducer && npm test`. The count was 71 passing on 2026-12-31. CI runs `npm run test:ci`, which also names every failed test in an annotation that can be read without a login. The server tests do the same there.
 - Viewer app tests: in `viewer-app`, `../guard/gradlew -p . testDebugUnitTest`. The count was 133 passing on 2026-12-31. `OwnPagesTest` draws the app's own pages with Robolectric and keeps the pictures in the folder that `VIEWER_PICTURES` names.
 - Guard pure JVM tests, for a computer without the Android SDK: compile every test file in `guard/app/src/test` together with the sources they test, then run them with JUnit 4. `GuardLookTest`, `GuardUiTest`, `MainActivityTest`, `GuardStates.kt` and `GuardColorsTest` draw the app with Robolectric and need Gradle. `ReleaseUpdateTest` also needs an `org.json` library. The count was 54 passing on 2026-12-26, without `ReleaseUpdateTest`. In the sandbox the compiler is in `/opt/gradle-8.14.3/lib`. These paths are sandbox-only.

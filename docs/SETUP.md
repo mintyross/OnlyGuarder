@@ -66,11 +66,11 @@ The first address printed is the **server address** (for example `192.168.1.50`)
 Download the package of the server and unpack it:
 
 ```bash
-wget https://github.com/mintyross/OnlyGuarder/releases/download/server-v0.9.0/OnlyGuarder-Server.tar.gz
+wget https://github.com/mintyross/OnlyGuarder/releases/download/server-v1.0.0/OnlyGuarder-Server.tar.gz
 tar -xzf OnlyGuarder-Server.tar.gz
 ```
 
-A newer version may exist. The [releases](https://github.com/mintyross/OnlyGuarder/releases) show it: the server has names such as *OnlyGuarder Server 0.9.0*. You can also install 0.9.0 now and update later with one button.
+A newer version may exist. The [releases](https://github.com/mintyross/OnlyGuarder/releases) show it: the server has names such as *OnlyGuarder Server 1.0.0*. You can also install 1.0.0 now and update later with one button.
 
 Go into the new folder:
 

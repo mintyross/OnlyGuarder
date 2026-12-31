@@ -20,10 +20,10 @@ FAULTS = r"""(long) => {
   const name = (each) => (each.className || each.id || each.tagName) + ": " + each.textContent.trim().slice(0, 24);
   const seen = (each) => box(each).width > 0 && box(each).height > 0 && !each.closest("[aria-hidden=true]");
   if (document.documentElement.scrollWidth > innerWidth) faults.add("the page is wider than the screen");
-  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *, .camera-page *, .list-page *, .modal *, .settings-shell *, .save-bar *, .settings-dialog *, .login *")].filter(seen);
+  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *, .camera-page *, .list-page *, .modal *, .settings-shell *, .save-bar *, .settings-dialog *, .login *, .notif-panel *")].filter(seen);
   for (const each of all) {
     const text = [...each.childNodes].find((node) => node.nodeType === 3 && node.data.trim());
-    if (!text || each.closest("svg, .watch-only, .tl-ticks, option, select, p.muted, .live-frame, .modal-note, .settings-help, .settings-error, .box-note, .setup-step, .settings-dialog h2, .settings-password-value, .code, .log")) continue;
+    if (!text || each.closest("svg, .watch-only, .tl-ticks, option, select, p.muted, .live-frame, .modal-note, .settings-help, .settings-error, .box-note, .setup-step, .settings-dialog h2, .settings-password-value, .code, .log, .notif-text")) continue;
     if (getComputedStyle(each).clipPath !== "none") continue;
     const shortens = getComputedStyle(each).textOverflow === "ellipsis";
     if (each.clientWidth && each.scrollWidth > each.clientWidth + 1 && !(shortens && (long || innerWidth < 390))) faults.add("no room for " + name(each));
@@ -40,7 +40,7 @@ FAULTS = r"""(long) => {
     if (each.type === "date" && pen.measureText("30/12/2026").width + 26 > room) faults.add("no room for the date");
     if (each.selectedOptions && pen.measureText(each.selectedOptions[0].text).width > room && !long && innerWidth >= 390) faults.add("no room for the choice " + each.selectedOptions[0].text);
   }
-  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower, .camera-page, .stage, .cam-side, .day-box, .stage-bar, .stage-bar > div, .tl-bar, .choice, .day-choice, .moments:not(.tiles) > .moment-row, .facts, .control, .more-row, .list-page, .filters, .camera-wall, .event-days, .moments.tiles, .modal, .modal-actions, .settings-shell, .settings, .settings-column, .box, .item, .stepper, .stepper-value, .theme-choice, .readings, .stack, .form-field, .save-bar, .copy-line, .settings-dialog:not(:has(.box-head + .stack > .cleanup-list)), .settings-dialog-actions, .login, .door-brand, .door-send, .login form")) {
+  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower, .camera-page, .stage, .cam-side, .day-box, .stage-bar, .stage-bar > div, .tl-bar, .choice, .day-choice, .moments:not(.tiles) > .moment-row, .facts, .control, .more-row, .list-page, .filters, .camera-wall, .event-days, .moments.tiles, .modal, .modal-actions, .settings-shell, .settings, .settings-column, .box, .item, .stepper, .stepper-value, .theme-choice, .readings, .stack, .form-field, .save-bar, .copy-line, .settings-dialog:not(:has(.box-head + .stack > .cleanup-list)), .settings-dialog-actions, .login, .door-brand, .door-send, .login form, .notif-panel, .notif-row")) {
     // What floats over the page has no place of its own there
     const parts = [...row.children].filter((each) => seen(each) && getComputedStyle(each).position !== "fixed");
     parts.forEach((one, at) => parts.slice(at + 1).forEach((two) => {
@@ -53,9 +53,11 @@ FAULTS = r"""(long) => {
     }
   }
   const edges = (parts, side) => new Set([...parts].filter(seen).map((part) => Math.round(box(part)[side])));
-  const page = document.querySelector(".camera-page") ? ".stage, .day-box" : ".dash > *, .list-page > *";
+  // A single camera stands beside its day on a wide screen
+  const beside = innerWidth >= 900 && document.querySelector('.dash[data-count="1"]');
+  const page = document.querySelector(".camera-page") ? ".stage, .day-box" : beside ? ".dash > :not(.dash-lower)" : ".dash > *, .list-page > *";
   if (edges(document.querySelectorAll(page), "left").size > 1) faults.add("the left edges differ");
-  const last = document.querySelector(".camera-page") ? ".cam-side, .day-box" : ".dash > *, .list-page > *";
+  const last = document.querySelector(".camera-page") ? ".cam-side, .day-box" : beside ? ".dash > :not(.wall)" : ".dash > *, .list-page > *";
   if (edges(document.querySelectorAll(last + ", .topbar-tools"), "right").size > 1) faults.add("the right edges differ");
   for (const parts of [".stage-bar > div > :is(.btn, select)", ".tl-bar > :is(.btn, .choice, .day-choice)", ".filters > *", ".modal-actions .btn", ".settings-dialog-actions .btn", ".save-bar .btn", ".stepper", ".login :is(.door-send .btn, .stack > .btn, .form-field input, .choice)"]) {
     if (edges(document.querySelectorAll(parts), "height").size > 1) faults.add("not equally high: " + parts);
@@ -118,6 +120,84 @@ def test_the_dashboard_fits_every_size(admin, content):
     if content == "large":
         page.add_style_tag(content="html { font-size: 125%; }")
     assert faults_on_every_size(page, content != "short") == {}
+
+
+def leave_only_the_kitchen(home):
+    for guard in ("cam-hallway", "cam-garage"):
+        home.ask("DELETE", f"/admin/guards/{guard}")
+
+
+@pytest.mark.parametrize("content", ["short", "long", "large"])
+def test_the_dashboard_with_one_camera_fits_every_size(admin, content):
+    leave_only_the_kitchen(admin.home)
+    label = LONG if content == "long" else "Kitchen"
+    admin.home.ask("PUT", "/admin/guards/cam-kitchen/setup", json={"label": label, "room_id": None, "general_view": False})
+    page = admin.open("#/dashboard")
+    expect(page.locator(".lane")).to_have_count(1)
+    if content == "large":
+        page.add_style_tag(content="html { font-size: 125%; }")
+    # The removed cameras have only their ids left, which are longer than a short name
+    assert faults_on_every_size(page, content != "short") == {}
+
+
+def test_one_camera_stands_beside_its_day_and_nothing_is_stretched(admin):
+    leave_only_the_kitchen(admin.home)
+    page = admin.open("#/dashboard")
+    expect(page.locator(".lane")).to_have_count(1)
+    for width, height in ((900, 700), (1280, 860), (1800, 950), (2560, 1300)):
+        page.set_viewport_size({"width": width, "height": height})
+        dash, tile, lower = (page.locator(part).bounding_box() for part in (".dash", ".wall-tile", ".dash-lower"))
+        assert tile["width"] <= min(720, dash["width"] / 2) + 1, width
+        assert abs(tile["y"] - lower["y"]) < 1 and lower["x"] > tile["x"] + tile["width"], width
+        assert page.locator(".lane").bounding_box()["height"] < 60, width
+    page.set_viewport_size(PHONE)
+    assert page.locator(".lane").bounding_box()["height"] < 60
+
+
+@pytest.fixture
+def told(admin):
+    """The open notifications, with one of every kind that the server writes."""
+    kinds = [
+        ("cloud", "", "Cloud limits", "The introducer used 80% of its free requests today."),
+        ("outside", "", "Outside connection", "The connection to the introducer is down."),
+        ("alerts", "", "Alerts have no second way", "Telegram is not set up."),
+        ("security", "", "Introducer updated", f"{LONG}. " * 4),
+        ("movement", "cam-hallway", "Camera moved: Front door", "The camera moved at 17:20:11"),
+        ("online", "cam-hallway", "Camera online: Front door", "Front door is back online"),
+        ("offline", "cam-hallway", f"Camera offline: {LONG}", "It went offline"),
+        ("motion", "cam-hallway", "Motion: Front door", "Motion at 00:17:33, score 0.77"),
+        ("later", "", "A kind of a later version", "It has the bell."),
+    ]
+    items = [
+        {"id": 100 - at, "created_at": NOW - 4000 * at, "kind": kind, "guard_id": guard, "ref_id": None, "title": title, "message": message, "muted": at == 6}
+        for at, (kind, guard, title, message) in enumerate(kinds)
+    ]
+    page = admin.open("#/dashboard")
+    page.route("**/notifications?*", lambda route: route.fulfill(json={"items": items, "unread": 0}))
+    page.get_by_role("button", name="Notifications").click()
+    expect(page.locator(".notif-row")).to_have_count(len(kinds))
+    return page
+
+
+def test_all_notifications_look_the_same_on_every_size(told):
+    for width, height in SIZES:
+        told.set_viewport_size({"width": width, "height": height})
+        assert told.evaluate(FAULTS, True) == [], width
+        places = told.evaluate("""() => [...document.querySelectorAll(".notif-row")].map((row) =>
+          [".icon", ".notif-title", ".notif-text", ".notif-when"].map((part) => {
+            const box = row.querySelector(part).getBoundingClientRect();
+            return Math.round(part === ".notif-when" ? box.right : box.left);
+          }).join())""")
+        assert len(set(places)) == 1, (width, places)
+    expect(told.locator(".notif-row").nth(5)).to_contain_text("Front door")
+    expect(told.locator(".notif-text").nth(5)).to_have_text("Online again")
+    expect(told.locator(".notif-text").nth(6)).to_have_text("Offline · muted")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_every_notification_can_be_read(told, scheme):
+    told.emulate_media(color_scheme=scheme)
+    assert told.evaluate(FAINT) == []
 
 
 @pytest.mark.parametrize("content", ["short", "long", "large"])

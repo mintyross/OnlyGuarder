@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/mintyross/OnlyGuarder/actions/workflows/ci.yml/badge.svg)](https://github.com/mintyross/OnlyGuarder/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Status](https://img.shields.io/badge/status-before%201.0-orange.svg)
+![Status](https://img.shields.io/badge/status-1.0-brightgreen.svg)
 
 [What is it for?](#what-is-it-for) · [How does it work?](#how-does-it-work) · [Set it up](#set-it-up) · [What you should know first](#what-you-should-know-first) · [Read more](#read-more)
 
@@ -64,7 +64,7 @@ You need a computer with [Debian](https://www.debian.org/) that stays on, one ol
 ## What you should know first
 
 > [!IMPORTANT]
-> **This is a hobby project of one person, made with much help from AI.** It has not been checked by independent security experts, and it does not replace a certified alarm system. The present version, 0.9.0, is a trial before 1.0, so expect rough edges.
+> **This is a hobby project of one person, made with much help from AI.** It has not been checked by independent security experts, and it does not replace a certified alarm system.
 
 **The law decides what you may record.** Filming a street, a neighbour or a guest is restricted in many places, and the rules for sound are often stricter than those for pictures. OnlyGuarder records both. Read the rules of your country before you start, and tell the people who live with you.
 

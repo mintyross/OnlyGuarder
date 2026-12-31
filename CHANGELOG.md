@@ -2,6 +2,35 @@
 
 What is new for people who use OnlyGuarder. The server, the Guard and the Viewer app each have their own numbers. The text of a version is also shown with its [release](https://github.com/mintyross/OnlyGuarder/releases).
 
+## Server 1.0.0, 2027-01-01
+
+**The first full version.** It holds everything of the trial version 0.9.0 below, and what the trial at home found.
+
+### Repaired
+
+- **The notifications all look the same.** Each has a sign and a colour for its kind, the name of the camera and the time.
+- **A home with one camera** has a dashboard that fits it. The picture stands beside the day and the latest motion, and nothing is stretched over the whole screen.
+
+### What you need to do
+
+Press *Update server*. If you come from a version before 0.9.0, read the part of 0.9.0 too.
+
+## Guard 1.0.0, 2027-01-01
+
+**The first full version.** Nothing has changed since the trial version 0.9.0. If you come from an older version, the part of 0.9.0 says what is new.
+
+### What you need to do
+
+Install the update that the app offers under *Device*. The pairing stays.
+
+## Viewer app 1.0.0, 2027-01-01
+
+**The first full version.** The app itself has not changed since the trial version 0.9.0. What is new on the dashboard and in the notifications comes from the server, so update the server to 1.0.0.
+
+### What you need to do
+
+Install the update that the app offers under *App settings*. The pairing stays.
+
 ## Server 0.9.0, 2026-12-31
 
 The trial version before 1.0. The whole viewer has a new look, and updates come as tested packages.
