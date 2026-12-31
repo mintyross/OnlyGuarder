@@ -15,7 +15,19 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
-## 2026-12-31, the trial version 0.9.0 (this commit, after b20941c)
+## 2026-12-31, the package is tested before a release (this commit, after bf1e658)
+
+Before: CI passed for bf1e658 in all eight jobs, also in `separation (ubuntu)`. The tag `server-v0.9.0` was set on it.
+Found: **the release workflow of the server stopped before it published anything.** `test_introducer_setup.py` needs `introducer/test/fake-cloudflare.js`, which the package leaves out. The test was skipped where Node.js is missing, so the installation proof did not see it. A home with Node.js could not have updated.
+Repaired: the test is skipped without that file. The new job `package` in CI builds the package and runs its tests like the release does, so there are nine jobs now.
+Decided: the tag moves to this commit, because no release came of it.
+Verified: the failure was repeated on Windows with the unpacked package, and is gone after the repair.
+Not verified before the push: CI, and the release workflows of the apps.
+Next step: the three tags of 0.9.0, once CI has passed.
+
+---
+
+## 2026-12-31, the trial version 0.9.0 (b20941c and bf1e658)
 
 Before: the four old releases and their tags are deleted. v0.1.12 and app-v0.7.0 remain.
 Done: the owner asked to publish 0.9.0. `CHANGELOG.md` holds its notes, and `docs/SETUP.md` installs the server from its package, without the detour through `git clone`. The tags `server-v0.9.0`, `v0.9.0` and `app-v0.9.0` follow on this commit, once CI has passed.

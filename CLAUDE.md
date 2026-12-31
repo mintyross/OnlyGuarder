@@ -27,7 +27,7 @@ OnlyGuarder is a personal, non-commercial home security system for one home. Old
 - The setup guide in the viewer: `server/app/guide.py` reads the state of every step and sends a newly paired phone its two tests. The words are in `viewer/index.html`.
 - `docs/SETUP.md`: the beginner setup guide. `docs/HANDOFF.md`: handoff log. For visitors: `docs/HOW_IT_WORKS.md` (the design and its risks), `docs/RESULTS.md` (the trials) and `docs/PLANS.md` (what may come). A change of the design or of a protection changes the first one too. `docs/RELEASE_1_PLAN.md` holds the way to version 1.0.
 - `CHANGELOG.md`: what is new for people. The release workflows take the text of a release from it with `.github/release_notes.py`, and stop when the version has no part there or is still marked *not released yet*.
-- `.github/workflows/`: `ci.yml` runs the tests of the server and the introducer, proves the separation and the installation, and builds both apps; `guard-release.yml` publishes the Guard for tags `vX.Y.Z`, `viewer-release.yml` the Viewer app for tags `app-vX.Y.Z`, and `server-release.yml` the server for tags `server-vX.Y.Z`.
+- `.github/workflows/`: `ci.yml` runs the tests of the server and the introducer, runs those of the server once more from its package, proves the separation and the installation, and builds both apps; `guard-release.yml` publishes the Guard for tags `vX.Y.Z`, `viewer-release.yml` the Viewer app for tags `app-vX.Y.Z`, and `server-release.yml` the server for tags `server-vX.Y.Z`.
 - `README.md` and `LICENSE`: the public front page. Do not change the README without the owner's confirmation.
 
 ## Commands

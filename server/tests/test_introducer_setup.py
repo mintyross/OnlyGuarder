@@ -435,7 +435,11 @@ def address(app, monkeypatch):
     thread.join(timeout=20)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
+# The package of a release has no introducer/test, and homes run these tests from it, some of them with Node.js
+@pytest.mark.skipif(
+    shutil.which("node") is None or not (INTRODUCER / "test" / "fake-cloudflare.js").exists(),
+    reason="Node.js or the played Cloudflare is missing",
+)
 def test_the_real_program_and_this_server_understand_each_other(app, admin, codes, address, tmp_path):
     folder = tmp_path / "login"
     folder.mkdir()

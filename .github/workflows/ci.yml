@@ -36,6 +36,24 @@ jobs:
           ONLYGUARDER_REQUIRE_LINE: "1"
           ONLYGUARDER_LINE_PACKAGES: ${{ runner.temp }}/line-packages/current
 
+  # The same as in server-release.yml, on a computer with Node.js. What fails here would stop a release, or updates at home
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+      - run: python server/release.py build 0.0.1 "$RUNNER_TEMP/release"
+      - run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install -r server/requirements.txt
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -C "$RUNNER_TEMP/unpacked" --strip-components=1 -xzf "$RUNNER_TEMP/release/OnlyGuarder-Server.tar.gz"
+          cd "$RUNNER_TEMP/unpacked/server" && python -m pytest -q -p no:cacheprovider
+
   # The viewer in a real browser, with a throwaway home and drawn cameras
   viewer:
     runs-on: ubuntu-latest
