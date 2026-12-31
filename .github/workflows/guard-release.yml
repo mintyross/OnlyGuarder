@@ -32,6 +32,8 @@ jobs:
           test -n "$KEYSTORE_B64" && test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
           echo "GUARD_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
           echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/guard-release.jks"
+      - name: Read the notes from the changelog
+        run: python3 .github/release_notes.py "Guard $GUARD_VERSION" > "$RUNNER_TEMP/notes.md"
       - name: Build signed APK
         working-directory: guard
         env:
@@ -50,7 +52,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/OnlyGuarder.apk" --title "OnlyGuarder $GUARD_VERSION" --generate-notes --latest
+        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/OnlyGuarder.apk" --title "OnlyGuarder $GUARD_VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
       - name: Remove temporary keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/guard-release.jks"

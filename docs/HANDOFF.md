@@ -1,4 +1,17 @@
-## 2026-12-31, security review and a phone without room (this commit, after e2e86e4)
+## 2026-12-31, documents for visitors and the way to 1.0 (this commit, after 6f382f0)
+
+Before: CI passed for 6f382f0 in all eight jobs. The owner asked for README, documents and everything else for the release, but **no tag and no release before their own tests**.
+Done: a new README, `docs/HOW_IT_WORKS.md`, `docs/RESULTS.md`, `docs/PLANS.md`, `CONTRIBUTING.md`, `CHANGELOG.md` and forms for bugs, ideas and tested devices. `docs/SETUP.md` installs from the released package, explains the storage limit and helps when a disk or a phone is full. Until server 1.0.0 is out, a note there says to take the newest state instead. All pictures show drawn rooms, made by `viewer/tests/pictures.py`.
+Changed: the release workflows take their text from `CHANGELOG.md` and stop without one.
+Decided: `docs/AI_PLAN.md` and `docs/LONG_RUN_TEST.md` stay, against the first proposal. The documents name no rule of a single country about recording, because no reliable source was read.
+Verified: every link and heading between the documents exists, the numbers of the results were compared with the old reports, and the notes of a version are found, or refused when it is not ready.
+Not verified: the release workflows, which have never run in this form. The guide was not followed by a person on a fresh Debian.
+Pending, owner: the list in section 4 of `docs/RELEASE_1_PLAN.md` (**nothing is deleted yet**), the tests at home, and the question whether a full disk should delete the oldest footage when no limit is set.
+Next step: the way to 1.0 in section 7 of the same plan.
+
+---
+
+## 2026-12-31, security review and a phone without room (6f382f0)
 
 Before: CI passed for e2e86e4 in all eight jobs, also the new `install`: a fresh Debian installs the package, updates by the button and takes a broken version back.
 Reviewed: login, rights of every request, pairing, the introducer, the updater, the installer, the permissions of both apps, and the packages. No serious finding is open.

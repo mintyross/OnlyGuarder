@@ -11,7 +11,7 @@ This guide is for someone who has never set up a server or an Android app. Follo
 </div>
 
 > [!WARNING]
-> **Early development.** OnlyGuarder is not yet approved for real use. Check the rules on video surveillance and audio recording where you live before you record anyone.
+> OnlyGuarder records pictures **and sound**. Read the rules of your country before you record anyone, and tell the people who live with you. It is a hobby project and does not replace a certified alarm system.
 
 ---
 
@@ -21,8 +21,8 @@ This guide is for someone who has never set up a server or an Android app. Follo
 
 | | Item | Notes |
 | :-: | --- | --- |
-| 🖥️ | **A server computer** | Tested on a Dell Inspiron 3537 with Debian stable. It stays on, so keep it plugged in and use a good power source. |
-| 📱 | **One Android phone per camera** | Android 7.0 or newer. Tested on a Samsung Galaxy J5 (2017) with LineageOS 7.1.2. Tests on a Poco M4 Pro 4G are in progress. |
+| 🖥️ | **A server computer** | An old laptop is enough. Tested on a Dell Inspiron 3537 with Debian stable. It stays on, so keep it plugged in. How much disk space you need is in part 3.3. |
+| 📱 | **One Android phone per camera** | Android 7.0 or newer. Tested on a Samsung Galaxy J5 (2017) with LineageOS 7.1.2, and in part on a Poco M4 Pro 4G. |
 | 📶 | **Your Wi-Fi router** | Phones and server must be on the same home network. |
 | 💻 | **A computer with a browser** | For first-time setup and the viewer. Android phones show the viewer in an app of their own (part 5). |
 | ⌨️ | **A keyboard and a screen** | For the server computer during installation. You can unplug them afterwards. |
@@ -61,18 +61,30 @@ The first address printed is the **server address** (for example `192.168.1.50`)
 > [!NOTE]
 > Give the server a fixed address in your router's settings, so the address does not change after a restart. Your router's manual shows how.
 
-### 1.3 Download the project
+### 1.3 Download OnlyGuarder
 
-Install `git`, then download the project:
+> [!NOTE]
+> **Version 1.0.0 is not released yet.** Until then, take the newest state instead of the first two commands below:
+>
+> ```bash
+> sudo apt update && sudo apt install -y git
+> git clone https://github.com/mintyross/OnlyGuarder.git OnlyGuarder-Server
+> ```
+
+Download the package of the server and unpack it:
 
 ```bash
-sudo apt update
-sudo apt install -y git
-git clone https://github.com/mintyross/OnlyGuarder.git
-cd OnlyGuarder
+wget https://github.com/mintyross/OnlyGuarder/releases/download/server-v1.0.0/OnlyGuarder-Server.tar.gz
+tar -xzf OnlyGuarder-Server.tar.gz
 ```
 
-You should see a folder named `OnlyGuarder` appear, and the `cd` command should move you into it without an error.
+A newer version may exist. The [releases](https://github.com/mintyross/OnlyGuarder/releases) show it: the server has names such as *OnlyGuarder Server 1.0.0*. You can also install 1.0.0 now and update later with one button.
+
+Go into the new folder:
+
+```bash
+cd OnlyGuarder-Server
+```
 
 ### 1.4 Run the install script
 
@@ -148,12 +160,12 @@ The Viewer app does not use the address of your server, so a password manager ma
 > [!TIP]
 > The recovery codes can be kept in the password manager too. Then a lost phone does not lock you out.
 
-### 1.7 Remote access (development only)
+### 1.7 Another way from outside: Tailscale (optional)
 
-> [!WARNING]
-> Tailscale is used for **development only** for now. To watch from outside, use the Viewer app (part 5.6). Do not rely on Tailscale to keep your home secure.
+**Most people can skip this.** To watch from outside on a phone, use the Viewer app (part 5.6), which needs nothing else. Tailscale is a separate service that also lets a *computer* open the viewer from outside, without opening anything on your router.
 
-Tailscale lets you open the viewer from outside your home, without opening anything on your router. It is optional, and the phones never use it. The Guard phones stay on your home Wi-Fi.
+<details>
+<summary>Set up Tailscale</summary>
 
 1. On the server, install Tailscale by following the steps on the [official Linux page](https://tailscale.com/download/linux).
 2. On the server, run:
@@ -173,7 +185,9 @@ Tailscale lets you open the viewer from outside your home, without opening anyth
 5. On a watching computer, open `http://<tailscale address>:8000/`. The viewer should load as it does at home. On a phone, type `<tailscale address>:8000` in the Viewer app, under **App settings**, as the second address.
 
 > [!NOTE]
-> The Tailscale address works only while both devices are online and signed in to the same account.
+> The Tailscale address works only while both devices are online and signed in to the same account. Pairing works only at home, not through Tailscale.
+
+</details>
 
 ### 1.8 Remote access through Cloudflare (optional)
 
@@ -313,6 +327,23 @@ Each camera gets a **label**, a **room**, and a **general view**. The general vi
 
 The label and the room are stamped on every live picture and shown as subtitles on every recording, so choose names you will recognize later.
 
+### 3.3 Set a storage limit
+
+**Without a limit, the footage stays until the disk is full, and then the server takes no more.** With one, the oldest footage makes room for the new.
+
+1. Open **Settings**, then **Storage**.
+2. Set **Limit** to a size that leaves at least 20 GB of the disk free, and tap **Save**.
+
+A camera that records all day needs about this much:
+
+| Recording size | One day | One week |
+| --- | --- | --- |
+| 480p | 10 GB | 70 GB |
+| 720p | 28 GB | 200 GB |
+| 1080p | 45 GB | 310 GB |
+
+To keep one recording for longer, open its event and tap **Keep**. The limit never removes it.
+
 ---
 
 ## ✅ Part 4: Test it
@@ -438,15 +469,7 @@ The easiest way is the **Update server** button in the viewer, under **Settings*
 
 Under **Install**, on the same page, you can choose *Newest changes* instead of *Released versions*. They are not tried out yet, so choose them only if you want to help with testing. Back at *Released versions*, the server waits until a release is newer than what it runs.
 
-The button works after the install script has been run once with this version. It is a one-time step, because the script sets up the permission the button needs:
-
-```bash
-cd ~/OnlyGuarder
-git pull --ff-only
-sudo ./server/install.sh --port 8000
-```
-
-The same script can also be run by hand at any time. It copies the new server, viewer and introducer, updates the Python packages and restarts the service. Your footage and settings stay in `/var/lib/onlyguarder`.
+**If the button does not work,** download and unpack the newest package as in part 1.3, and run the install script again. It copies the new server, viewer and introducer, updates the Python packages and restarts the service. Your footage and settings stay in `/var/lib/onlyguarder`.
 
 For the phones, install the newest APK over the old one. Your pairing stays in place.
 
@@ -523,6 +546,14 @@ Open the Guard app once. It then records again. To let the app do this itself, a
 <summary><b>The server was switched off or lost power</b></summary>
 
 Power the computer on by hand. The service starts at boot, and the phones resume uploading when the server is back. Nothing is lost while the server is off, but footage waits on the phone until the server answers.
+
+</details>
+
+<details>
+<summary><b>The disk or a phone is full</b></summary>
+
+- *The disk is full* in the notifications means that the server takes no new footage, and the phones keep theirs. Open **Settings**, then **Storage**, and set a lower limit, or tap **Clean up**. The phones then send what they kept.
+- *This phone is full* in the Guard means that nothing is recorded until there is room again. Usually the server was away for long. If it is back and the number at *Waiting to be sent* falls, wait. Otherwise delete other files from the phone.
 
 </details>
 

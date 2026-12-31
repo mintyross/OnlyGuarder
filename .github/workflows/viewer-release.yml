@@ -32,6 +32,8 @@ jobs:
           test -n "$KEYSTORE_B64" && test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
           echo "VIEWER_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
           echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/guard-release.jks"
+      - name: Read the notes from the changelog
+        run: python3 .github/release_notes.py "Viewer app $VIEWER_VERSION" > "$RUNNER_TEMP/notes.md"
       - name: Build signed APK
         working-directory: viewer-app
         env:
@@ -51,7 +53,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/OnlyGuarder-Viewer.apk" --title "OnlyGuarder Viewer $VIEWER_VERSION" --generate-notes --latest=false
+        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/OnlyGuarder-Viewer.apk" --title "OnlyGuarder Viewer $VIEWER_VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
       # Guards older than 0.1.9 look only at the latest release, so it must stay a Guard
       - name: Check that the latest release is still a Guard
         env:

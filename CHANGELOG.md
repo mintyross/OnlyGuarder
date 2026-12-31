@@ -1,0 +1,62 @@
+# Changelog
+
+What is new for people who use OnlyGuarder. The server, the Guard and the Viewer app each have their own numbers. The text of a version is also shown with its [release](https://github.com/mintyross/OnlyGuarder/releases).
+
+## Server 1.0.0, not released yet
+
+The first version for everybody. The whole viewer has a new look, and updates come as tested packages.
+
+### New
+
+- **A new look** for every page, light and dark, for computers and phones. Fewer words, clearer colours.
+- **Updates by version.** *Update server* installs released versions, checks them first and goes back by itself when a new one does not start.
+- **The first account is made in the browser.** The older admin panel is no longer needed.
+- **On phones,** pinch the timeline to see minutes or the whole day, and use the back gesture to go one page back.
+- **Password managers** can fill in the login and the code.
+
+### Repaired
+
+- A recording is confirmed only when it is completely on the disk. Before, a power cut in the wrong second could lose it.
+- A full disk no longer causes errors. The server says so, and the camera phones keep their recordings.
+- A storage limit of 0 deleted all footage. It now counts as no limit.
+- With months of footage, a day opens in a moment instead of ten seconds.
+- The browser is told to run nothing but the viewer itself, which makes several kinds of attacks harder.
+
+### What you need to do
+
+Press *Update server*. If the page then asks for it, approve the update of the introducer at Cloudflare. If you never set a storage limit, choose one under *Settings*, *Storage*.
+
+## Guard 1.0.0, not released yet
+
+The first version for everybody.
+
+### New
+
+- **A new look,** the same as in the viewer, light and dark.
+- **A phone without room says so.** It stops recording, tells the viewer, and goes on when there is room again. Before, recordings failed without a word.
+
+### Repaired
+
+- Android could copy the key of the phone and waiting footage into a backup at Google. This is off now.
+
+### What you need to do
+
+Install the update that the app offers under *Device*. The pairing stays.
+
+## Viewer app 1.0.0, not released yet
+
+The first version for everybody. It needs Server 1.0.0 for the new look.
+
+### New
+
+- **A new look** for the app's own pages, a new icon, and the theme that you choose in the viewer.
+- **The back gesture** goes to the page before and no longer closes the app.
+- **Password managers** can fill in the login.
+
+### What you need to do
+
+Install the update that the app offers under *App settings*. The pairing stays.
+
+## Before 1.0
+
+Guard 0.1.12, Viewer app 0.7.0 and older versions were trials in one home. Their history is in the [commits](https://github.com/mintyross/OnlyGuarder/commits/main).

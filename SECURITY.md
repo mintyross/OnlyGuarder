@@ -10,8 +10,8 @@ OnlyGuarder is made by one person in their free time, so there is no promise of 
 
 ## Which versions get repairs
 
-Only the newest ones: the newest release of the Guard, the newest release of the Viewer app, and the server after a press on *Update server*. Older versions are not repaired.
+Only the newest ones: the newest release of the Guard, the newest release of the Viewer app, and the newest release of the server. Older versions are not repaired.
 
 ## What to know before you use it
 
-OnlyGuarder is in early development and has not been checked by independent security experts. Keep the server in your home network, and do not open it to the internet with port forwarding.
+OnlyGuarder is a hobby project. It has not been checked by independent security experts, and it does not replace a certified alarm system. Keep the server in your home network, and do not open it to the internet with port forwarding. [How it works](docs/HOW_IT_WORKS.md#what-remains-a-risk) names the risks that remain.

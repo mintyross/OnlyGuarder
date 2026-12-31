@@ -1,0 +1,27 @@
+name: It works here
+description: Tell which phone or computer you use, so that others know
+labels: [tested device]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Phone or computer
+      placeholder: Xiaomi Redmi Note 8, Android 11
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: What does it do?
+      multiple: true
+      options:
+        - Camera, with the Guard
+        - Watching, with the Viewer app
+        - Server
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What did you have to change, and what does not work?
+      description: For example settings against stopping apps in the background, or for how long it has been running

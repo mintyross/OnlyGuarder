@@ -1,0 +1,57 @@
+name: Something does not work
+description: A bug in the server, the viewer or one of the apps
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never post footage, pictures of your home, passwords, tokens, pairing codes or your public address.**
+        A security problem belongs into a private report: the *Security* tab, *Report a vulnerability*.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where does it happen?
+      options:
+        - Setup, following the guide
+        - Server or updates
+        - Viewer in the browser
+        - Viewer app on a phone
+        - Guard app on a camera phone
+        - Alerts
+        - Watching from outside
+        - I do not know
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can somebody else see it?
+      description: The steps, one after another. Say so if it happens only sometimes.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "Server: Settings, Server. Viewer app: App settings. Guard: Device."
+      placeholder: Server 1.0.0, Viewer app 1.0.0, Guard 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Devices
+      description: The model and Android version of the phone, and the computer with its Debian version
+      placeholder: Samsung Galaxy J5 with Android 9, old laptop with Debian 13
+  - type: textarea
+    id: log
+    attributes:
+      label: Messages and logs
+      description: Look through them first and take out names and addresses. On the server, `sudo journalctl -u onlyguarder -n 100` shows the last lines.
+      render: text

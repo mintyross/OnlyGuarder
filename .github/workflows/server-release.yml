@@ -24,6 +24,8 @@ jobs:
         run: |
           [[ "$TAG" =~ ^server-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
           echo "SERVER_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+      - name: Read the notes from the changelog
+        run: python3 .github/release_notes.py "Server $SERVER_VERSION" > "$RUNNER_TEMP/notes.md"
       - name: Build the package
         run: python server/release.py build "$SERVER_VERSION" "$RUNNER_TEMP/release"
       # Homes run these tests before they install the version, so a package that fails them would reach nobody
@@ -40,7 +42,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/OnlyGuarder-Server.tar.gz" "$RUNNER_TEMP/release/release.json"
-          --title "OnlyGuarder Server $SERVER_VERSION" --generate-notes --latest=false
+          --title "OnlyGuarder Server $SERVER_VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
       - name: Check that the latest release is still a Guard
         env:
           GH_TOKEN: ${{ github.token }}
