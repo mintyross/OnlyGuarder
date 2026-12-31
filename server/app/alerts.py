@@ -27,7 +27,6 @@ introducer and Google can neither write alerts nor put another key or address in
 tests/alert_example.json is checked by the tests of the server and of the Viewer app.
 """
 
-import base64
 import datetime
 import json
 import logging

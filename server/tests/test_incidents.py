@@ -1,6 +1,5 @@
 import io
 import sqlite3
-import subprocess
 
 import pytest
 from fastapi.testclient import TestClient

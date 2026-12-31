@@ -4,7 +4,6 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main
 from app.main import SESSION_TTL_S, create_app
 
 ADMIN = "correct-horse-battery"

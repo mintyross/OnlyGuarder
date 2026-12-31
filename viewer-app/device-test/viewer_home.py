@@ -1,7 +1,7 @@
 """
-Starts a throwaway home server with test footage for the viewer test app. It listens only on this computer.
-    ../../server/.venv/Scripts/python server.py 720p.mp4 480p.mp4
-Each file, from ../webrtc-test/data, becomes one recording. Log in as admin with the password below.
+Starts a throwaway home server with test footage for run.mjs. It listens only on this computer.
+    ../../server/.venv/Scripts/python viewer_home.py first.mp4 second.mp4
+Each file, for example made with the test picture of ffmpeg, becomes one recording. Log in as admin with the password below.
 """
 import sqlite3
 import struct
@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     app = create_app(
         data_dir=Path(folder), guard_tokens={"guard-1": "test"}, admin_password=PASSWORD, admins_need_second_factor=False
     )
-    videos = [(HERE.parent / "webrtc-test" / "data" / name).read_bytes() for name in sys.argv[1:]]
+    videos = [Path(name).read_bytes() for name in sys.argv[1:]]
     start = time.time() - 60 - sum(map(seconds, videos))
     client = TestClient(app)
     for video in videos:

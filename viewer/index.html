@@ -42,7 +42,6 @@ window.addEventListener("storage", showTheme);
     --secondary: #232826;
     --recorded: #3a5da0;
     --live: #62d394;
-    --offline: #a5ada8;
     --motion: #ffb02e;
     --motion-text: #ffb02e;
     --alert: #ff8276;
@@ -68,7 +67,6 @@ window.addEventListener("storage", showTheme);
     --secondary: #e6eae6;
     --recorded: #8fb1ea;
     --live: #15794a;
-    --offline: #545d58;
     --motion: #e07b00;
     --motion-text: #9a4d00;
     --alert: #b3261e;
@@ -181,10 +179,6 @@ window.addEventListener("storage", showTheme);
   .tl-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
   .tl-ticks span.first { transform: none; }
   .tl-ticks span.last { transform: translateX(-100%); }
-  .tl-tip { position: fixed; z-index: 35; width: 176px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.55); pointer-events: none; }
-  .tl-tip img { display: block; width: 100%; height: 99px; object-fit: cover; background: #000; }
-  .tl-tip .tl-tip-body { padding: 6px 8px; font-size: .78rem; color: var(--text); display: grid; gap: 2px; }
-  .tl-tip .tl-tip-meta { color: var(--muted); font-size: .74rem; }
   /* The footage player pops up over the page when an event or clip is chosen */
   .modal-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .7); display: grid; place-items: center; padding: 16px; }
   .has-window .modal-backdrop { visibility: hidden; }
@@ -208,8 +202,6 @@ window.addEventListener("storage", showTheme);
   .checks { display: flex; flex-wrap: wrap; gap: 6px 14px; }
   .checks label { color: var(--text); display: inline-flex; gap: 6px; align-items: center; }
 
-  .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: flex; align-items: flex-end; justify-content: center; z-index: 20; }
-  .overlay .panel { width: min(100%, 520px); margin: 0 0 0 0; border-radius: 14px 14px 0 0; max-height: 80vh; overflow: auto; }
 
   .page-title { font-size: 1.35rem; margin-bottom: 10px; }
 

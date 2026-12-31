@@ -60,9 +60,8 @@ def test_protect_marks_overlapping_segments_and_is_admin_only(app, admin):
 
 
 def test_quota_deletes_unprotected_segments_only_but_counts_protected_size(admin):
-    first = upload(admin, 1000.0)
-    second = upload(admin, 1060.0)
-    third = upload(admin, 2000.0)
+    for start in (1000.0, 1060.0, 2000.0):
+        upload(admin, start)
     assert admin.put("/admin/guards/guard-1/protect", json={"from": 1000, "to": 1060, "protected": True}).json()["updated"] == 1
 
     settings = admin.get("/admin/settings").json()

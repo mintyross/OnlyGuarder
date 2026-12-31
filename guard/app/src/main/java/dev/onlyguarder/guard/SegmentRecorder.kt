@@ -562,7 +562,6 @@ class SegmentRecorder(
         private const val VIDEO_WIDTH = 640
         private const val VIDEO_HEIGHT = 480
         private const val VIDEO_FPS = 15
-        private const val VIDEO_BITRATE = 800_000
         private const val AUDIO_BITRATE = 64_000
         private const val AUDIO_SAMPLE_RATE = 16_000
     }

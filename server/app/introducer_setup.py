@@ -20,7 +20,7 @@ import unicodedata
 from contextlib import AbstractContextManager
 from typing import Callable, Optional
 
-from app import introducer_build, keys, outside
+from app import keys, outside
 
 log = logging.getLogger("onlyguarder")
 

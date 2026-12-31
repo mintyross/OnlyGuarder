@@ -43,7 +43,6 @@ KEPT_S = 24 * 3600
 # The introducer watches no more phones
 MAX_PHONES = 40
 WAIT_MINUTES = (3, 5, 10, 30)
-PAUSE_HOURS = (1, 4, 12, 24)
 TRY_PAUSE_S = 10
 OUTAGES_SHOWN = 10
 # The mains power is looked at every minute, so it may have failed a little before home went silent

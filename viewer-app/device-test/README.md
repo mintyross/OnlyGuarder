@@ -6,7 +6,7 @@ First build two versions with the Guard's Gradle wrapper, in the folder `viewer-
 
 `../guard/gradlew -p . assembleDebug -PviewerVersionName=0.0.1 -PviewerTestReleases=http://127.0.0.1:8796`, then the same with `0.0.2`.
 
-Then start `experiments/viewer-app-test/server.py` as its first lines describe, and run `node run.mjs <serial> <0.0.1.apk> <0.0.2.apk>`. The names `viewer`, `trust` or `update` at the end choose single parts. With `PERSON=1`, the update part waits for you to confirm the installation on the phone.
+Then start `viewer_home.py` as its first lines describe, and run `node run.mjs <serial> <0.0.1.apk> <0.0.2.apk>`. The names `viewer`, `trust` or `update` at the end choose single parts. With `PERSON=1`, the update part waits for you to confirm the installation on the phone.
 
 ## Video from outside
 
