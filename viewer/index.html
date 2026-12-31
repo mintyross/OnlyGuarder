@@ -3,47 +3,92 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <title>OnlyGuarder</title>
+<script>
+// Runs before anything is drawn, so that the page never flashes in the other theme
+const systemIsLight = matchMedia("(prefers-color-scheme: light)");
+
+function showTheme() {
+  const kept = localStorage.getItem("theme");
+  const theme = ["light", "dark"].includes(kept) ? kept : "system";
+  document.documentElement.classList.toggle("light", theme === "light" || (theme === "system" && systemIsLight.matches));
+  return theme;
+}
+
+showTheme();
+systemIsLight.addEventListener("change", showTheme);
+window.addEventListener("storage", showTheme);
+</script>
 <style>
+  /* Colour has a meaning: green runs, orange is motion or waits, red is an error or deletes. What is chosen has the strongest contrast */
   :root {
-    --bg: #0d1015;
-    --surface: #151a21;
-    --card: #1a2028;
-    --line: #2a313c;
-    --field: #0b0e13;
-    --text: #e8ebf0;
-    --muted: #98a2ae;
-    --accent: #3b7de0;
-    --settings-primary: #2f6fc8;
-    --secondary: #2a323d;
-    --live: #43a047;
-    --offline: #7d8590;
-    --alert: #ff8a80;
-    --radius: 10px;
+    color-scheme: dark;
+    --bg: #0f1110;
+    --surface: #171a19;
+    --card: #171a19;
+    --line: #353b38;
+    --soft: #272c2a;
+    --field: #0f1110;
+    --text: #f3f5f2;
+    --muted: #a5ada8;
+    --accent: #f3f5f2;
+    --on-accent: #0f1110;
+    --secondary: #232826;
+    --recorded: #4a534f;
+    --live: #62d394;
+    --offline: #a5ada8;
+    --motion: #ffb02e;
+    --motion-text: #ffb02e;
+    --alert: #ff8276;
+    --danger: #a32d26;
+    --radius: 12px;
+    --control: max(40px, 2.5rem);
+  }
+  :root.light {
+    color-scheme: light;
+    --bg: #ecefec;
+    --surface: #fbfcfb;
+    --card: #fbfcfb;
+    --line: #c2cac5;
+    --soft: #dde2de;
+    --field: #f3f5f3;
+    --text: #161a18;
+    --muted: #545d58;
+    --accent: #161a18;
+    --on-accent: #fbfcfb;
+    --secondary: #e6eae6;
+    --recorded: #a9b6af;
+    --live: #15794a;
+    --offline: #545d58;
+    --motion: #e07b00;
+    --motion-text: #9a4d00;
+    --alert: #b3261e;
+    --danger: #b3261e;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.4; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; font-size: .9375rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
   a { color: var(--text); }
   h1, h2, h3 { margin: 0; font-weight: 600; }
   h2 { font-size: 1.05rem; margin: 22px 0 10px; }
   h2:first-child { margin-top: 0; }
 
-  /* The topbar and sidebar aligned for layout */
-  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; min-height: 51px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 6px 16px; gap: 10px; }
-  .topbar .page-title { margin: 0; font-size: 1rem; min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  @media (max-width: 899px) {
-    .topbar .page-title { font-size: .95rem; }
-  }
+  /* The frame: a bar on top, and a rail beside it that becomes a floating bar at the bottom of a phone */
+  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; height: 60px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 0 12px; gap: 8px; }
+  .topbar .page-title { display: flex; margin: 0; font-size: 1.25rem; font-weight: 650; letter-spacing: -.01em; min-width: 0; flex: 1 1 auto; white-space: nowrap; }
+  .page-title span { white-space: pre; }
+  .page-title .name { overflow: hidden; text-overflow: ellipsis; }
+  .topbar-tools { display: flex; align-items: center; gap: 8px; }
+  .topbar-tools:empty { display: none; }
   .brand { font-weight: 700; font-size: 1rem; }
-  .topbar-spacer { flex: 1; }
-  .btn.bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; background: none; border-color: transparent; color: var(--text); }
-  .bell:hover { background: var(--secondary); }
-  .bell svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .bell-count { position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #d9534f; color: #fff; font-size: .7rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  body.signed-in .topbar .brand { display: none; }
+  .btn.bell { position: relative; flex: none; width: var(--control); height: var(--control); padding: 0; border-radius: 9px; background: var(--surface); border-color: var(--line); color: var(--text); }
+  .btn.bell:hover { background: var(--secondary); }
+  .bell svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .bell-count { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--motion); color: #1d1300; font-size: .75rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
   /* The panel keeps its rounded corners because the panel itself never scrolls; the list inside does */
-  .notif-panel { position: fixed; z-index: 36; top: 52px; right: 12px; width: min(380px, calc(100vw - 24px)); max-height: min(72vh, calc(100vh - 64px)); overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0, 0, 0, .55); display: flex; flex-direction: column; }
+  .notif-panel { position: fixed; z-index: 36; top: 68px; right: 12px; width: min(380px, calc(100vw - 24px)); max-height: min(72vh, calc(100vh - 80px)); overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0, 0, 0, .55); display: flex; flex-direction: column; }
   .notif-panel .panel-head { flex: 0 0 auto; padding: 12px 12px 0; }
   .notif-panel-list { display: grid; gap: 8px; align-content: start; overflow-y: auto; padding: 8px 12px 12px; flex: 1 1 auto; min-height: 0; }
   .notif-row { display: grid; gap: 2px; text-align: left; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; color: var(--text); font: inherit; cursor: pointer; }
@@ -55,20 +100,28 @@
   .notif-row .head > span:last-child { flex: 1 1 auto; }
   .notif-row .kind { font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
   .notif-row .body { font-size: .85rem; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
-  .nav-brand { display: none; }
-  /* A bar along the bottom on phones, and a sidebar on wider screens */
-  .nav { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; background: var(--surface); border-top: 1px solid var(--line); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
-  .nav a, .nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; font-size: .76rem; color: var(--muted); background: none; border: 0; border-radius: 8px; text-decoration: none; }
-  .nav a.current, .nav a:hover, .nav button:hover { color: var(--text); background: var(--secondary); }
-  .nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  body.signed-in main { padding-bottom: 96px; }
-  body.signed-in .session-prompt { bottom: 76px; }
+  .nav { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; padding: 26px 16px max(14px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg) 62%); pointer-events: none; }
+  .nav-bar { display: flex; gap: 4px; width: 100%; max-width: 380px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 28px; box-shadow: 0 8px 26px rgba(0, 0, 0, .3); pointer-events: auto; }
+  .nav :is(a, button) { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; padding: 0; background: none; border: 0; color: var(--muted); font-weight: 600; text-decoration: none; white-space: nowrap; }
+  .nav a { flex: 1 1 0; height: 44px; border-radius: 22px; }
+  .nav a.current { flex: 0 0 auto; padding: 0 18px; background: var(--accent); color: var(--on-accent); }
+  /* The names of the other pages stay readable for screen readers */
+  .nav a:not(.current) .nav-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .nav svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .nav-pill { position: relative; display: grid; place-items: center; }
+  /* Something in the settings waits */
+  .nav a.waits:not(.current) .nav-pill::after { content: ""; position: absolute; top: -2px; right: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--motion); box-shadow: 0 0 0 2px var(--surface); }
+  .nav-brand, .nav #logout { display: none; }
+  .nav a:focus-visible, .nav button:focus-visible, .topbar :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  body.signed-in main { padding-bottom: 104px; }
+  body.signed-in .session-prompt { bottom: 92px; }
   /* The session prompt pops up over the page only in the last 30 minutes */
-  .session-prompt { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); font-size: .9rem; color: var(--text); max-width: calc(100vw - 32px); }
+  .session-prompt { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); font-size: .9rem; color: var(--text); max-width: calc(100vw - 32px); white-space: nowrap; }
 
-  main { padding: 16px; max-width: 1200px; margin: 0 auto; }
+  main { padding: 12px; }
   .status { min-height: 1.3em; color: var(--muted); font-size: .85rem; margin-bottom: 8px; }
   .status.alert { color: var(--alert); }
+  #status:empty { display: none; }
   .muted { color: var(--muted); font-size: .9rem; }
   .crumb { display: inline-block; margin-bottom: 8px; color: var(--muted); text-decoration: none; font-size: .9rem; }
   .crumb:hover { color: var(--text); }
@@ -81,18 +134,18 @@
 
   .preview { position: relative; aspect-ratio: 4 / 3; background: #000; overflow: hidden; }
   .preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
-  .preview .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; text-align: center; color: var(--muted); font-size: .88rem; }
-  .badge { position: absolute; top: 8px; right: 8px; padding: 2px 9px; border-radius: 12px; background: rgba(0, 0, 0, .65); font-size: .75rem; pointer-events: none; }
-  .badge::before { content: "● "; color: var(--offline); }
-  .badge.live::before { color: var(--live); }
+  .preview .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; text-align: center; color: #a5ada8; font-size: .88rem; }
+  .badge { position: absolute; top: 8px; right: 8px; padding: 2px 9px; border-radius: 12px; background: rgba(0, 0, 0, .7); color: #fff; font-size: .75rem; pointer-events: none; }
+  .badge::before { content: "● "; color: #a5ada8; }
+  .badge.live::before { color: #62d394; }
 
   /* Unified button system */
   button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; border-radius: 7px; font: inherit; font-size: .92rem; font-weight: 500; cursor: pointer; border: 1px solid transparent; transition: background-color 0.2s, border-color 0.2s; }
-  .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .btn-primary:hover { filter: brightness(1.1); }
+  .btn-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .btn-primary:hover { opacity: .88; }
   .btn-secondary { background: var(--secondary); color: var(--text); border-color: var(--line); }
   .btn-secondary:hover { background: var(--line); }
-  .btn-danger { background: #8e2b2b; color: #fff; border-color: #8e2b2b; }
+  .btn-danger { background: var(--danger); color: #fff; border-color: var(--danger); }
   .btn-danger:hover { filter: brightness(1.1); }
   .btn-small { padding: 4px 10px; font-size: .84rem; }
   button:disabled, .btn:disabled { opacity: .5; cursor: default; }
@@ -109,7 +162,7 @@
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 14px; }
   .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .segmented button { background: var(--field); border: 0; border-radius: 0; color: var(--muted); padding: 7px 12px; }
-  .segmented button.on { background: var(--accent); color: #fff; }
+  .segmented button.on { background: var(--accent); color: var(--on-accent); }
 
   .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
   .live-frame { position: relative; width: 100%; max-width: 760px; aspect-ratio: 4 / 3; background: #000; border-radius: var(--radius); overflow: hidden; }
@@ -123,10 +176,10 @@
   .timeline-wrap { position: relative; padding-top: 18px; user-select: none; touch-action: none; }
   .timeline-wrap.zoomed { overflow-x: auto; overflow-y: hidden; touch-action: pan-x; }
   .timeline-track { position: relative; height: 28px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: visible; }
-  .tl-selection { position: absolute; top: -1px; bottom: -1px; background: rgba(91, 156, 255, .28); border: 1px solid var(--accent); pointer-events: none; z-index: 2; }
-  .tl-seg { position: absolute; top: 3px; bottom: 3px; min-width: 2px; background: var(--accent); opacity: .75; border-radius: 3px; pointer-events: none; }
-  .tl-inc { position: absolute; top: 3px; bottom: 3px; min-width: 3px; background: #ff477e; border-radius: 3px; box-shadow: 0 0 7px rgba(255, 71, 126, .8); pointer-events: none; }
-  .tl-playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 2; }
+  .tl-selection { position: absolute; top: -1px; bottom: -1px; background: rgba(128, 140, 134, .35); border: 1px solid var(--accent); pointer-events: none; z-index: 2; }
+  .tl-seg { position: absolute; top: 3px; bottom: 3px; min-width: 2px; background: var(--recorded); border-radius: 3px; pointer-events: none; }
+  .tl-inc { position: absolute; top: 3px; bottom: 3px; min-width: 3px; background: var(--motion); border-radius: 3px; pointer-events: none; }
+  .tl-playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; z-index: 2; }
   .tl-ticks { position: relative; height: 1.3em; overflow: hidden; font-size: .75rem; color: var(--muted); margin-top: 4px; }
   .tl-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
   .tl-ticks span.first { transform: none; }
@@ -153,15 +206,15 @@
   .event:hover { border-color: var(--accent); }
   .event .when { font-weight: 600; }
   .event .meta { color: var(--muted); font-size: .86rem; }
-  .event-thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 5px; background: #0b0e13; flex: 0 0 auto; }
+  .event-thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 5px; background: #000; flex: 0 0 auto; }
   .event-details { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; flex: 1; min-width: 0; }
   /* Motion tiles are squares of equal size; the picture of the event, when there is one, sits behind the text */
   .event-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 10px; }
   .event.tile { position: relative; aspect-ratio: 1 / 1; padding: 0; overflow: hidden; display: block; background: linear-gradient(160deg, #222a35, #11161d); }
   .event.tile .tile-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
   .tile-text { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; padding: 26px 10px 9px; background: linear-gradient(transparent, rgba(0, 0, 0, .86)); display: grid; gap: 2px; }
-  .tile-text .when { display: block; font-weight: 600; color: var(--text); font-size: .9rem; }
-  .tile-text .meta { display: block; color: var(--muted); font-size: .8rem; }
+  .tile-text .when { display: block; font-weight: 600; color: #fff; font-size: .9rem; }
+  .tile-text .meta { display: block; color: #d5dad7; font-size: .8rem; }
 
   table { width: 100%; border-collapse: collapse; font-size: .9rem; }
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -221,14 +274,86 @@
   @keyframes slide { from { left: -40%; } to { left: 100%; } }
   pre.log { background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 10px; max-height: 340px; overflow: auto; font-size: .8rem; white-space: pre-wrap; }
 
-  /* Dashboard cards, gauges and strips. Every bar grows on load unless reduced motion is requested. */
-  .dash-grid { display: grid; gap: 14px; }
-  .dash-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px; }
-  .dash-card { position: relative; text-align: left; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; color: var(--text); font: inherit; cursor: pointer; display: grid; gap: 8px; align-content: start; }
-  .dash-card:hover, .dash-card:focus-visible { border-color: var(--accent); }
-  .dash-card h3 { margin: 0; color: var(--muted); font-size: .85rem; font-weight: 500; }
-  .dash-card .big { font-size: 1.6rem; font-weight: 700; line-height: 1.1; }
-  .dash-card .foot { font-size: .82rem; color: var(--muted); }
+  /* Dashboard: four figures, the cameras, the day of all cameras and the newest incidents */
+  .dash { display: grid; gap: 12px; }
+  .dash .watch-only { margin: 0; }
+  .box { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .box-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+  .box-head h2 { margin: 0; font-size: .9375rem; }
+  .box > .muted { margin: 0; padding: 16px; }
+  .btn-line { height: var(--control); padding: 0 14px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); font-weight: 600; text-decoration: none; }
+  .btn-line:hover { background: var(--secondary); }
+  .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dash a:focus-visible, .dash button:focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
+
+  .figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .figure { display: grid; grid-template-columns: minmax(max-content, 60%) minmax(0, 1fr); align-items: center; gap: 0 12px; min-height: 70px; padding: 12px 14px; text-decoration: none; }
+  .figure:nth-child(even) { border-left: 1px solid var(--line); }
+  .figure:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .figure:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .figure:hover { background: var(--secondary); }
+  .figure strong { font-size: 1.375rem; font-weight: 650; line-height: 1.15; white-space: nowrap; }
+  .figure small { margin-left: 4px; font-size: .8125rem; font-weight: 600; color: var(--muted); }
+  .figure-name { grid-row: 2; font-size: .8125rem; color: var(--muted); white-space: nowrap; }
+  .figure-name.waits { color: var(--motion-text); }
+  .figure-side { grid-column: 2; grid-row: 1 / 3; display: flex; align-items: center; justify-content: end; height: 44px; }
+  .pips { display: flex; justify-content: end; gap: 4px; width: 100%; }
+  .pips i { flex: 1; max-width: 22px; height: 28px; border-radius: 4px; background: var(--live); }
+  .pips i.gone { border: 1px dashed var(--muted); background: none; }
+  .hours { display: flex; align-items: end; gap: 2px; width: 100%; height: 36px; border-bottom: 1px solid var(--line); }
+  .hours i { flex: 1; min-width: 0; background: var(--motion); }
+  .figure-side img { width: min(100%, 78px); height: 44px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
+  .figure-side .meter { width: 100%; height: 10px; }
+
+  .wall { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .wall-tile { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .wall-tile:hover { border-color: var(--muted); }
+  .wall-tile:is(:only-child, :first-child:nth-last-child(odd)), .wall[data-count="2"] .wall-tile { grid-column: 1 / -1; }
+  .wall-picture { position: relative; aspect-ratio: 4 / 3; background: #000; overflow: hidden; }
+  .wall-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .wall-picture img.whole { object-fit: contain; background: var(--surface); }
+  .wall-picture p { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #a5ada8; }
+  .wall-tile.gone img { filter: grayscale(1) brightness(.42); }
+  .wall-foot { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: max(42px, 2.8em); padding: 0 12px; border-top: 1px solid var(--line); }
+  .state-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
+  .state-dot.gone { background: none; border: 2px solid var(--muted); }
+  .state-dot.paused { background: var(--motion); }
+  .wall-link { font-weight: 600; text-decoration: none; }
+  /* The whole tile opens the camera, and only the time on it has an address of its own */
+  .wall-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
+  .dash .wall-link:focus-visible { outline: none; }
+  .wall-link:focus-visible::after { outline: 2px solid var(--text); outline-offset: -3px; }
+  .wall-state { font-size: .875rem; font-weight: 600; color: var(--muted); }
+  a.wall-state { position: relative; z-index: 1; display: grid; align-items: center; height: 100%; margin-right: -12px; padding: 0 12px 0 4px; color: var(--motion-text); text-decoration: none; }
+  a.wall-state:hover { text-decoration: underline; }
+
+  .dash-lower { display: grid; gap: 12px; }
+  .dash-lower .box { display: flex; flex-direction: column; }
+  .lanes { --names: 106px; flex: 1; display: flex; flex-direction: column; padding: 12px 14px 14px; }
+  .lane { flex: 1; display: grid; grid-template-columns: var(--names) minmax(0, 1fr); align-items: center; border-top: 1px solid var(--soft); }
+  .lane:first-child { border-top: 0; }
+  .lane > span { padding-right: 12px; font-weight: 600; }
+  .lane-day { position: relative; height: 100%; min-height: 38px; border-left: 1px solid var(--line); background: repeating-linear-gradient(90deg, transparent 0 calc(12.5% - 1px), var(--soft) calc(12.5% - 1px) 12.5%); }
+  .lane-day i { position: absolute; pointer-events: none; }
+  .lane-day .recorded { top: 50%; height: 14px; margin-top: -7px; min-width: 1px; background: var(--recorded); }
+  .lane-day .motion { top: 6px; bottom: 6px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--motion); }
+  .lane-day .now { top: 0; bottom: 0; width: 2px; background: var(--text); }
+  .lane-hours { position: relative; height: 1.7em; margin-left: var(--names); border-top: 1px solid var(--line); font-size: .8125rem; color: var(--muted); }
+  .lane-hours span { position: absolute; top: 5px; transform: translateX(-50%); }
+  .lane-hours span:first-child { transform: none; }
+  .lane-hours span:last-child { transform: translateX(-100%); }
+
+  .moment { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 61px; padding: 0 16px; border: 0; border-top: 1px solid var(--soft); border-radius: 0; background: none; color: var(--text); text-align: left; }
+  .moment:first-child { border-top: 0; }
+  @media (max-width: 899px) { .moment:nth-child(n + 4) { display: none; } }
+  .moment:hover { background: var(--secondary); }
+  .moment-picture { height: 44px; border: 1px solid var(--line); border-radius: 6px; background: #000; overflow: hidden; }
+  .moment-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .moment-what { display: grid; min-width: 0; font-weight: 600; }
+  .moment-what .muted { font-size: .8125rem; font-weight: 400; }
+  .moment-when { display: grid; justify-items: end; gap: 6px; font-weight: 600; color: var(--motion-text); }
+  .score { width: 44px; height: 5px; border-radius: 3px; background: var(--secondary); overflow: hidden; }
+  .score i { display: block; height: 100%; background: var(--motion); }
   .gauge-row { display: flex; align-items: center; gap: 14px; }
   .gauge { width: 74px; height: 74px; flex: 0 0 auto; }
   .gauge circle { fill: none; stroke-width: 7; }
@@ -236,37 +361,17 @@
   .gauge .value { stroke: var(--live); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset .6s ease; }
   .meter { position: relative; height: 14px; border-radius: 7px; background: var(--field); border: 1px solid var(--line); overflow: hidden; }
   .meter .fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); border-radius: 6px; transition: width .6s ease; }
-  .meter .fill.warn { background: #f0a830; }
+  .meter .fill.warn { background: var(--motion); }
   .meter .fill.full { background: #e05a55; }
-  .meter .mark { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, .25); }
-  .compare { display: grid; gap: 6px; }
-  .compare .bar { height: 10px; background: var(--accent); border-radius: 5px; transition: width .6s ease; }
-  .compare .bar.yesterday { background: var(--offline); }
-  .spark { width: 100%; height: 34px; display: block; }
-  .spark rect { fill: var(--accent); opacity: .85; }
-  .motion-row { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(80px, 1.4fr) auto; gap: 10px; align-items: center; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-  .motion-row:hover { border-color: var(--accent); }
-  .motion-row .since { font-size: .85rem; color: var(--muted); }
-  .motion-row .strip { height: 8px; border-radius: 4px; background: var(--field); overflow: hidden; }
-  .motion-row .strip .fill { height: 100%; background: var(--accent); transition: width .6s ease; }
-  .day-strip { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 30px; }
-  .day-strip button { padding: 0; border: 0; border-radius: 2px; background: var(--field); min-width: 0; }
-  .day-strip button.has-motion { background: var(--accent); opacity: .85; }
-  .day-strip button:hover { opacity: 1; outline: 1px solid var(--text); }
-  .dash-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: stretch; }
-  .dash-lower > * { grid-column: 1 / -1; margin: 0; min-width: 0; }
-  .dash-lower > .dash-alerts { align-self: start; }
-  .dash-notifs { display: flex; flex-direction: column; min-width: 0; min-height: 0; max-height: 60vh; overflow: hidden; }
-  .dash-notifs .notif-column { flex: 1 1 auto; min-height: 0; align-content: start; }
-  .notif-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-y: auto; overflow-x: hidden; }
-  .notif-column > * { min-width: 0; max-width: 100%; }
+  .meter .mark { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
   .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .panel-head h2 { margin: 0; }
-  .mode-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .mode-switch .segmented button { padding: 6px 14px; }
-  .status-title { text-transform: capitalize; }
+  .mode-switch .segmented { height: var(--control); border-radius: 9px; }
+  .mode-switch .segmented button { padding: 0 14px; background: var(--surface); font-weight: 600; }
+  .mode-switch .segmented button + button { border-left: 1px solid var(--line); }
+  .mode-switch .segmented button.on { background: var(--accent); }
   /* Server health: status, gauges, graphs of the last hour and the storage bar */
-  .health { --ok: var(--live); --warn: #f0a830; --bad: #e05a55; transition: opacity .3s; }
+  .health { --ok: var(--live); --warn: var(--motion); --bad: #e05a55; transition: opacity .3s; }
   .health.stale .health-tiles, .health.stale .health-charts, .health.stale .health-storage { opacity: .45; }
   .health svg.icon { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .health-banner { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--tone); }
@@ -300,7 +405,7 @@
   .health-chart .bar.unfinished { opacity: .55; }
   .health-chart .picked { fill: var(--secondary); }
   .health-chart .limit { stroke-width: 1; stroke-dasharray: 4 3; }
-  .health-chart .limit.warn { stroke: #f0a830; }
+  .health-chart .limit.warn { stroke: var(--motion); }
   .health-chart .limit.full { stroke: #e05a55; }
   .health-chart .limit-text { fill: var(--text); paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
   .allowance-table { font-size: .86rem; color: var(--muted); }
@@ -324,7 +429,7 @@
     .health-live i { animation: none; }
     .health-bar i, .health-tile .gauge .value { transition: none; }
     .loading-bar::after { animation: none; width: 100%; }
-    .gauge .value, .meter .fill, .compare .bar, .motion-row .strip .fill { transition: none; }
+    .gauge .value, .meter .fill { transition: none; }
   }
 
   /* From outside, the settings are only for looking. What works there anyway is marked in the script */
@@ -338,13 +443,22 @@
   .guide-step summary { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 14px; cursor: pointer; list-style: none; }
   .guide-step summary::-webkit-details-marker { display: none; }
   .guide-mark { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 auto; border-radius: 50%; border: 1px solid var(--line); font-size: .85rem; font-weight: 600; }
-  .guide-step.next .guide-mark { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .guide-step.done .guide-mark { background: var(--live); border-color: var(--live); color: #fff; }
+  .guide-step.next .guide-mark { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .guide-step.done .guide-mark { background: var(--live); border-color: var(--live); color: var(--on-accent); }
   .guide-mark svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
   .guide-title { font-weight: 600; min-width: 0; }
   .guide-status { margin-left: auto; font-size: .85rem; color: var(--muted); white-space: nowrap; }
   .guide-body { display: grid; gap: 12px; padding: 0 14px 14px 54px; }
   .guide-body p { margin: 0; }
+
+  .theme-choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 520px; }
+  .settings-shell .theme-choice button { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 8px; padding: 7px 7px 9px; background: var(--surface); border-color: var(--line); border-radius: 11px; color: var(--muted); font-weight: 600; }
+  .settings-shell .theme-choice button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); color: var(--text); }
+  .theme-sample { --page: #0f1110; --part: #4a534f; display: grid; grid-template-columns: 2fr 1fr; gap: 5px; width: 100%; aspect-ratio: 120 / 74; padding: 7%; border-radius: 6px; background: var(--page); }
+  .theme-sample i { border-radius: 4px; background: var(--part); }
+  .theme-sample i:last-child { grid-column: 1 / -1; opacity: .6; }
+  .theme-sample.light { --page: #ecefec; --part: #a9b6af; }
+  .theme-sample.system { background: linear-gradient(110deg, #ecefec 50%, #0f1110 50.5%); --part: #7d8a84; }
 
   /* Settings: navigation, rows, switches, dialogs and responsive lists */
   .settings-back { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 8px; color: var(--text); }
@@ -384,8 +498,8 @@
   .settings-switch input[type="checkbox"] { position: absolute; opacity: 0; width: 1px; height: 1px; }
   .settings-switch-track { position: relative; width: 46px; height: 26px; flex: 0 0 auto; border-radius: 13px; background: var(--secondary); border: 1px solid var(--line); }
   .settings-switch-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); }
-  .settings-switch input:checked + .settings-switch-track { background: var(--settings-primary); border-color: var(--settings-primary); }
-  .settings-switch input:checked + .settings-switch-track::after { transform: translateX(20px); background: #fff; }
+  .settings-switch input:checked + .settings-switch-track { background: var(--accent); border-color: var(--accent); }
+  .settings-switch input:checked + .settings-switch-track::after { transform: translateX(20px); background: var(--on-accent); }
   .settings-switch input:focus-visible + .settings-switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
   .settings-switch-state { font-weight: 600; min-width: 26px; }
   .settings-radio { border: 0; margin: 0; padding: 0; display: grid; gap: 2px; min-width: 0; }
@@ -406,15 +520,15 @@
   .settings-usage + .settings-usage { margin-top: 12px; }
   .settings-usage-line { display: flex; justify-content: space-between; gap: 10px; font-size: .9rem; }
   .settings-usage-line span:last-child { color: var(--muted); }
-  .settings-savebar { position: sticky; bottom: 0; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 -6px 20px rgba(0, 0, 0, .35); }
+  .settings-savebar { position: sticky; bottom: 92px; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 -6px 20px rgba(0, 0, 0, .35); }
   .settings-savebar .settings-unsaved { margin-right: auto; font-size: .9rem; color: var(--text); }
-  .settings-shell button.primary, .settings-dialog button.primary { background: var(--settings-primary); border-color: var(--settings-primary); }
+  .settings-shell button.primary, .settings-dialog button.primary { background: var(--accent); border-color: var(--accent); }
   .settings-shell button, .settings-dialog button { min-height: 44px; }
   .settings-group .row { gap: 10px; }
   /* Dialog rows stack their label above the control, since a dialog is too narrow for two columns */
   .settings-dialog .settings-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .is-busy { position: relative; padding-left: 34px !important; pointer-events: none; }
-  .is-busy::after { content: ""; position: absolute; left: 12px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .4); border-top-color: #fff; animation: settings-spin .7s linear infinite; }
+  .is-busy::after { content: ""; position: absolute; left: 12px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; animation: settings-spin .7s linear infinite; }
   @keyframes settings-spin { to { transform: rotate(360deg); } }
   .settings-cards { display: grid; gap: 10px; }
   .settings-card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
@@ -434,7 +548,7 @@
   .settings-menu button { text-align: left; background: none; border: 0; border-radius: 6px; color: var(--text); font-size: .9rem; }
   .settings-menu button:hover { background: var(--secondary); }
   .settings-menu button.danger { background: none; border-color: transparent; color: var(--alert); }
-  .settings-menu button.danger:hover { background: rgba(142, 43, 43, .28); }
+  .settings-menu button.danger:hover { background: var(--secondary); }
   .settings-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .7); display: flex; align-items: center; justify-content: center; padding: 16px; }
   .settings-dialog { width: min(100%, 480px); max-height: calc(100vh - 32px); overflow: hidden auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; gap: 14px; }
   .settings-dialog h2 { font-size: 1.15rem; margin: 0; }
@@ -466,21 +580,34 @@
   /* Laptop and desktop screens: wider content, more columns, larger player */
   @media (min-width: 900px) {
     .settings-shell { grid-template-columns: 220px minmax(0, 1fr); align-items: start; gap: 24px; }
-    .settings-nav { position: sticky; top: 76px; }
+    .settings-nav { position: sticky; top: 80px; }
+    .settings-savebar { bottom: 0; }
     .settings-row { grid-template-columns: minmax(0, 1fr) minmax(220px, 380px); align-items: start; gap: 20px; }
     .settings-row .settings-control { justify-self: end; }
     .settings-choices .settings-radio { display: grid; }
     .settings-choices .settings-choice-select { display: none; }
-    body.signed-in { padding-left: 204px; }
-    body.signed-in .topbar .brand { display: none; }
-    .nav { top: 0; right: auto; width: 204px; flex-direction: column; border-top: 0; border-right: 1px solid var(--line); padding: 0 12px 12px; }
-    .nav-brand { display: flex; align-items: center; min-height: 51px; padding: 14px 20px; margin: 0 -12px 10px; border-bottom: 1px solid var(--line); }
-    .nav a, .nav button { flex: 0 0 auto; flex-direction: row; gap: 10px; padding: 10px 12px; font-size: .95rem; }
-    .nav button { margin-top: auto; }
-    main { max-width: 1440px; padding: 24px 28px; }
-    body.signed-in main { padding-bottom: 24px; }
-    body.signed-in .session-prompt { bottom: 16px; left: calc(50% + 102px); }
-    .camera-page { grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: auto 1fr; align-items: start; }
+    body.signed-in { padding-left: 88px; }
+    .topbar { height: 64px; padding: 0 20px; }
+    .topbar .page-title { font-size: 1.375rem; }
+    .notif-panel { top: 72px; right: 20px; }
+    .nav { top: 0; right: auto; width: 88px; padding: 0; background: var(--surface); border-right: 1px solid var(--line); pointer-events: auto; }
+    .nav-bar { flex-direction: column; gap: 6px; max-width: none; padding: 0 0 12px; background: none; border: 0; border-radius: 0; box-shadow: none; }
+    .nav-brand { display: grid; place-items: center; height: 64px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+    .nav-brand svg { width: 28px; height: 28px; stroke-width: 2.2; }
+    .nav :is(a, a.current, button, #logout) { display: grid; justify-items: center; gap: 5px; flex: none; width: 100%; height: auto; padding: 7px 0; border-radius: 0; background: none; font-size: .8125rem; }
+    .nav a.current { color: var(--text); }
+    .nav a:not(.current) .nav-name { position: static; width: auto; height: auto; clip-path: none; }
+    .nav-pill { width: 52px; height: 32px; border-radius: 16px; }
+    .nav svg { width: 20px; height: 20px; }
+    .nav :is(a, button):hover .nav-pill { background: var(--secondary); }
+    .nav a.current .nav-pill { background: var(--accent); color: var(--on-accent); }
+    .nav a.waits:not(.current) .nav-pill::after { top: 3px; right: 11px; }
+    .nav #logout { margin-top: auto; }
+    main { padding: 16px 20px; }
+    body.signed-in main { padding-bottom: 20px; }
+    body.signed-in .session-prompt { bottom: 16px; left: calc(50% + 44px); }
+    .settings-shell { max-width: 1240px; }
+    .camera-page { max-width: 1440px; grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: auto 1fr; align-items: start; }
     .cam-side { grid-column: 2; grid-row: 1 / span 2; }
     .cam-live, .cam-lists { grid-column: 1; }
     h2 { font-size: 1.2rem; }
@@ -490,14 +617,30 @@
     .modal video { max-height: 74vh; }
     .live-frame { max-width: 960px; }
     .stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
-    .dash-cards, .dash-lower { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .dash-lower > .dash-strips, .dash-lower > .dash-recent { grid-column: 1 / -2; }
-    .dash-lower > .dash-alerts, .dash-lower > .dash-notifs { grid-column: -2 / -1; }
-    .dash-lower > .dash-strips, .dash-lower > .dash-alerts { grid-row: 1; }
-    .dash-lower > .dash-recent, .dash-lower > .dash-notifs { grid-row: 2; }
+    .figures { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-columns: none; }
+    .figure, .figure:last-child:nth-child(odd) { grid-column: auto; padding: 12px 16px; }
+    .figure:nth-child(n) { border-top: 0; }
+    .figure + .figure { border-left: 1px solid var(--line); }
+    .wall { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .wall .wall-tile:nth-child(n) { grid-column: auto; }
+    .wall[data-count="1"] { grid-template-columns: minmax(0, 1fr); }
+    .wall[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    /* One or two pictures leave room for the rest of the page */
+    .wall:is([data-count="1"], [data-count="2"]) .wall-picture { max-height: max(300px, calc(100vh - 470px)); width: 100%; }
+    .dash-lower { grid-template-columns: minmax(0, 1fr) 320px; }
+    .lanes { --names: 120px; padding: 12px 16px 14px; }
+    .lane-day { min-height: 44px; }
   }
-  @media (min-width: 1280px) {
-    .dash-cards, .dash-lower { grid-template-columns: repeat(var(--dash-cols, 4), minmax(0, 1fr)); }
+  @media (min-width: 1100px) {
+    .dash-lower { grid-template-columns: minmax(0, 1fr) 380px; }
+    .wall:not([data-count="1"], [data-count="2"], [data-count="3"], [data-count="5"], [data-count="6"]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @media (max-width: 359px) {
+    .mode-switch .segmented button { padding: 0 9px; }
+    .topbar .page-title { font-size: 1.125rem; }
+    .figure { grid-template-columns: minmax(0, 1fr); }
+    .figure-side { display: none; }
+    .wall { grid-template-columns: minmax(0, 1fr); }
   }
 </style>
 </head>
@@ -508,35 +651,37 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
   </button>
   <h1 id="topbar-title" class="page-title" hidden></h1>
-  <span class="topbar-spacer"></span>
   <button type="button" id="bell" class="btn btn-secondary bell" hidden aria-label="Notifications" title="Notifications">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 10-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9z"/><path d="M10 21h4"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17v-6a6 6 0 0112 0v6l1.5 1.5h-15zM10 21h4"/></svg>
     <span id="bell-count" class="bell-count" hidden></span>
   </button>
+  <div id="topbar-tools" class="topbar-tools"></div>
 </header>
 <div id="notif-panel" class="notif-panel" hidden></div>
 <nav id="nav" class="nav" aria-label="Main" hidden>
-  <div class="nav-brand"><span class="brand">OnlyGuarder</span></div>
-  <a href="#/dashboard" data-route="dashboard">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-    <span>Dashboard</span>
-  </a>
-  <a href="#/cameras" data-route="cameras">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>
-    <span>Cameras</span>
-  </a>
-  <a href="#/events" data-route="events">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
-    <span>Events</span>
-  </a>
-  <a href="#/settings" data-route="settings" id="nav-settings" hidden>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
-    <span>Settings</span>
-  </a>
-  <button type="button" id="logout" class="btn btn-secondary">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 012 2v12a2 2 0 01-2 2h-4M10 8l-4 4 4 4M6 12h10"/></svg>
-    <span>Log out</span>
-  </button>
+  <div class="nav-bar">
+    <div class="nav-brand"><svg viewBox="0 0 28 28" role="img" aria-label="OnlyGuarder"><path d="M14 2.5L24 6v8c0 6-4.5 9.8-10 11.5C8.5 23.8 4 20 4 14V6z"/><circle cx="14" cy="13" r="4"/></svg></div>
+    <a href="#/dashboard" data-route="dashboard">
+      <span class="nav-pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-6v-6h-4v6H4z"/></svg></span>
+      <span class="nav-name">Dashboard</span>
+    </a>
+    <a href="#/cameras" data-route="cameras">
+      <span class="nav-pill"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 11l6-3v8l-6-3"/></svg></span>
+      <span class="nav-name">Cameras</span>
+    </a>
+    <a href="#/events" data-route="events">
+      <span class="nav-pill"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg></span>
+      <span class="nav-name">Events</span>
+    </a>
+    <a href="#/settings" data-route="settings" id="nav-settings" hidden>
+      <span class="nav-pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M18 8h2M4 16h2M11 16h9"/><circle cx="15.5" cy="8" r="2.4"/><circle cx="8.5" cy="16" r="2.4"/></svg></span>
+      <span class="nav-name">Settings</span>
+    </a>
+    <button type="button" id="logout">
+      <span class="nav-pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M9.5 12H20M16 8l4 4-4 4"/></svg></span>
+      <span class="nav-name">Log out</span>
+    </button>
+  </div>
 </nav>
 <main>
   <div id="watch-only" class="watch-only" hidden></div>
@@ -549,7 +694,7 @@
 </div>
 
 <script>
-const SETTINGS_SECTIONS = { guide: "Setup guide", storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", security: "My security", outside: "Outside connection", cloud: "Cloud limits", server: "Server" };
+const SETTINGS_SECTIONS = { theme: "Theme", guide: "Setup guide", storage: "Storage and alerts", cameras: "Cameras and rooms", accounts: "Accounts and groups", security: "My security", outside: "Outside connection", cloud: "Cloud limits", server: "Server" };
 const LAYOUT_POLL_MS = 3000;
 const DASHBOARD_POLL_MS = 5000;
 const SNAPSHOT_POLL_MS = 2000;
@@ -573,7 +718,7 @@ let lastMotionKey = "";
 let cameraTab = "events";    // the list last open on a camera page
 let controlNote = null;      // { guard, text } shown in the controls after a change
 let updateTimer = null;      // polls a running server update while its page is open
-let dashboardTimer = null;   // polls stats and notifications while the dashboard is open
+let dashboardTimer = null;   // polls the figures and notifications while the dashboard is open
 let dashboardRefresh = null; // set while the dashboard is the open page
 let eventsRefresh = null;    // set while the events view is open
 let notificationsData = { items: [], unread: 0 };
@@ -734,7 +879,7 @@ function sizeText(bytes) {
   return `${Math.round(bytes / 1000)} kB`;
 }
 
-// Notifications: the bell in the top bar, its panel, and the dashboard column
+// Notifications: the bell in the top bar and its panel
 
 function notifRow(item) {
   const row = el("button", "notif-row");
@@ -820,12 +965,6 @@ async function refreshNotifications(markSeen = false) {
     count.textContent = data.unread > 9 ? "9+" : String(data.unread);
     count.hidden = data.unread === 0;
     if (!$("notif-panel").hidden) renderNotifPanel();
-    const column = $("dashboard-notifs");
-    if (column) {
-      column.textContent = "";
-      if (data.items.length === 0) column.append(el("p", "muted", "No notifications yet."));
-      else for (const item of data.items.slice(0, 20)) column.append(notifRow(item));
-    }
     if (markSeen && data.items.length > 0 && data.unread > 0) {
       await api("POST", "/notifications/seen", { up_to_id: data.items[0].id });
       notificationsData.unread = 0;
@@ -973,7 +1112,7 @@ function createLiveView(img, guard, fpsOf, kept) {
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", img.alt);
   const question = el("div", "live-question");
-  question.append(el("div", "", "Are you still watching?"), button("Keep watching", "", () => ask(false)));
+  question.append(el("div", "", "Are you still watching?"), button("Keep watching", "secondary", () => ask(false)));
   // The page-wide refresh must not ask for this picture as well
   delete img.dataset.guard;
   node.append(img, canvas, question);
@@ -1334,8 +1473,12 @@ function segmentFor(item) {
 }
 
 // The footage follows the event by a few seconds, so its absence does not mean that it was removed
+function footageArrives(incident) {
+  return !incident.footage_ready && Date.now() / 1000 - incident.ended_at < 3600;
+}
+
 function missingFootageText(cam, incident) {
-  return !incident.footage_ready && Date.now() / 1000 - incident.ended_at < 3600
+  return footageArrives(incident)
     ? `The footage of this incident is still on its way from ${nameOf(cam)}. Open it again in a moment.`
     : `No footage covers this incident from ${nameOf(cam)}. It may have been removed.`;
 }
@@ -1350,7 +1493,7 @@ function eventItem(item, player, showCamera, asTile) {
     incident.event_count > 1 ? `${incident.event_count} events` : null,
     `score ${incident.max_score.toFixed(2)}`,
     durationText(incident.clip_seconds),
-    !incident.footage_ready && Date.now() / 1000 - incident.ended_at < 3600 ? "footage arriving" : null,
+    footageArrives(incident) ? "footage arriving" : null,
   ].filter(Boolean).join(" · ");
   const picSrc = `/guards/${encodeURIComponent(cam.guard_id)}/events/${incident.picture_event_id}/picture`;
 
@@ -1374,17 +1517,20 @@ function eventItem(item, player, showCamera, asTile) {
     details.append(when, el("span", "meta", meta));
     button_.append(thumb, details);
   }
-  button_.addEventListener("click", () => {
-    const segment = segmentFor(item);
-    if (!segment) {
-      player.message(missingFootageText(cam, incident));
-      return;
-    }
-    const offset = Math.max(0, incident.started_at - segment.started_at - PRE_ROLL_S);
-    player.playIncident(cam.guard_id, incident, segment, offset,
-      `Motion from ${nameOf(cam)} at ${timeText(incident.started_at)}`);
-  });
+  button_.addEventListener("click", () => openIncident(item, player));
   return button_;
+}
+
+function openIncident(item, player) {
+  const { cam, incident } = item;
+  const segment = segmentFor(item);
+  if (!segment) {
+    player.message(missingFootageText(cam, incident));
+    return;
+  }
+  const offset = Math.max(0, incident.started_at - segment.started_at - PRE_ROLL_S);
+  player.playIncident(cam.guard_id, incident, segment, offset,
+    `Motion from ${nameOf(cam)} at ${timeText(incident.started_at)}`);
 }
 
 function footageItem(cam, segment) {
@@ -1753,7 +1899,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
 
   const playerBar = el("div", "player-bar");
   const liveBtn = button("Live", "secondary small", () => engine.goLive());
-  const playBtn = button("Play", "small", () => engine.togglePlay());
+  const playBtn = button("Play", "secondary small", () => engine.togglePlay());
   const muteBtn = button("Mute", "secondary small", () => engine.toggleMute());
   const fsBtn = button("Full screen", "secondary small", () => engine.toggleFullscreen());
   const fpsSlider = el("input", "");
@@ -2310,249 +2456,382 @@ function renderEvents(query) {
   });
 }
 
-// Dashboard: numbers, strips and notifications, refreshed only while this page is open
+// Dashboard: the state of the home as the title, four figures, the cameras, their day and the newest incidents.
+// It is built once and then only changes what is different, so that no picture flickers
+
+const JUST_NOW_S = 5 * 60;
+const DAY_RELOAD_MS = 60 * 1000;
+// Recordings follow each other within seconds, so a longer break is a real gap
+const RECORDING_GAP_S = 90;
+
+function cameraAddress(guard, epoch = null) {
+  return `#/camera/${encodeURIComponent(guard)}${epoch === null ? "" : `?t=${Math.floor(epoch)}`}`;
+}
+
+// Today only the time, and before that the day
+function whenText(epoch) {
+  const date = new Date(epoch * 1000);
+  return epoch >= localDayStart(todayDateText())
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
+// The words before the name of a camera, the name, and the words after it. All quiet is said only when every camera records
+function homeState(cams) {
+  if (cams.length === 0) return ["No cameras", "", ""];
+  const gone = cams.filter((cam) => !isOnline(cam));
+  const paused = cams.filter((cam) => isOnline(cam) && cam.recording === false);
+  for (const [list, word] of [[gone, "offline"], [paused, "paused"]]) {
+    if (list.length === 1) return ["", nameOf(list[0]), ` ${word}`];
+    if (list.length > 1) return [`${list.length} cameras ${word}`, "", ""];
+  }
+  const [newest] = cams.filter((cam) => cam.last_event_at).sort((a, b) => b.last_event_at - a.last_event_at);
+  if (newest && Date.now() / 1000 - newest.last_event_at < JUST_NOW_S) return ["Motion: ", nameOf(newest), ""];
+  return ["All quiet", "", ""];
+}
+
+function showHomeState(cams) {
+  const title = $("topbar-title");
+  const parts = homeState(cams);
+  const text = parts.join("");
+  if (title.title === text) return;
+  title.title = text;
+  // Only the name gets shorter when there is no room, because the state matters more
+  title.replaceChildren(...parts.map((part, at) => el("span", at === 1 ? "name" : "", part)));
+}
+
+function dashboardBox(title, content, action = null) {
+  const box = el("section", "box");
+  const head = el("div", "box-head");
+  head.append(el("h2", "", title));
+  if (action) head.append(action);
+  box.append(head, content);
+  return box;
+}
+
+function figure(name, href) {
+  const link = el("a", "figure");
+  link.href = href;
+  const value = el("strong", "", "…");
+  const label = el("span", "figure-name", name);
+  const side = el("span", "figure-side");
+  link.append(value, label, side);
+  return { link, value, label, side };
+}
+
+// Never hides more than a third of a picture. One of a very different shape is shown whole
+function fitPicture(img) {
+  const { width, height } = img.parentElement.getBoundingClientRect();
+  if (!img.naturalWidth || !width || !height) return;
+  const ratio = (img.naturalWidth / img.naturalHeight) / (width / height);
+  img.classList.toggle("whole", Math.min(ratio, 1 / ratio) < 2 / 3);
+}
+
+function wallTile(cam) {
+  const online = isOnline(cam);
+  const paused = online && cam.recording === false;
+  const tile = el("div", `wall-tile${online ? "" : " gone"}`);
+  const picture = el("div", "wall-picture");
+  if (cam.snapshot_at === null) {
+    picture.append(el("p", "", "No picture yet"));
+  } else {
+    const img = snapshotNode(cam, `${nameOf(cam)} picture`);
+    // The last picture of a camera that is offline stays as it is
+    if (!online) delete img.dataset.guard;
+    img.addEventListener("load", () => fitPicture(img));
+    picture.append(img);
+  }
+  const foot = el("div", "wall-foot");
+  const link = el("a", "wall-link cut", nameOf(cam));
+  link.href = cameraAddress(cam.guard_id);
+  link.title = nameOf(cam);
+  foot.append(el("span", `state-dot${online ? paused ? " paused" : "" : " gone"}`), link);
+  if (!online || paused) {
+    foot.append(el("span", "wall-state", online ? "Paused" : "Offline"));
+  } else if (cam.last_event_at) {
+    const moment = el("a", "wall-state", whenText(cam.last_event_at));
+    moment.href = cameraAddress(cam.guard_id, cam.last_event_at);
+    moment.title = `Last motion: ${timeText(cam.last_event_at)}`;
+    foot.append(moment);
+  }
+  tile.append(picture, foot);
+  return tile;
+}
+
+function momentRow(item) {
+  const { cam, incident } = item;
+  const row = el("button", "moment");
+  row.type = "button";
+  const picture = el("span", "moment-picture");
+  const img = el("img");
+  img.alt = "";
+  img.src = `/guards/${encodeURIComponent(cam.guard_id)}/events/${incident.picture_event_id}/picture`;
+  img.addEventListener("error", () => img.remove());
+  picture.append(img);
+  const what = el("span", "moment-what");
+  what.append(el("span", "cut", nameOf(cam)), el("span", "muted", footageArrives(incident) ? "Arriving" : durationText(incident.clip_seconds)));
+  const when = el("span", "moment-when");
+  const score = el("span", "score");
+  score.title = `Score ${incident.max_score.toFixed(2)}`;
+  const bar = el("i");
+  bar.style.width = `${incident.max_score * 100}%`;
+  score.append(bar);
+  when.append(el("span", "", whenText(incident.started_at)), score);
+  row.append(picture, what, when);
+  row.title = timeText(incident.started_at);
+  row.addEventListener("click", () => openIncident(item, createPlayer()));
+  return row;
+}
+
+// Puts recordings without a real gap between them together
+function joinRecordings(segments) {
+  const parts = [];
+  for (const { started_at: from, ended_at: to } of segments) {
+    const last = parts.at(-1);
+    if (last && from - last.to <= RECORDING_GAP_S) last.to = Math.max(last.to, to);
+    else parts.push({ from, to });
+  }
+  return parts;
+}
+
+// The day of every camera, one below the other. A click opens the camera at that time
+function createDayLanes() {
+  const node = el("div", "lanes");
+  let start = 0;
+  let days = new Map();   // the recordings and incidents of each camera, by their number
+  const place = (epoch) => Math.max(0, Math.min(100, ((epoch - start) / DAY_SECONDS) * 100));
+  const mark = (className, from, to = null) => {
+    const part = el("i", className);
+    part.style.left = `${place(from)}%`;
+    if (to !== null) part.style.width = `${place(to) - place(from)}%`;
+    return part;
+  };
+  const lane = (cam) => {
+    const { segments, incidents } = days.get(cam.guard_id);
+    const found = [...incidents.values()];
+    const row = el("div", "lane");
+    const name = el("span", "cut", nameOf(cam));
+    name.title = nameOf(cam);
+    const day = el("a", "lane-day");
+    day.href = cameraAddress(cam.guard_id);
+    day.setAttribute("aria-label", `${nameOf(cam)} today, motion: ${found.length}`);
+    for (const { from, to } of joinRecordings([...segments.values()])) day.append(mark("recorded", from, to));
+    for (const incident of found) day.append(mark("motion", incident.started_at));
+    day.append(mark("now", Date.now() / 1000));
+    // A mark is only four pixels wide, so a click near it means the mark
+    const timeAt = (event) => {
+      const { left, width } = day.getBoundingClientRect();
+      const time = start + ((event.clientX - left) / width) * DAY_SECONDS;
+      const near = (8 / width) * DAY_SECONDS;
+      const distance = (incident) => Math.abs(incident.started_at - time);
+      const [closest] = found.filter((incident) => distance(incident) <= near).sort((a, b) => distance(a) - distance(b));
+      return closest ? closest.started_at : time;
+    };
+    day.addEventListener("pointermove", (event) => { day.title = whenText(timeAt(event)); });
+    day.addEventListener("click", (event) => {
+      const time = timeAt(event);
+      // The keyboard has no place on the line, and the future has no footage. Both open the camera live
+      if (event.detail === 0 || event.ctrlKey || event.metaKey || time > Date.now() / 1000) return;
+      event.preventDefault();
+      location.hash = cameraAddress(cam.guard_id, time);
+    });
+    row.append(name, day);
+    return row;
+  };
+  return {
+    node,
+    // Asks only for what is new since the last answer
+    async load(cams) {
+      const today = localDayStart(todayDateText());
+      if (today !== start) days = new Map();
+      start = today;
+      await Promise.all(cams.map(async ({ guard_id: guard }) => {
+        const known = days.get(guard) || { segments: new Map(), incidents: new Map() };
+        const from = Math.max(today, Math.max(0, ...[...known.segments.values()].map((segment) => segment.ended_at)) - JUST_NOW_S);
+        const data = await api("GET", `/guards/${encodeURIComponent(guard)}/timeline?from=${from}&to=${today + DAY_SECONDS}`);
+        for (const segment of data.segments) known.segments.set(segment.id, segment);
+        for (const incident of data.incidents) known.incidents.set(incident.id, incident);
+        days.set(guard, known);
+      }));
+    },
+    draw(cams) {
+      const hours = el("div", "lane-hours");
+      hours.setAttribute("aria-hidden", "true");
+      for (let hour = 0; hour <= 24; hour += 3) {
+        const label = el("span", "", String(hour));
+        label.style.left = `${(hour / 24) * 100}%`;
+        hours.append(label);
+      }
+      node.replaceChildren(...cams.filter((cam) => days.has(cam.guard_id)).map(lane), hours);
+    },
+  };
+}
+
+function createModeSwitch() {
+  const holder = el("div", "mode-switch");
+  const group = el("div", "segmented");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", "Alerts");
+  const choose = async (mode) => {
+    try {
+      await apiWithCheck("PUT", "/admin/alerts-mode", { mode });
+      layout.alerts_mode = mode;
+      show();
+      setStatus(mode === "home" ? "Alerts are off. Recording continues." : "Alerts are on.");
+    } catch (error) {
+      setStatus(error.message, true);
+    }
+  };
+  const buttons = { home: button("Home", "", () => choose("home")), away: button("Away", "", () => choose("away")) };
+  buttons.home.title = "No alerts on the phones";
+  buttons.away.title = "Alerts on the phones";
+  const show = () => {
+    for (const [mode, each] of Object.entries(buttons)) {
+      each.classList.toggle("on", mode === layout.alerts_mode);
+      each.setAttribute("aria-pressed", String(mode === layout.alerts_mode));
+      each.disabled = !canChange();
+    }
+  };
+  group.append(buttons.home, buttons.away);
+  holder.append(group);
+  show();
+  return { node: holder, show };
+}
+
+function storageForecast(storage) {
+  if (storage.over_quota_protected) return "Kept footage is above the limit. New recordings are still accepted.";
+  if (storage.quota_bytes === null || storage.forecast_days === null) return "";
+  return storage.forecast_kind === "keeps" ? `Keeps about ${storage.forecast_days} days` : `Full in about ${storage.forecast_days} days`;
+}
 
 function renderDashboard() {
-  /* Removed individual H1s as now in topbar */
-  const cards = el("div", "dash-cards");
-  const lower = el("div", "dash-lower");
-  // Cards and lower panels share one column count, so a side tile is as wide as a card
-  const dashColumns = isAdmin() ? "4" : "3";
-  cards.style.setProperty("--dash-cols", dashColumns);
-  lower.style.setProperty("--dash-cols", dashColumns);
-  view.append(cards, lower);
+  const page = el("div", "dash");
+  view.append(page);
+  const token = renderToken;
+  const activeCameras = () => layout.cameras.filter((cam) => !cam.removed);
+
   // Without a second factor, the line above the page already says what to do
   if (canControl()) {
     const hint = el("div", "watch-only");
     hint.hidden = true;
-    view.prepend(hint);
-    showGuideHint(hint, renderToken).catch(() => {});
+    page.append(hint);
+    showGuideHint(hint, token).catch(() => {});
   }
+  const modeSwitch = isAdmin() ? createModeSwitch() : null;
+  if (modeSwitch) $("topbar-tools").append(modeSwitch.node);
 
-  const camCard = button("", "dash-card", () => { location.hash = "#/cameras?offline=1"; });
-  const gauge = svgEl("svg", { class: "gauge", viewBox: "0 0 74 74" });
-  const gaugeCirc = 2 * Math.PI * 30;
-  gauge.append(
-    svgEl("circle", { class: "track", cx: 37, cy: 37, r: 30 }),
-    svgEl("circle", { class: "value", cx: 37, cy: 37, r: 30,
-      "stroke-dasharray": gaugeCirc.toFixed(2), "stroke-dashoffset": gaugeCirc.toFixed(2) }),
-  );
-  const camBig = el("div", "big", "…");
-  const camFoot = el("div", "foot", "");
-  const gaugeRow = el("div", "gauge-row");
-  gaugeRow.append(gauge, camBig);
-  camCard.append(el("h3", "", "Cameras online"), gaugeRow, camFoot);
-  cards.append(camCard);
+  const online = figure("Cameras", "#/cameras?offline=1");
+  const motion = figure("Motion", "#/events?day=today");
+  const last = figure("Last motion", "#/events");
+  const storage = isAdmin() ? figure("Storage", "#/settings/storage") : null;
+  const figures = el("div", "box figures");
+  figures.append(...[online, motion, last, storage].filter(Boolean).map((each) => each.link));
+  const pips = el("span", "pips");
+  online.side.append(pips);
+  const hours = el("span", "hours");
+  for (let hour = 0; hour < 24; hour++) hours.append(el("i"));
+  motion.side.append(hours);
+  const meter = el("span", "meter");
+  const fill = el("span", "fill");
+  meter.append(fill);
+  storage?.side.append(meter);
 
-  const incCard = button("", "dash-card", () => { location.hash = "#/events?day=today"; });
-  const incBig = el("div", "big", "…");
-  const compare = el("div", "compare");
-  const todayBar = el("div", "bar");
-  const yestBar = el("div", "bar yesterday");
-  const todayLabel = el("div", "foot", "Today");
-  const yestLabel = el("div", "foot", "Yesterday");
-  compare.append(todayLabel, todayBar, yestLabel, yestBar);
-  const spark = svgEl("svg", { class: "spark", viewBox: "0 0 240 34", preserveAspectRatio: "none" });
-  const sparkBars = [];
-  for (let hour = 0; hour < 24; hour++) {
-    const rect = svgEl("rect", { x: hour * 10, y: 30, width: 8, height: 4, rx: 1 });
-    sparkBars.push(rect);
-    spark.append(rect);
-  }
-  incCard.append(el("h3", "", "Incidents"), incBig, compare, spark);
-  cards.append(incCard);
+  const wall = el("div", "wall");
+  new ResizeObserver(() => { for (const img of wall.querySelectorAll("img")) fitPicture(img); }).observe(wall);
+  const lanes = createDayLanes();
+  const moments = el("div");
+  const all = el("a", "btn btn-line", "All");
+  all.href = "#/events";
+  const lower = el("div", "dash-lower");
+  lower.append(dashboardBox("Today", lanes.node), dashboardBox("Latest", moments, all));
+  const empty = el("p", "muted", isAdmin()
+    ? "No cameras yet. Pair a phone in Settings, under Cameras and rooms."
+    : "No cameras are shared with your account yet.");
+  page.append(empty, figures, wall, lower);
 
-  let storageUi = null;
-  if (isAdmin()) {
-    const card = button("", "dash-card", () => { location.hash = "#/settings/storage"; });
-    const big = el("div", "big", "…");
-    const meter = el("div", "meter");
-    const fill = el("div", "fill");
-    meter.append(fill);
-    for (const mark of [25, 50, 75]) {
-      const line = el("div", "mark");
-      line.style.left = `${mark}%`;
-      meter.append(line);
-    }
-    const foot = el("div", "foot", "");
-    const warning = el("div", "foot warn", "");
-    warning.hidden = true;
-    card.append(el("h3", "", "Storage"), big, meter, foot, warning);
-    cards.append(card);
-    storageUi = { card, big, meter, fill, foot, warning };
-  }
-
-  const motionCard = el("div", "dash-card");
-  const motionRows = el("div", "event-list");
-  motionCard.append(el("h3", "", "Last motion per camera"), motionRows);
-  cards.append(motionCard);
-
-  const stripsPanel = el("section", "panel");
-  const strips = el("div", "dash-grid");
-  stripsPanel.append(el("h2", "", "24-hour motion"), strips);
-  const recentPanel = el("section", "panel");
-  const recentTiles = el("div", "event-grid");
-  recentPanel.append(el("h2", "", "Recent incidents"), recentTiles);
-  stripsPanel.classList.add("dash-strips");
-  recentPanel.classList.add("dash-recent");
-
-  const notifPanel = el("section", "panel");
-  notifPanel.classList.add("dash-notifs");
-  const notifList = el("div", "notif-column");
-  notifList.id = "dashboard-notifs";
-  notifPanel.append(el("h2", "", "Notifications"), notifList);
-
-  let alertsPanel = null;
-  if (isAdmin()) {
-    const alerts = el("section", "panel");
-    const note = el("div", "muted", "");
-    const segmented = el("div", "segmented");
-    const home = button("Home", "", () => setAlertsMode("home"));
-    const away = button("Away", "", () => setAlertsMode("away"));
-    segmented.append(home, away);
-    home.disabled = away.disabled = !canChange();
-    const showMode = (mode) => {
-      home.classList.toggle("on", mode === "home");
-      away.classList.toggle("on", mode === "away");
-    };
-    const setAlertsMode = async (mode) => {
-      try {
-        await apiWithCheck("PUT", "/admin/alerts-mode", { mode });
-        showMode(mode);
-        note.textContent = mode === "home"
-          ? "Home: notifications are recorded without pushing alerts."
-          : "Away: notifications and push alerts are on.";
-      } catch (error) {
-        note.textContent = error.message;
-      }
-    };
-    alerts.append(
-      el("h2", "", "Alerts"),
-      el("p", "muted", "Home turns off push alerts; recording and notifications continue."),
-      el("div", "mode-switch", segmented),
-      note,
-    );
-    alerts.classList.add("dash-alerts");
-    alertsPanel = alerts;
-  }
-  // Alerts sits above Notifications; Recent incidents shares a row with Notifications so they match in height
-  lower.append(stripsPanel, recentPanel, ...(alertsPanel ? [alertsPanel] : []), notifPanel);
-
-  const drawStats = (stats) => {
-    const { cameras_online: online, cameras_total: total } = stats;
-    camBig.textContent = `${online} of ${total}`;
-    const offline = Math.max(0, total - online);
-    camFoot.textContent = total === 0
-      ? "No cameras yet"
-      : (offline === 0 ? "All cameras online" : `${offline} camera${offline === 1 ? "" : "s"} offline`);
-    camCard.title = `${online} of ${total} cameras online`;
-    const ratio = total > 0 ? online / total : 0;
-    gauge.querySelector(".value").setAttribute("stroke-dashoffset", (gaugeCirc * (1 - ratio)).toFixed(2));
-
-    incBig.textContent = String(stats.incidents_today);
-    const maxCount = Math.max(1, stats.incidents_today, stats.incidents_yesterday);
-    todayBar.style.width = `${(stats.incidents_today / maxCount) * 100}%`;
-    yestBar.style.width = `${(stats.incidents_yesterday / maxCount) * 100}%`;
-    todayLabel.textContent = `Today: ${stats.incidents_today}`;
-    yestLabel.textContent = `Yesterday: ${stats.incidents_yesterday}`;
-    incCard.title = `${stats.incidents_today} incidents today, ${stats.incidents_yesterday} yesterday`;
-    const peak = Math.max(1, ...stats.hourly_today, ...stats.hourly_yesterday);
-    sparkBars.forEach((rect, hour) => {
-      const height = Math.round((stats.hourly_today[hour] / peak) * 26);
-      rect.setAttribute("y", String(30 - height));
-      rect.setAttribute("height", String(Math.max(2, height)));
-    });
-    spark.title = `Hourly incidents today: ${stats.hourly_today.join(", ")}`;
-
-    if (storageUi && stats.storage) {
-      if (canControl()) promptCleanup(stats.storage);
-      const s = stats.storage;
-      const usedRatio = s.quota_bytes ? s.used_bytes / s.quota_bytes : 0;
-      storageUi.big.textContent = sizeText(s.used_bytes);
-      storageUi.meter.hidden = s.quota_bytes === null;
-      storageUi.fill.style.width = `${Math.min(100, usedRatio * 100)}%`;
-      storageUi.fill.className = `fill${usedRatio >= 0.95 ? " full" : usedRatio >= 0.8 ? " warn" : ""}`;
-      let forecast = "";
-      if (s.quota_bytes !== null) {
-        if (s.forecast_days !== null) {
-          forecast = s.forecast_kind === "keeps"
-            ? `Keeps about ${s.forecast_days} days of footage`
-            : `Full in about ${s.forecast_days} days`;
-        } else {
-          forecast = "No recent growth to forecast";
-        }
-      }
-      const details = [
-        s.quota_bytes === null ? "No storage limit set" : `of ${sizeText(s.quota_bytes)} (${Math.round(usedRatio * 100)}%)`,
-        s.protected_bytes ? `${sizeText(s.protected_bytes)} kept` : null,
-        forecast || null,
-      ].filter(Boolean).join(" · ");
-      storageUi.foot.textContent = details;
-      storageUi.card.title = `${sizeText(s.used_bytes)} used${s.quota_bytes === null ? ", no limit" : ` of ${sizeText(s.quota_bytes)}`}${s.protected_bytes ? `, ${sizeText(s.protected_bytes)} kept` : ""}`;
-      storageUi.warning.hidden = !s.over_quota_protected;
-      if (s.over_quota_protected) storageUi.warning.textContent = "Kept footage is above the limit; new uploads are still accepted.";
-    }
-
-    motionRows.textContent = "";
-    const now = Date.now() / 1000;
-    for (const row of stats.last_motion) {
-      const item = button("", "motion-row", () => {
-        location.hash = `#/camera/${encodeURIComponent(row.guard_id)}${row.last_event_at ? `?t=${Math.floor(row.last_event_at)}` : ""}`;
-      });
-      const strip = el("div", "strip");
-      const fill = el("div", "fill");
-      const elapsed = row.last_event_at ? Math.max(0, now - row.last_event_at) : 86400 * 2;
-      fill.style.width = `${Math.max(0, 100 - (elapsed / 86400) * 100)}%`;
-      strip.append(fill);
-      item.append(el("span", "", row.label || row.guard_id), strip, el("span", "since", sinceText(row.last_event_at, now)));
-      item.title = row.last_event_at ? `Last motion: ${timeText(row.last_event_at)}` : "No motion recorded yet";
-      motionRows.append(item);
-    }
-
-    strips.textContent = "";
-    const activity = Object.fromEntries(stats.activity.map((row) => [row.guard_id, row.buckets]));
-    for (const row of stats.last_motion) {
-      const box = el("div");
-      const head = el("div", "panel-head");
-      const totalEvents = (activity[row.guard_id] || []).reduce((sum, count) => sum + count, 0);
-      head.append(el("span", "", row.label || row.guard_id), el("span", "muted", `${totalEvents} event${totalEvents === 1 ? "" : "s"}`));
-      const strip = el("div", "day-strip");
-      for (let hour = 0; hour < 24; hour++) {
-        const count = (activity[row.guard_id] || [])[hour] || 0;
-        const cell = button("", count > 0 ? "has-motion" : "", () => {
-          location.hash = `#/camera/${encodeURIComponent(row.guard_id)}?t=${Math.floor(stats.day_start + hour * 3600)}`;
-        });
-        cell.title = `${row.label || row.guard_id} · ${String(hour).padStart(2, "0")}:00 · ${count} motion event${count === 1 ? "" : "s"}`;
-        strip.append(cell);
-      }
-      box.append(head, strip);
-      strips.append(box);
-    }
+  let wallKey = "";
+  const drawCameras = () => {
+    const cams = activeCameras();
+    showHomeState(cams);
+    modeSwitch?.show();
+    empty.hidden = cams.length > 0;
+    figures.hidden = wall.hidden = lower.hidden = cams.length === 0;
+    // Cameras that run come first, so that the large picture is a living one
+    const sorted = cams.slice().sort((a, b) => Number(isOnline(b)) - Number(isOnline(a)));
+    // The day is a part of it, because yesterday's times are written differently
+    const key = JSON.stringify([todayDateText(), sorted.map((cam) => [cam.guard_id, cam.label, isOnline(cam), cam.recording, cam.snapshot_at === null, cam.last_event_at])]);
+    if (key === wallKey) return;
+    wallKey = key;
+    const running = cams.filter(isOnline).length;
+    online.value.textContent = `${running} / ${cams.length}`;
+    online.link.title = `${running} of ${cams.length} cameras online`;
+    pips.replaceChildren(...(cams.length <= 8 ? sorted.map((cam) => el("i", isOnline(cam) ? "" : "gone")) : []));
+    wall.dataset.count = String(cams.length);
+    wall.replaceChildren(...sorted.map(wallTile));
   };
 
-  const token = renderToken;
-  const load = async () => {
-    const day = localDayStart(todayDateText());
-    const [stats] = await Promise.all([api("GET", `/stats?day_start=${day}`), refreshNotifications()]);
+  const drawFigures = (stats) => {
+    const hour = new Date().getHours();
+    const before = stats.hourly_yesterday.slice(0, hour + 1).reduce((sum, count) => sum + count, 0);
+    const more = stats.incidents_today - before;
+    motion.value.replaceChildren(String(stats.incidents_today), ...(more ? [el("small", "", more > 0 ? `+${more}` : `−${-more}`)] : []));
+    motion.link.title = `Today ${stats.incidents_today}, yesterday by this hour ${before}, yesterday in all ${stats.incidents_yesterday}`;
+    const peak = Math.max(1, ...stats.hourly_today);
+    stats.hourly_today.forEach((count, at) => { hours.children[at].style.height = `${(count / peak) * 100}%`; });
+    if (!storage || !stats.storage) return;
+    const { used_bytes: used, quota_bytes: quota, protected_bytes: kept, over_quota_protected: isOver } = stats.storage;
+    if (canControl()) promptCleanup(stats.storage);
+    const ratio = quota ? used / quota : 0;
+    storage.value.textContent = quota === null ? sizeText(used) : `${Math.round(ratio * 100)} %`;
+    storage.label.classList.toggle("waits", isOver);
+    storage.side.hidden = quota === null;
+    fill.style.width = `${Math.min(100, ratio * 100)}%`;
+    fill.className = `fill${ratio >= 0.95 ? " full" : ratio >= 0.8 ? " warn" : ""}`;
+    storage.link.title = [
+      quota === null ? `${sizeText(used)}, no storage limit` : `${sizeText(used)} of ${sizeText(quota)}`,
+      kept ? `${sizeText(kept)} kept` : "", storageForecast(stats.storage),
+    ].filter(Boolean).join(". ");
+  };
+
+  const drawMoments = (items) => {
+    if (items.length === 0) moments.replaceChildren(el("p", "muted", "No motion yet."));
+    else moments.replaceChildren(...items.map(momentRow));
+    const [newest] = items;
+    last.value.textContent = newest ? whenText(newest.incident.started_at) : "–";
+    last.link.href = newest ? cameraAddress(newest.cam.guard_id, newest.incident.started_at) : "#/events";
+    last.link.title = newest ? `${nameOf(newest.cam)}, ${timeText(newest.incident.started_at)}` : "No motion yet";
+    const img = el("img");
+    img.alt = "";
+    if (newest) img.src = `/guards/${encodeURIComponent(newest.cam.guard_id)}/events/${newest.incident.picture_event_id}/picture`;
+    img.addEventListener("error", () => img.remove());
+    last.side.replaceChildren(...(newest ? [img] : []));
+  };
+
+  let dayKey = "";
+  let dayLoadedAt = 0;
+  const loadDay = async () => {
+    const cams = activeCameras();
+    const key = todayDateText() + motionKeyOf({ cameras: cams }) + cams.map(nameOf).join();
+    if (key === dayKey && performance.now() - dayLoadedAt < DAY_RELOAD_MS) return;
+    // As many as stand beside the lanes. A phone shows the first three
+    const rows = Math.min(8, Math.max(3, Math.round((50 + 44 * cams.length) / 61)));
+    const [items] = await Promise.all([recentIncidentItems(rows), lanes.load(cams)]);
     if (token !== renderToken) return;
-    drawStats(stats);
+    if (key !== dayKey) drawMoments(items);
+    lanes.draw(cams);
+    dayKey = key;
+    dayLoadedAt = performance.now();
+  };
+
+  const load = async () => {
+    drawCameras();
+    if (activeCameras().length === 0) return;
+    const day = localDayStart(todayDateText());
+    const [stats] = await Promise.all([api("GET", `/stats?day_start=${day}`), refreshNotifications(), loadDay()]);
+    if (token === renderToken) drawFigures(stats);
   };
   dashboardRefresh = load;
   load().catch((error) => { if (token === renderToken) setStatus(error.message, true); });
-  if (isAdmin()) {
-    const [home, away] = lower.querySelectorAll(".mode-switch button");
-    home.classList.toggle("on", layout.alerts_mode === "home");
-    away.classList.toggle("on", layout.alerts_mode === "away");
-  }
-  recentIncidentItems(12).then((items) => {
-    if (token !== renderToken) return;
-    recentTiles.textContent = "";
-    if (items.length === 0) recentTiles.append(el("p", "muted", "No incidents yet."));
-    else for (const item of items) recentTiles.append(eventItem(item, createPlayer(), true, true));
-  }).catch((error) => {
-    if (token !== renderToken) return;
-    recentTiles.textContent = error.message;
-  });
 }
 
 function controlPanel(cam) {
@@ -3492,7 +3771,10 @@ function guideText(step, phone) {
 async function showGuideHint(holder, token) {
   const guide = await api("GET", "/admin/guide");
   const step = guide.steps.find((each) => each.id === guide.next);
-  if (token !== renderToken || !step || GUIDE_EXTRAS.includes(step.id) || ["connecting", "starting"].includes(step.state)) return;
+  if (token !== renderToken) return;
+  const isOpen = Boolean(step) && !GUIDE_EXTRAS.includes(step.id) && !["connecting", "starting"].includes(step.state);
+  $("nav-settings").classList.toggle("waits", isOpen);
+  if (!isOpen) return;
   if (localStorage.getItem("guideHidden") === step.id) return;
   const row = el("div", "row");
   row.append(
@@ -3513,6 +3795,12 @@ async function showGuideHint(holder, token) {
 let telegramWanted = false;
 
 const SETTINGS_SECTION_INFO = {
+  theme: {
+    label: "Theme",
+    summary: "System, light or dark",
+    description: "Only on this device.",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 000-17z" fill="currentColor"/></svg>',
+  },
   guide: {
     label: "Setup guide",
     summary: "Every step to the tested alarm",
@@ -4580,12 +4868,13 @@ function renderSettings(section) {
   closeSettingsMenus();
   const phone = window.innerWidth < 900;
   const titleEl = $("topbar-title");
-  const title = phone ? SETTINGS_SECTION_INFO[section].label : "Settings";
+  const isList = phone && !/^#\/settings\/[a-z]+/.test(location.hash);
+  const title = phone && !isList ? SETTINGS_SECTION_INFO[section].label : "Settings";
   titleEl.textContent = title;
   titleEl.title = title;
   syncSettingsBack();
-  // Only My security is open to viewers. Admins who still need their second factor also see the guide to it
-  const sections = Object.entries(SETTINGS_SECTION_INFO).filter(([id]) => canChange() || id === "security" || (id === "guide" && isAdmin()));
+  // Only the theme and My security are open to viewers. Admins who still need their second factor also see the guide to it
+  const sections = Object.entries(SETTINGS_SECTION_INFO).filter(([id]) => canChange() || ["theme", "security"].includes(id) || (id === "guide" && isAdmin()));
   if (!sections.some(([id]) => id === section)) {
     const text = !isAdmin()
       ? "Only admin users can open this page."
@@ -4596,7 +4885,7 @@ function renderSettings(section) {
     return;
   }
 
-  if (phone && !/^#\/settings\/[a-z]+/.test(location.hash)) {
+  if (isList) {
     const list = el("ul", "settings-section-list");
     for (const [id, info] of sections) {
       const li = el("li");
@@ -4610,15 +4899,13 @@ function renderSettings(section) {
       li.append(link);
       list.append(li);
     }
-    if (window.OnlyGuarderApp) {
-      const li = el("li");
-      li.append(button("App settings", "secondary", () => OnlyGuarderApp.openSettings()));
-      list.append(li);
-    }
-    const heading = el("div", "settings-heading");
-    heading.append(el("h2", "", "Settings"), el("p", "settings-desc", "Choose a section to manage."));
+    const last = el("li", "row");
+    if (window.OnlyGuarderApp) last.append(button("App settings", "secondary", () => OnlyGuarderApp.openSettings()));
+    // The bar at the bottom of a phone has no place for it
+    last.append(button("Log out", "secondary", logOut));
+    list.append(last);
     const shell = el("div", "settings-shell");
-    shell.append(heading, list);
+    shell.append(list);
     view.append(shell);
     return;
   }
@@ -4667,10 +4954,39 @@ function renderSettings(section) {
   };
   let updateSaveBar = () => {};
 
+  // ------ Theme ------
+
+  async function settingsTheme(box) {
+    const group = el("div", "theme-choice works-outside");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Theme");
+    const mark = () => {
+      const now = showTheme();
+      for (const each of group.children) each.setAttribute("aria-pressed", String(each.dataset.theme === now));
+    };
+    for (const [id, name] of Object.entries({ system: "System", light: "Light", dark: "Dark" })) {
+      const choice = el("button");
+      choice.type = "button";
+      choice.dataset.theme = id;
+      const sample = el("span", `theme-sample ${id}`);
+      sample.append(el("i"), el("i"), el("i"));
+      choice.append(sample, el("span", "", name));
+      choice.addEventListener("click", () => {
+        localStorage.setItem("theme", id);
+        mark();
+      });
+      group.append(choice);
+    }
+    mark();
+    box.replaceChildren(settingsHeading(SETTINGS_SECTION_INFO.theme), group);
+  }
+
   // ------ Storage and alerts ------
 
   async function settingsStorage(box, say, token) {
-    const [settings, telegramState] = await Promise.all([api("GET", "/admin/settings"), api("GET", "/admin/telegram")]);
+    const [settings, telegramState, stats] = await Promise.all([
+      api("GET", "/admin/settings"), api("GET", "/admin/telegram"), api("GET", `/stats?day_start=${localDayStart(todayDateText())}`),
+    ]);
     if (token !== renderToken) return;
     box.textContent = "";
     settingsDirty = false;
@@ -4700,6 +5016,8 @@ function renderSettings(section) {
     fill.style.width = `${pct}%`;
     meter.append(fill);
     usage.append(usageLine, meter);
+    const forecast = storageForecast(stats.storage);
+    if (forecast) usage.append(el("p", "settings-help", forecast));
 
     const storageGroup = settingsGroup("Storage limit");
     storageGroup.append(
@@ -6523,7 +6841,7 @@ function renderSettings(section) {
   }
 
   if (token === renderToken) {
-    const draw = { guide: settingsGuide, storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, security: settingsSecurity, outside: settingsOutside, cloud: settingsCloud, server: settingsServer }[section];
+    const draw = { theme: settingsTheme, guide: settingsGuide, storage: settingsStorage, cameras: settingsCameras, accounts: settingsAccounts, security: settingsSecurity, outside: settingsOutside, cloud: settingsCloud, server: settingsServer }[section];
     draw(box, say, token).catch((error) => { if (token === renderToken) report(error); });
   }
 }
@@ -6548,7 +6866,10 @@ function route() {
 
 function highlightNav(name) {
   for (const link of document.querySelectorAll("nav a[data-route]")) {
-    link.classList.toggle("current", link.dataset.route === name);
+    const isOpen = link.dataset.route === name;
+    link.classList.toggle("current", isOpen);
+    if (isOpen) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
 }
 
@@ -6575,7 +6896,9 @@ function renderPage(rebuild = false) {
     titleEl.title = text;
     titleEl.hidden = false;
   };
-  if (current.name === "dashboard") setTitle("Dashboard");
+  $("topbar-tools").textContent = "";
+  // The Dashboard has the state of the home as its title
+  if (current.name === "dashboard") setTitle("");
   else if (current.name === "cameras" || current.name === "camera") setTitle("Cameras");
   else if (current.name === "events") setTitle("Events");
   else if (current.name === "settings") setTitle("Settings");
@@ -6629,7 +6952,10 @@ function clearSignedInPage() {
   document.body.classList.remove("signed-in");
   if (footagePlayer) footagePlayer.hide();
   $("nav").hidden = true;
+  $("nav-settings").classList.remove("waits");
   $("bell").hidden = true;
+  $("topbar-title").hidden = true;
+  $("topbar-tools").textContent = "";
   $("session").hidden = true;
   $("watch-only").hidden = true;
   // A dialog of the ended session must not stay over the login
@@ -6852,6 +7178,7 @@ async function loadLayout(force = false) {
     me = next.user;
     updateWatchOnlyNote();
     const first = layout === null;
+    const isSameUser = !first && JSON.stringify(layout.user) === JSON.stringify(next.user);
     const key = layoutKeyOf(next);
     const motionKey = motionKeyOf(next);
     const changed = key !== layoutKey;
@@ -6872,12 +7199,18 @@ async function loadLayout(force = false) {
       lastMotionKey = motionKey;
       return;
     }
+    if (name === "dashboard" && dashboardRefresh && isSameUser && !force) {
+      layoutKey = key;
+      lastMotionKey = motionKey;
+      if (changed || motionChanged) dashboardRefresh().catch(() => {});
+      return;
+    }
     // A page is never rebuilt under a field in use, and Settings pauses while unsaved, a dialog or a row menu is open.
     if (!force && !first && (typing || settingsBlocked)) return;
     layoutKey = key;
     lastMotionKey = motionKey;
     // A new detection reloads the open event list; other changes rebuild the page
-    if (force || first || changed || (motionChanged && name !== "cameras" && name !== "dashboard")) renderPage(!first);
+    if (force || first || changed || (motionChanged && name !== "cameras")) renderPage(!first);
     else if (motionChanged && eventsRefresh) eventsRefresh();
   } catch (error) {
     if (error.status === 401) {

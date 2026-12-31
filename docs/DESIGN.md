@@ -1,0 +1,48 @@
+# The look of OnlyGuarder
+
+Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes and the Dashboard. The other pages have the colours, but still their old layout. The Guard, the Viewer app and the two small pages come later. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
+
+## Colours
+
+A colour has a meaning, so it is never decoration. The names stand at the top of `viewer/index.html`, and no part of the page writes a colour directly, except on pictures and video, which are black in both themes.
+
+| Name | Dark | Light | Used for |
+| --- | --- | --- | --- |
+| `--bg` | `#0f1110` | `#ecefec` | The page |
+| `--surface` | `#171a19` | `#fbfcfb` | Cards, bars and menus |
+| `--secondary` | `#232826` | `#e6eae6` | Quiet buttons, and what the mouse is over |
+| `--field` | `#0f1110` | `#f3f5f3` | Fields |
+| `--line` | `#353b38` | `#c2cac5` | The line around a thing |
+| `--soft` | `#272c2a` | `#dde2de` | The lines inside it |
+| `--text` | `#f3f5f2` | `#161a18` | Text |
+| `--muted` | `#a5ada8` | `#545d58` | Text beside it that matters less |
+| `--accent`, `--on-accent` | `#f3f5f2`, `#0f1110` | `#161a18`, `#fbfcfb` | What is chosen, and the main button |
+| `--live` | `#62d394` | `#15794a` | Runs, is done |
+| `--motion`, `--motion-text` | `#ffb02e` | `#e07b00`, `#9a4d00` | Motion, and what waits |
+| `--recorded` | `#4a534f` | `#a9b6af` | Footage in a timeline |
+| `--alert`, `--danger` | `#ff8276`, `#a32d26` | `#b3261e` | An error, and buttons that delete |
+
+Every text has a contrast of at least 4.5 to 1. A test measures this in both themes.
+
+## Themes
+
+*System*, *Light* and *Dark* are chosen in the settings and kept on the device, under `theme` in the storage of the browser. A short script in the head of the page sets the class `light` before anything is drawn.
+
+## Sizes
+
+| Part | Size |
+| --- | --- |
+| Rail, from 900 pixels | 88 wide |
+| Bar on top | 64 high, and 60 on a phone |
+| Menu on a phone | Floats 14 above the edge, 58 high |
+| Corners | 12 for cards, 9 for controls, and round for the menu |
+| Controls in the bar | `--control`, 40 high, and higher with large text |
+| Space between cards | 12 |
+
+## Rules
+
+A label stands on one line and never leaves its box. A name that is too long is cut, with the full name under the mouse, and a state such as *offline* is never cut. The title of the Dashboard is the state of the home. It says *All quiet* only when every camera is online and records.
+
+Pictures are cut to fill their place, but never by more than a third. Otherwise they are shown whole.
+
+A page changes only what is different. It is not built anew while somebody looks at it.

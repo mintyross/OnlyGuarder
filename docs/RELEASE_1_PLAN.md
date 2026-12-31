@@ -1,6 +1,6 @@
 # Plan for the first serious release: OnlyGuarder 1.0
 
-Status: draft, written on 2026-12-31 against commit `4bf7ad2`. The owner decided that this comes before the AI, and gave the order of the steps on the same day. The details, the goals and the answers in section 10 are proposals. **Nothing is built or changed yet.**
+Status: draft, written on 2026-12-31 against commit `4bf7ad2`. The owner decided that this comes before the AI, and gave the order of the steps on the same day. The details, the goals and the answers in section 10 are proposals. The preparation in section 2 is done, and of step 1 the frame, both themes, the phone menu and the Dashboard are built.
 
 ## The plan in short
 
@@ -11,7 +11,7 @@ The work has five steps in the owner's order. A short preparation comes before t
 | Step | What you have afterwards |
 | --- | --- |
 | Before, **done on 2026-12-31** | No picture of your home in the README, a private way to report security problems, and tests that notice when the new look breaks something |
-| 1 | **One look** in the viewer, both apps and the two small pages |
+| 1 | **A new design**, the same in the viewer, both apps and the two small pages |
 | 2 | **A tidy project**, without leftovers in files, releases and tags |
 | 3 | **Bugs hunted on purpose**, under abuse, and a proof that the tidy-up removed nothing important |
 | 4 | **Documents for visitors**: a README like a scout book, which points to results and plans that are written well |
@@ -44,7 +44,7 @@ The tests of the viewer do not belong in `server/tests`. The Update button runs 
 
 **The old pictures stay in the history.** Removing them there means rewriting all commits and tags, which cannot be undone, and copies may exist anyway. See the first decision in section 10.
 
-## 3. Step 1: one look
+## 3. Step 1: a new design, the same everywhere
 
 **Today there are three families of colours.** The viewer and the Viewer app are cool blue. The Guard is green with purple buttons, and steps 2 and 3 of its pairing still have an older blue look. The admin page is plain grey.
 
@@ -60,13 +60,29 @@ The tests of the viewer do not belong in `server/tests`. The Update button runs 
 | In *Server*, the harmless line *No update has run yet.* is red like an error | Red is only for errors |
 | Different words for one thing, such as *Guard*, *camera* and *phone* | One list of words, used everywhere |
 
+**The direction, still a draft:** a dark *control room* with the calm of a home app. Live video comes first, one timeline shows all cameras, and a short headline says the state. Colour has a meaning: green is live, orange is motion or something that waits, red is recording or an error, and the strongest contrast is what is chosen.
+
+**Border lines give the structure.** Cards, rows, buttons and the hours of the timeline have thin lines, in two strengths: one around a thing, a softer one inside it. Shadows are only under menus.
+
+**No function is lost.** The third draft of 2026-12-31 was compared with a list of 155 entries, 136 of them from the viewer and 19 from the Guard. The first list had missed the *general view* of a room and *Extend* for the session, so the list is checked against the code of the page again when it becomes a test. *Setup*, *Alerts* with the offline alarm, *People* and *Remote access* with the free allowance get places of their own in the settings.
+
+**One grid for everything.** A row has a mark, a name and one thing at its end, and all rows of a card start and end on the same two lines. Fields and buttons in a card have one width and one height. A text never breaks into two lines and never leaves its box. A name that is too long is shortened, with the full name under the mouse. A test measures this on every page, from 320 to 1600 pixels, with long names and with large text.
+
+**Features may change to fit.** A row with an arrow opens a window, which replaces the menus with three dots. On a phone the window comes from below. The zoom of the timeline and the preview rate have fixed steps, the dates of the events are one choice, and one bar at the bottom saves all changes of a settings page.
+
+**The menu of the phone** floats above the page. The chosen page shows its name, the others only their icon. The Guard has the same menu.
+
+**Text only where it is needed**, as the owner decided on 2026-12-31. A title names the thing and is not explained below. A picture, a number or a known icon replaces words where it says the same. Every icon still has a name for screen readers and a hint under the mouse. An explanation appears in the moment it matters: before something is deleted, before a protection is weakened, when something failed, and in the setup. On 2026-12-31 the Dashboard had 157 words, the page of a camera 141, and *Storage and alerts* 165.
+
+**Themes:** *System*, *Light* and *Dark*, chosen in the settings and kept on each device. The Guard has the same three.
+
 **The named values are written down once**, in a short `docs/DESIGN.md`. A test compares the viewer, both apps and the small pages with it, as the project already does for its messages.
 
 **Buttons, lists, charts, forms and messages each get one form**, with the same states: normal, touched, chosen, switched off and dangerous. Today the pages build them in several ways.
 
 **Rules for every screen:** it works at the widths of a phone, a tablet and a laptop, with the keyboard alone, with large text, and with enough contrast. Every screen also has a proper empty state, loading state and error state.
 
-**This is no redesign.** Pages, functions and the way through them stay. You see pictures of the main screens before and after, and approve them before the look goes further than the first page.
+**This is a redesign**, as the owner decided on 2026-12-31. The arrangement of the pages may change, not only their sizes and colours. No function is lost: whatever moves keeps a place, and the tests of the viewer check it. First the owner chooses a direction from drafts, then one page is built, and the design goes further only once that page is approved.
 
 **The pairing page at Cloudflare changes once.** Every change of its files changes the checksum of the introducer, and each home must then approve an update at Cloudflare. So this page is done in one go.
 

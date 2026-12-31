@@ -1,0 +1,195 @@
+"""The themes, and the frame and the Dashboard on every size: nothing overflows, breaks into two lines or overlaps."""
+import pytest
+from playwright.sync_api import expect
+
+from conftest import PHONE
+from home import ADMIN, ADMIN_PASSWORD, VIEWER, VIEWER_PASSWORD
+from test_pages import SECTIONS
+
+# As long as the server allows
+LONG = "The camera behind the old cellar staircase"[:40]
+LIGHT, DARK = "rgb(236, 239, 236)", "rgb(15, 17, 16)"
+SIZES = [(320, 640), (360, 740), (390, 844), (640, 360), (768, 1024), (899, 700), (900, 700), (1024, 768), (1280, 860), (1920, 1080)]
+
+# Names every fault of the frame and the Dashboard. A short name may be cut only on the smallest phones
+FAULTS = r"""(long) => {
+  const faults = new Set();
+  const box = (each) => each.getBoundingClientRect();
+  const name = (each) => (each.className || each.id || each.tagName) + ": " + each.textContent.trim().slice(0, 24);
+  const seen = (each) => box(each).width > 0 && box(each).height > 0 && !each.closest("[aria-hidden=true]");
+  if (document.documentElement.scrollWidth > innerWidth) faults.add("the page is wider than the screen");
+  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *")].filter(seen);
+  for (const each of all) {
+    const text = [...each.childNodes].find((node) => node.nodeType === 3 && node.data.trim());
+    if (!text || each.closest("svg, .watch-only")) continue;
+    if (getComputedStyle(each).clipPath !== "none") continue;
+    const shortens = getComputedStyle(each).textOverflow === "ellipsis";
+    if (each.clientWidth && each.scrollWidth > each.clientWidth + 1 && !(shortens && (long || innerWidth < 390))) faults.add("no room for " + name(each));
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    if (new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size > 1) faults.add("two lines in " + name(each));
+  }
+  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower")) {
+    const parts = [...row.children].filter(seen);
+    parts.forEach((one, at) => parts.slice(at + 1).forEach((two) => {
+      const [a, b] = [box(one), box(two)];
+      const across = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      if (across > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) faults.add(name(one) + " covers " + name(two));
+    }));
+    for (const part of parts) {
+      if (box(part).right > box(row).right + 1 || box(part).left < box(row).left - 1) faults.add(name(part) + " leaves its box");
+    }
+  }
+  const edges = (parts, side) => new Set([...parts].filter(seen).map((part) => Math.round(box(part)[side])));
+  if (edges(document.querySelectorAll(".dash > *"), "left").size > 1) faults.add("the left edges differ");
+  if (edges(document.querySelectorAll(".dash > *, .topbar-tools"), "right").size > 1) faults.add("the right edges differ");
+  if (edges(document.querySelectorAll(".bell, .mode-switch .segmented"), "height").size > 1) faults.add("the controls of the bar differ in height");
+  for (const each of document.querySelectorAll(".topbar :is(a, button), .nav :is(a, button), .dash :is(a, button)")) {
+    if (seen(each) && !each.closest(".watch-only") && Math.min(box(each).width, box(each).height) < 18) faults.add("too small: " + name(each));
+  }
+  return [...faults];
+}"""
+
+
+# Names every text that is too close to the colour behind it, by the rule of the WCAG for normal text
+FAINT = r"""() => {
+  const parse = (color) => color.match(/[\d.]+/g).map(Number);
+  const light = ([red, green, blue]) => {
+    const [r, g, b] = [red, green, blue].map((each) => each / 255).map((each) => each <= 0.04045 ? each / 12.92 : ((each + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const behind = (each) => {
+    for (let at = each; at; at = at.parentElement) {
+      const color = parse(getComputedStyle(at).backgroundColor);
+      if (color.length === 3 || color[3] > 0.6) return color;
+    }
+    return [255, 255, 255];
+  };
+  const faults = new Set();
+  for (const each of document.querySelectorAll("body *")) {
+    const text = [...each.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
+    const box = each.getBoundingClientRect();
+    if (!text || !box.width || !box.height || each.closest("script, style, option, svg, .tile-text, :disabled")) continue;
+    const [a, b] = [light(parse(getComputedStyle(each).color)), light(behind(each))];
+    const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    if (contrast < 4.5) faults.add(`${contrast.toFixed(1)} ${each.className || each.tagName}: ${each.textContent.trim().slice(0, 30)}`);
+  }
+  return [...faults];
+}"""
+PAGES = ["dashboard", "cameras", "camera/cam-kitchen", "events", *(f"settings/{name}" for name in SECTIONS)]
+
+
+def faults_on_every_size(page, is_long):
+    found = {}
+    for width, height in SIZES:
+        page.set_viewport_size({"width": width, "height": height})
+        for fault in page.evaluate(FAULTS, is_long):
+            found.setdefault(fault, []).append(width)
+    return found
+
+
+@pytest.mark.parametrize("content", ["short", "long", "large"])
+def test_the_dashboard_fits_every_size(admin, content):
+    names = {"cam-kitchen": "Kitchen", "cam-hallway": "Front door", "cam-garage": "Garage"}
+    for guard, name in names.items():
+        label = LONG[:39] + name[0] if content == "long" else name
+        admin.home.ask("PUT", f"/admin/guards/{guard}/setup", json={"label": label, "room_id": None, "general_view": False})
+    admin.home.ask("PUT", "/admin/settings", json={"quota_bytes": 1_000_000_000_000})
+    page = admin.open("#/dashboard")
+    expect(page.locator(".moment")).to_have_count(3)
+    expect(page.locator(".figure", has_text="Storage")).to_contain_text("%")
+    if content == "large":
+        page.add_style_tag(content="html { font-size: 125%; }")
+    assert faults_on_every_size(page, content != "short") == {}
+
+
+def test_the_state_stays_when_the_name_is_cut(admin):
+    label = LONG
+    admin.home.ask("PUT", "/admin/guards/cam-garage/setup", json={"label": label, "room_id": None, "general_view": False})
+    page = admin.open("#/dashboard")
+    page.set_viewport_size(PHONE)
+    title = page.locator("#topbar-title")
+    expect(title).to_have_attribute("title", f"{label} offline")
+    state, bar = title.locator("span").last.bounding_box(), title.bounding_box()
+    assert state["x"] + state["width"] <= bar["x"] + bar["width"] + 1
+
+
+def test_the_theme_is_chosen_and_kept(admin):
+    page = admin.open("#/settings/theme")
+    themes, body = page.locator(".theme-choice"), page.locator("body")
+    expect(themes.locator("[aria-pressed=true]")).to_have_text("System")
+    for name, color in (("Light", LIGHT), ("Dark", DARK), ("Light", LIGHT)):
+        themes.get_by_role("button", name=name).click()
+        expect(themes.locator("[aria-pressed=true]")).to_have_text(name)
+        expect(body).to_have_css("background-color", color)
+    page.reload()
+    expect(themes.locator("[aria-pressed=true]")).to_have_text("Light")
+    expect(body).to_have_css("background-color", LIGHT)
+
+
+def test_the_theme_follows_the_system_only_when_told(admin):
+    page = admin.open("#/settings/theme")
+    body = page.locator("body")
+    for scheme, color in (("dark", DARK), ("light", LIGHT)):
+        page.emulate_media(color_scheme=scheme)
+        expect(body).to_have_css("background-color", color)
+    page.get_by_role("button", name="Dark").click()
+    expect(body).to_have_css("background-color", DARK)
+    page.emulate_media(color_scheme="dark")
+    page.emulate_media(color_scheme="light")
+    expect(body).to_have_css("background-color", DARK)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_every_text_can_be_read(visit, home, scheme):
+    guest = visit(home, color_scheme=scheme)
+    page = guest.open()
+    expect(page.locator("form")).to_be_visible()
+    found = {"login": page.evaluate(FAINT)}
+    guest.log_in(ADMIN, ADMIN_PASSWORD).open("#/dashboard")
+    page.reload()
+    for address in PAGES:
+        page.goto(f"/#/{address}")
+        expect(page.locator("#view")).not_to_contain_text("Loading")
+        page.wait_for_load_state("networkidle")
+        found[address] = page.evaluate(FAINT)
+    assert {address: faults for address, faults in found.items() if faults} == {}
+
+
+def test_the_login_has_the_theme_too(visit, home):
+    page = visit(home, color_scheme="light").open()
+    expect(page.locator("form")).to_be_visible()
+    expect(page.locator("body")).to_have_css("background-color", LIGHT)
+
+
+def test_the_bar_of_the_phone_floats_and_names_the_open_page(phone):
+    page = phone.open("#/events")
+    bar = page.locator(".nav-bar").bounding_box()
+    assert bar["x"] >= 8 and bar["y"] + bar["height"] <= PHONE["height"] - 8
+    for name in ("Dashboard", "Cameras", "Events", "Settings"):
+        # Also a page without a visible name is found by it
+        page.locator("#nav").get_by_role("link", name=name).click()
+        expect(page.locator("#nav a.current .nav-name")).to_have_text(name)
+        wide = page.locator("#nav .nav-name").evaluate_all("(all) => all.filter((each) => each.offsetWidth > 1).map((each) => each.textContent)")
+        assert wide == [name]
+
+
+def test_the_end_of_every_page_is_above_the_bar(phone):
+    page = phone.open("#/dashboard")
+    for address, last in (("dashboard", ".dash-lower"), ("events", ".event-list"), ("settings", ".settings-section-list")):
+        page.goto(f"/#/{address}")
+        page.locator(last).wait_for()
+        page.wait_for_load_state("networkidle")
+        page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+        end = page.locator(last).bounding_box()
+        assert end["y"] + end["height"] <= page.locator(".nav-bar").bounding_box()["y"], address
+
+
+@pytest.mark.parametrize("name, password", [(ADMIN, ADMIN_PASSWORD), (VIEWER, VIEWER_PASSWORD)])
+def test_the_phone_logs_out_in_the_settings(visit, home, name, password):
+    page = visit(home, size=PHONE, app=True).log_in(name, password).open("#/dashboard")
+    expect(page.locator("#logout")).to_be_hidden()
+    page.locator("#nav").get_by_role("link", name="Settings").click()
+    page.get_by_role("button", name="Log out").click()
+    expect(page.locator("#nav")).to_be_hidden()
+    expect(page.locator("#topbar-title")).to_be_hidden()

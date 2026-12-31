@@ -1,3 +1,15 @@
+## 2026-12-31, the first part of the new look: frame, themes, phone menu and Dashboard (this commit, after e80277a)
+
+Before: CI passed for e80277a. The owner decided that step 1 of `docs/RELEASE_1_PLAN.md` is a redesign, accepted the third draft, and asked for these four parts in the real viewer first.
+Done: `viewer/index.html` has a rail on wide screens and a floating menu on phones, the themes *System*, *Light* and *Dark* under *Settings*, *Theme*, and a new Dashboard. Its title is the state of the home, and *All quiet* appears only when every camera is online and records. Below are four figures, the cameras, one timeline of today for all cameras, and the latest incidents. It changes only what is different and is not built anew. The colours and rules are in the new `docs/DESIGN.md`. The server did not change.
+Moved: the notifications are only behind the bell, *Log out* on a phone is at the end of the settings list, and the storage forecast is also in *Storage and alerts*.
+Verified on the Windows computer: 107 viewer tests pass, and the known fault in *Cameras and rooms* fails as marked. `test_dashboard.py` and `test_look.py` are new. The second measures ten sizes with long names and large text, and the contrast of every text in both themes. Seven faults put into copies of the page were all noticed. The layout tests also passed with Arial and Verdana, because other computers have wider letters.
+Not verified before the push: CI, a real phone and real cameras. In the Viewer app, *System* is probably always dark, and the bars of the app stay dark with *Light*, until the app itself changes.
+Pending, owner: *Update*, then a look at the Dashboard on the phone. The rest is as in the entry of 2026-12-31 below.
+Next step: the page of a camera in the new look, then Events, Cameras and the settings, which so far have only the new colours. The two entries of 2026-12-29 directly below stand there by mistake and belong to the tidy-up.
+
+---
+
 ## 2026-12-29, CI names its failed tests, and the timed tests of the introducer have more room (this commit, after 884104d)
 
 Before: CI failed for 884104d in the job `introducer`, in `npm test`. The jobs server, guard and viewer-app passed. Which test failed is not known, because the log needs a login. The code of the introducer was the same as in 1930706, where CI had passed, so a test that depends on the speed of the computer is the likely cause, but this is not proven.

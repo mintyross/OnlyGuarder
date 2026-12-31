@@ -38,7 +38,7 @@ def test_a_wrong_password_is_refused_and_the_right_one_opens(visit, home):
     fill_login(page, "not-the-password")
     expect(page.locator(".login .status.alert")).not_to_be_empty()
     fill_login(page, ADMIN_PASSWORD)
-    expect(page.locator("#topbar-title")).to_have_text("Dashboard")
+    expect(page.locator("#nav a.current .nav-name")).to_have_text("Dashboard")
     page.get_by_role("dialog").get_by_role("button", name="Not now").click()
     page.locator("#logout").click()
     expect(page.locator(".login")).to_contain_text("You have logged out.")
@@ -83,7 +83,7 @@ def test_an_admin_sets_up_the_second_factor_and_logs_in_with_it(visit, strict_ho
     expect(page.locator(".login .status.alert")).not_to_be_empty()
     page.get_by_label("Code").fill(code_now(secret, 1))
     page.get_by_role("button", name="Log in", exact=True).click()
-    expect(page.locator("#topbar-title")).to_have_text("Dashboard")
+    expect(page.locator("#nav a.current .nav-name")).to_have_text("Dashboard")
 
     page = visit(strict_home).open()
     fill_login(page, ADMIN_PASSWORD)
@@ -115,7 +115,7 @@ def test_a_session_that_ended_leads_to_the_login(admin):
 def test_a_session_is_extended_shortly_before_its_end(admin):
     page = admin.open("#/dashboard")
     prompt = page.locator("#session")
-    expect(page.locator(".motion-row")).to_have_count(3)
+    expect(page.locator(".moment")).to_have_count(3)
     expect(prompt).to_be_hidden()
     page.evaluate("sessionEndsAt = Date.now() + 5 * 60000; updateSessionText()")
     expect(prompt).to_be_visible()

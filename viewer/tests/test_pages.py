@@ -7,7 +7,7 @@ from playwright.sync_api import expect
 from conftest import PHONE
 
 SECTIONS = {
-    "guide": "Setup guide", "storage": "Storage and alerts", "cameras": "Cameras and rooms", "accounts": "Accounts and groups",
+    "theme": "Theme", "guide": "Setup guide", "storage": "Storage and alerts", "cameras": "Cameras and rooms", "accounts": "Accounts and groups",
     "security": "My security", "outside": "Outside connection", "cloud": "Cloud limits", "server": "Server",
 }
 
@@ -15,58 +15,12 @@ SECTIONS = {
 def test_the_navigation_opens_every_page(admin):
     page = admin.open()
     title = page.locator("#topbar-title")
-    expect(title).to_have_text("Dashboard")
-    for name in ("Cameras", "Events", "Settings", "Dashboard"):
+    # The Dashboard has the state of the home as its title
+    for name, text in (("Cameras", "Cameras"), ("Events", "Events"), ("Settings", "Settings"), ("Dashboard", "Garage camera offline")):
         page.locator("#nav").get_by_role("link", name=name).click()
-        expect(title).to_have_text(name)
-        expect(page.locator("#nav a.current")).to_have_text(name)
-
-
-def test_the_dashboard_counts_what_the_home_holds(admin):
-    page = admin.open("#/dashboard")
-    cards = page.locator(".dash-cards")
-    expect(cards.locator(".dash-card", has_text="Cameras online")).to_contain_text("2 of 3")
-    expect(cards.locator(".dash-card", has_text="Cameras online")).to_contain_text("1 camera offline")
-    expect(cards.locator(".dash-card", has_text="Incidents")).to_contain_text("Today: 3")
-    expect(cards.locator(".dash-card", has_text="Storage")).to_contain_text("No storage limit set")
-    expect(cards.locator(".motion-row")).to_have_count(3)
-    expect(page.locator(".dash-strips .day-strip")).to_have_count(3)
-    expect(page.locator(".dash-strips .has-motion").first).to_be_visible()
-    expect(page.locator(".dash-recent .event.tile")).to_have_count(3)
-    expect(page.locator("#dashboard-notifs .notif-row", has_text="Motion: Kitchen camera")).to_have_count(1)
-
-
-@pytest.mark.parametrize("card, address", [
-    ("Cameras online", "#/cameras?offline=1"), ("Incidents", "#/events?day=today"), ("Storage", "#/settings/storage"),
-])
-def test_a_card_of_the_dashboard_opens_its_page(admin, card, address):
-    page = admin.open("#/dashboard")
-    page.locator(".dash-cards .dash-card", has_text=card).click()
-    expect(page).to_have_url(f"{admin.home.url}/{address}")
-
-
-def test_the_last_motion_opens_its_moment(admin):
-    page = admin.open("#/dashboard")
-    page.locator(".motion-row", has_text="Kitchen camera").click()
-    expect(page).to_have_url(f"{admin.home.url}/#/camera/cam-kitchen?t={int(admin.home.weak_at)}")
-    expect(page.locator(".tl-playhead")).to_be_visible()
-
-
-def test_an_hour_of_the_strip_opens_the_camera(admin):
-    page = admin.open("#/dashboard")
-    page.locator(".dash-strips .has-motion").first.click()
-    expect(page.locator(".camera-page")).to_be_visible()
-
-
-def test_home_and_away_is_kept(admin):
-    page = admin.open("#/dashboard")
-    switch = page.locator(".mode-switch")
-    switch.get_by_role("button", name="Home").click()
-    expect(switch.locator(".on")).to_have_text("Home")
-    page.reload()
-    expect(switch.locator(".on")).to_have_text("Home")
-    switch.get_by_role("button", name="Away").click()
-    expect(switch.locator(".on")).to_have_text("Away")
+        expect(title).to_have_text(text)
+        expect(page.locator("#nav a.current .nav-name")).to_have_text(name)
+        expect(page.locator("#nav a[aria-current=page]")).to_have_count(1)
 
 
 def test_the_cameras_stand_in_their_rooms(admin):
@@ -103,8 +57,10 @@ def test_every_section_of_the_settings_opens(admin, section, title):
 
 def test_a_viewer_sees_only_the_rooms_of_the_group(viewer):
     page = viewer.open("#/dashboard")
-    expect(page.locator(".dash-card", has_text="Cameras online")).to_contain_text("1 of 1")
-    expect(page.locator(".dash-card", has_text="Storage")).to_have_count(0)
+    expect(page.locator(".figure", has_text="Cameras")).to_contain_text("1 / 1")
+    expect(page.locator(".figure", has_text="Storage")).to_have_count(0)
+    expect(page.locator(".wall-tile")).to_have_count(1)
+    expect(page.locator(".lane")).to_have_count(1)
     expect(page.locator(".mode-switch")).to_have_count(0)
     viewer.open("#/cameras")
     expect(page.locator(".camera-card")).to_have_count(1)
@@ -120,9 +76,9 @@ def test_a_viewer_cannot_change_a_camera(viewer):
     expect(page.get_by_label("Live preview frame rate")).to_be_disabled()
 
 
-def test_a_viewer_has_only_the_own_security_in_the_settings(viewer):
+def test_a_viewer_has_only_the_theme_and_the_own_security_in_the_settings(viewer):
     page = viewer.open("#/settings")
-    expect(page.locator(".settings-nav a")).to_have_text(["My security"])
+    expect(page.locator(".settings-nav a")).to_have_text(["Theme", "My security"])
     page.goto("/#/settings/accounts")
     expect(page.locator("#view")).to_contain_text("Only admin users can open this page.")
     page.get_by_role("link", name="Go to My security").click()
@@ -142,6 +98,7 @@ def test_the_settings_on_a_phone_are_a_list_with_a_way_back(phone):
     page = phone.open("#/settings")
     rows = page.locator(".settings-section-list a")
     expect(rows).to_have_count(len(SECTIONS))
+    expect(page.locator("#topbar-title")).to_have_text("Settings")
     rows.filter(has_text="Cameras and rooms").click()
     expect(page.locator("#topbar-title")).to_have_text("Cameras and rooms")
     expect(page.locator(".settings-card", has_text="Kitchen camera")).to_be_visible()
