@@ -23,26 +23,6 @@ def test_the_navigation_opens_every_page(admin):
         expect(page.locator("#nav a[aria-current=page]")).to_have_count(1)
 
 
-def test_the_cameras_stand_in_their_rooms(admin):
-    page = admin.open("#/cameras")
-    expect(page.locator(".section-head h2")).to_have_text(["Hallway", "Kitchen", "Not in a room"])
-    kitchen = page.locator(".camera-card", has_text="Kitchen camera")
-    expect(kitchen.locator(".badge")).to_have_text("Live")
-    page.wait_for_function("document.querySelector('.camera-card img')?.naturalWidth > 0")
-    garage = page.locator(".camera-card", has_text="Garage camera")
-    expect(garage.locator(".badge")).to_have_text("Offline")
-    expect(garage).to_contain_text("This camera is offline.")
-    kitchen.click()
-    expect(page).to_have_url(f"{admin.home.url}/#/camera/cam-kitchen")
-
-
-def test_the_events_of_a_room_open_from_its_heading(admin):
-    page = admin.open("#/cameras")
-    page.locator(".section-head", has_text="Kitchen").get_by_role("link", name="Room events").click()
-    expect(page.get_by_role("heading", name="Events in Kitchen")).to_be_visible()
-    expect(page.locator(".event-list .event")).to_have_count(2)
-
-
 @pytest.mark.parametrize("section, title", SECTIONS.items())
 def test_every_section_of_the_settings_opens(admin, section, title):
     page = admin.open("#/settings/storage")
@@ -63,7 +43,7 @@ def test_a_viewer_sees_only_the_rooms_of_the_group(viewer):
     expect(page.locator(".lane")).to_have_count(1)
     expect(page.locator(".mode-switch")).to_have_count(0)
     viewer.open("#/cameras")
-    expect(page.locator(".camera-card")).to_have_count(1)
+    expect(page.locator(".wall-tile")).to_have_count(1)
     expect(page.locator("#view")).not_to_contain_text("Front door")
     page.goto("/#/camera/cam-hallway")
     expect(page.locator("#view")).to_contain_text("This camera is not available to your account.")

@@ -1,12 +1,27 @@
 """The events, the player that pops up over the page, and the notifications."""
+import time
+
 from playwright.sync_api import expect
 
 from home import CLIP
 
 
+def events_of(page):
+    return page.locator(".list-page .moment")
+
+
+def choice(page, name):
+    return page.get_by_role("combobox", name=name)
+
+
+def shows_day(page, text):
+    return expect(page.locator(".day-name", has_text=text))
+
+
 def open_incident(visit):
     page = visit.open("#/events")
-    page.locator(".event", has_text="score 0.90").click()
+    # The newer of the two is weak
+    events_of(page).filter(has_text="Kitchen camera").nth(1).click()
     expect(page.locator(".modal")).to_be_visible()
     return page
 
@@ -17,48 +32,124 @@ def in_player(page, name):
 
 def test_the_filters_narrow_the_list_and_stay_in_the_address(admin):
     page = admin.open("#/events")
-    events = page.locator(".event-list .event")
+    events = events_of(page)
     expect(events).to_have_count(3)
-    page.get_by_role("combobox", name="Camera").select_option(label="Kitchen camera")
+    expect(page.locator(".box-head h2")).to_have_text("3 events")
+    choice(page, "Camera").select_option(label="Kitchen camera")
     expect(events).to_have_count(2)
-    page.get_by_label("Min score").fill("0.5")
-    page.get_by_label("Min score").press("Tab")
+    # The page is built again, and the keyboard stays where it was
+    expect(choice(page, "Camera")).to_be_focused()
+    choice(page, "Score").select_option(label="From 0.5")
     expect(events).to_have_count(1)
+    expect(page.locator(".box-head h2")).to_have_text("1 event")
     page.reload()
     expect(events).to_have_count(1)
-    expect(page.get_by_role("combobox", name="Camera")).to_have_value("cam-kitchen")
-    page.get_by_label("Room").select_option(label="Hallway")
-    expect(page.get_by_role("combobox", name="Camera")).to_have_value("")
+    expect(choice(page, "Camera")).to_have_value("cam-kitchen")
+    choice(page, "Room").select_option(label="Hallway")
+    expect(choice(page, "Camera")).to_have_value("")
     expect(events).to_have_count(1)
     expect(events).to_contain_text("Front door")
-    page.get_by_label("Min score").fill("1")
-    page.get_by_label("Min score").press("Tab")
-    expect(page.locator("#view")).to_contain_text("No incidents match this filter.")
+    choice(page, "Score").select_option(label="From 0.8")
+    expect(page.locator("#view")).to_contain_text("No events match this filter.")
 
 
-def test_a_day_without_incidents_is_empty(admin):
-    page = admin.open("#/events?from=2020-01-01&to=2020-01-02")
-    expect(page.locator("#view")).to_contain_text("No incidents match this filter.")
+def test_an_address_may_hold_any_score_and_any_days(admin):
+    page = admin.open("#/events?min_score=0.65&from=2020-01-01")
+    expect(events_of(page)).to_have_count(2)
+    expect(choice(page, "Score").locator("option:checked")).to_have_text("From 0.65")
+    expect(choice(page, "Days").locator("option:checked")).to_have_text("Other dates")
+    page.get_by_label("To day").fill("2020-01-02")
+    page.get_by_label("To day").press("Tab")
+    expect(page.locator("#view")).to_contain_text("No events match this filter.")
+    choice(page, "Days").select_option(label="All days")
+    expect(events_of(page)).to_have_count(2)
+    expect(page.get_by_label("To day")).to_have_count(0)
+
+
+def test_the_days_are_counted_from_today(admin):
+    home, day = admin.home, 24 * 3600
+    for days in (1, 3, 20, 40):
+        home.event("cam-garage", home.footage_from - days * day)
+    page = admin.open("#/events?day=today")
+    expect(page.locator(".box-head h2")).to_have_text("3 today")
+    # The day stands in the heading already
+    expect(page.locator(".day-name")).to_have_count(0)
+    for name, count in (("Yesterday", 1), ("7 days", 5), ("30 days", 6), ("All days", 7)):
+        choice(page, "Days").select_option(label=name)
+        expect(events_of(page)).to_have_count(count)
+    shows_day(page, "Today").to_have_count(1)
+    shows_day(page, "Yesterday").to_have_count(1)
+    expect(page.locator(".day-name")).to_have_count(5)
+    choice(page, "Days").select_option(label="7 days")
+    choice(page, "Days").select_option(label="Other dates")
+    # The days that were shown are where the choice begins
+    expect(events_of(page)).to_have_count(5)
+    expect(page.get_by_label("From day")).not_to_have_value("")
+
+
+def test_a_filter_for_a_camera_that_is_gone_says_so(admin):
+    page = admin.open("#/events?camera=cam-unknown")
+    expect(page.locator("#view")).to_contain_text("No camera matches this filter.")
+
+
+def test_earlier_events_are_loaded_and_stay(admin):
+    home = admin.home
+    for n in range(64):
+        home.event("cam-garage", home.footage_from - 60 * (n + 1), seconds=5)
+    page = admin.open("#/events")
+    events = events_of(page)
+    expect(events).to_have_count(60)
+    expect(page.locator(".box-head h2")).to_have_text("60+ events")
+    page.get_by_role("button", name="Show earlier events").click()
+    expect(events).to_have_count(67)
+    expect(page.locator(".box-head h2")).to_have_text("67 events")
+    expect(page.get_by_role("button", name="Show earlier events")).to_be_hidden()
+    home.event("cam-hallway", time.time() - 30)
+    expect(events).to_have_count(68)
+    expect(page.get_by_role("button", name="Show earlier events")).to_be_hidden()
+
+
+def test_news_change_only_what_is_different(admin):
+    page = admin.open("#/events")
+    expect(events_of(page)).to_have_count(3)
+    page.evaluate("document.querySelectorAll('.list-page .moment').forEach((row) => { row.dataset.same = 'yes'; })")
+    admin.home.event("cam-hallway", time.time() - 30)
+    expect(events_of(page)).to_have_count(4)
+    expect(page.locator(".list-page .moment[data-same=yes]")).to_have_count(3)
+    expect(events_of(page).first).not_to_have_attribute("data-same", "yes")
+
+
+def test_motions_that_follow_each_other_are_one_event(admin):
+    began = admin.home.footage_from - 600
+    admin.home.event("cam-garage", began, seconds=10)
+    admin.home.event("cam-garage", began + 11, seconds=10)
+    page = admin.open("#/events")
+    expect(events_of(page)).to_have_count(4)
+    expect(events_of(page).last).to_contain_text("2 motions")
 
 
 def test_the_grid_is_remembered(admin):
     page = admin.open("#/events")
     page.get_by_role("button", name="Grid").click()
-    expect(page.locator(".event-grid .tile")).to_have_count(3)
-    page.wait_for_function("[...document.querySelectorAll('.tile-pic')].every((picture) => picture.naturalWidth > 0)")
+    tiles = page.locator(".moments.tiles .moment")
+    expect(tiles).to_have_count(3)
+    page.wait_for_function("[...document.querySelectorAll('.moment-picture img')].filter((picture) => picture.naturalWidth > 0).length === 3")
     page.reload()
-    expect(page.locator(".event-grid .tile")).to_have_count(3)
-    page.get_by_role("button", name="Details").click()
-    expect(page.locator(".event-list .event")).to_have_count(3)
+    expect(tiles).to_have_count(3)
+    page.get_by_role("button", name="List").click()
+    expect(tiles).to_have_count(0)
+    expect(events_of(page)).to_have_count(3)
 
 
 def test_an_incident_plays_with_its_camera_and_time(admin):
     page = open_incident(admin)
-    expect(page.locator(".modal .caption")).to_contain_text("Motion from Kitchen camera at")
+    expect(page.locator(".modal .caption")).to_contain_text("Kitchen camera")
+    expect(page.locator(".caption-time")).to_have_text(events_of(page).nth(1).locator(".moment-when span").first.inner_text())
     page.wait_for_function("document.querySelector('.modal video').readyState >= 1")
     page.wait_for_function("document.querySelector('.modal track')?.track.cues?.length > 0")
     page.keyboard.press("Escape")
     expect(page.locator(".modal")).to_be_hidden()
+    expect(events_of(page).nth(1)).to_be_focused()
 
 
 def test_a_click_beside_the_player_closes_it(admin):
@@ -92,14 +183,20 @@ def test_footage_is_deleted_only_after_a_question(admin):
     assert len(admin.home.ask("GET", "/guards/cam-kitchen/segments")) == 3
     page.once("dialog", lambda dialog: dialog.accept())
     in_player(page, "Delete this footage").click()
-    expect(page.locator(".modal .caption")).to_have_text("The footage was deleted.")
+    expect(page.locator(".modal-note")).to_have_text("The footage was deleted.")
+    expect(page.locator(".modal-actions .btn")).to_have_count(0)
     assert len(admin.home.ask("GET", "/guards/cam-kitchen/segments")) == 2
 
 
 def test_an_incident_without_footage_says_so(admin):
     page = admin.open("#/events")
-    page.locator(".event", has_text="Front door").click()
-    expect(page.locator(".modal .caption")).to_contain_text("footage of this incident is still on its way from Front door")
+    events_of(page).filter(has_text="Front door").click()
+    expect(page.locator(".modal-note")).to_contain_text("The footage is still on its way.")
+    expect(page.locator(".modal video")).to_be_hidden()
+    page.keyboard.press("Escape")
+    events_of(page).filter(has_text="Kitchen camera").first.click()
+    expect(page.locator(".modal video")).to_be_visible()
+    expect(page.locator(".modal-note")).to_be_hidden()
 
 
 def test_the_whole_recording_replaces_a_clip_that_fails(admin):
@@ -107,15 +204,26 @@ def test_the_whole_recording_replaces_a_clip_that_fails(admin):
     admin.expected.add((503, clip))
     page = admin.open("#/events")
     page.route(f"**{clip}*", lambda route: route.fulfill(status=503, body="{}"))
-    page.locator(".event", has_text="score 0.90").click()
-    expect(page.locator(".modal .caption")).to_contain_text("the whole recording is shown")
+    events_of(page).filter(has_text="Kitchen camera").nth(1).click()
+    expect(page.locator(".modal-note")).to_contain_text("the whole recording is shown")
     # Two seconds before the motion begins
     page.wait_for_function("Math.abs(document.querySelector('.modal video').currentTime - 8) < 1.5")
 
 
+def test_a_recording_that_fails_too_says_so(admin):
+    clip = f"/guards/cam-kitchen/events/{admin.home.incident}/video"
+    recording = f"/guards/cam-kitchen/segments/{admin.home.segments[1]}/video"
+    admin.expected |= {(503, clip), (503, recording)}
+    page = admin.open("#/events")
+    for address in (clip, recording):
+        page.route(f"**{address}*", lambda route: route.fulfill(status=503, body="{}"))
+    events_of(page).filter(has_text="Kitchen camera").nth(1).click()
+    expect(page.locator(".modal-note")).to_have_text("The recording could not be played.")
+
+
 def test_a_viewer_can_watch_but_neither_keep_nor_delete(viewer):
     page = open_incident(viewer)
-    expect(page.locator(".modal button")).to_have_text(["Close", "Open in timeline", "Download"])
+    expect(page.locator(".modal button")).to_have_text(["", "Timeline", "Download"])
 
 
 def test_the_bell_counts_and_opens_the_incident(admin):
@@ -124,7 +232,7 @@ def test_the_bell_counts_and_opens_the_incident(admin):
     page.get_by_role("button", name="Notifications").click()
     expect(page.locator("#bell-count")).to_be_hidden()
     page.locator("#notif-panel .notif-row", has_text="Motion: Kitchen camera").click()
-    expect(page.locator(".modal .caption")).to_contain_text("Motion: Kitchen camera")
+    expect(page.locator(".modal .caption")).to_contain_text("Kitchen camera")
     expect(page.locator("#notif-panel")).to_be_hidden()
 
 

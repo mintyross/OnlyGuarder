@@ -127,17 +127,7 @@ window.addEventListener("storage", showTheme);
 
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 18px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
-  .card-body { padding: 10px 12px 12px; font-size: .86rem; color: var(--muted); display: grid; gap: 2px; }
-  .card-body strong { color: var(--text); font-size: .95rem; font-weight: 600; }
-  .card-body .warn { color: var(--alert); }
 
-  .preview { position: relative; aspect-ratio: 4 / 3; background: #000; overflow: hidden; }
-  .preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
-  .preview .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; text-align: center; color: #a5ada8; font-size: .88rem; }
-  .badge { position: absolute; top: 8px; right: 8px; padding: 2px 9px; border-radius: 12px; background: rgba(0, 0, 0, .7); color: #fff; font-size: .75rem; pointer-events: none; }
-  .badge::before { content: "● "; color: #a5ada8; }
-  .badge.live::before { color: #62d394; }
 
   /* Unified button system */
   button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; border-radius: 7px; font: inherit; font-size: .92rem; font-weight: 500; cursor: pointer; border: 1px solid transparent; transition: background-color 0.2s, border-color 0.2s; }
@@ -159,7 +149,6 @@ window.addEventListener("storage", showTheme);
   label { display: block; font-size: .85rem; color: var(--muted); }
   .field { display: grid; gap: 4px; margin-bottom: 8px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 14px; }
   .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .segmented button { background: var(--field); border: 0; border-radius: 0; color: var(--muted); padding: 7px 12px; }
   .segmented button.on { background: var(--accent); color: var(--on-accent); }
@@ -190,26 +179,20 @@ window.addEventListener("storage", showTheme);
   .tl-tip .tl-tip-body { padding: 6px 8px; font-size: .78rem; color: var(--text); display: grid; gap: 2px; }
   .tl-tip .tl-tip-meta { color: var(--muted); font-size: .74rem; }
   /* The footage player pops up over the page when an event or clip is chosen */
-  .modal-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .75); display: flex; align-items: center; justify-content: center; padding: 16px; }
-  .modal { width: min(100%, 760px); max-height: 92vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; display: grid; gap: 8px; }
-  .modal-head { display: flex; align-items: center; gap: 10px; }
-  .modal-head .caption { flex: 1; font-size: .9rem; color: var(--muted); }
-  .modal video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .7); display: grid; place-items: center; padding: 16px; }
+  .modal { width: min(100%, 960px); max-height: 100%; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); outline: none; }
+  .modal .caption { display: flex; gap: 8px; min-width: 0; }
+  .caption-time { color: var(--motion-text); white-space: nowrap; }
+  .modal video { display: block; width: 100%; height: min(620px, calc(100vh - 220px)); background: #000; }
+  .modal-note { margin: 0; padding: 14px 16px 0; }
+  .modal-note:empty, .modal-actions:empty { display: none; }
+  .modal-note.alert { color: var(--alert); }
+  .modal-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; padding: 12px 16px; }
+  .modal-note:not(:empty):has(+ .modal-actions:empty) { padding-bottom: 16px; }
+  .modal-actions .btn { padding: 0 8px; }
+  .btn.outlined.delete { color: var(--alert); }
 
-  .event-list { display: grid; gap: 6px; }
-  .event { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; cursor: pointer; text-align: left; color: var(--text); font: inherit; width: 100%; }
-  .event:hover { border-color: var(--accent); }
-  .event .when { font-weight: 600; }
-  .event .meta { color: var(--muted); font-size: .86rem; }
-  .event-thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 5px; background: #000; flex: 0 0 auto; }
-  .event-details { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; flex: 1; min-width: 0; }
-  /* Motion tiles are squares of equal size; the picture of the event, when there is one, sits behind the text */
-  .event-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 10px; }
-  .event.tile { position: relative; aspect-ratio: 1 / 1; padding: 0; overflow: hidden; display: block; background: linear-gradient(160deg, #222a35, #11161d); }
-  .event.tile .tile-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-  .tile-text { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; padding: 26px 10px 9px; background: linear-gradient(transparent, rgba(0, 0, 0, .86)); display: grid; gap: 2px; }
-  .tile-text .when { display: block; font-weight: 600; color: #fff; font-size: .9rem; }
-  .tile-text .meta { display: block; color: #d5dad7; font-size: .8rem; }
+
 
   table { width: 100%; border-collapse: collapse; font-size: .9rem; }
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -246,11 +229,9 @@ window.addEventListener("storage", showTheme);
     .settings-dialog:has(.recovery-codes) .settings-dialog-actions { display: none; }
   }
   h3 { font-size: .98rem; margin-bottom: 6px; }
-  .section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 22px 0 10px; }
-  .section-head h2 { margin: 0; }
-  .section-head a { font-size: .86rem; color: var(--muted); }
-  .camera-card { text-decoration: none; }
-  .camera-card:hover, .camera-card:focus-visible { border-color: var(--accent); }
+
+
+
   /* The page of a camera: the picture with its controls, the day, and a column with motion, footage and the camera itself */
   .camera-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .camera-page .watch-only { margin: 0; }
@@ -259,7 +240,7 @@ window.addEventListener("storage", showTheme);
   .icon-more { stroke-width: 3; }
   .icon text { font: 700 7.5px sans-serif; fill: currentColor; stroke: none; text-anchor: middle; }
   .btn.square { flex: none; width: var(--control); height: var(--control); padding: 0; border-radius: 9px; }
-  .btn.outlined { height: var(--control); background: var(--surface); border-color: var(--line); border-radius: 9px; color: var(--text); font-weight: 600; white-space: nowrap; }
+  .btn.outlined { height: var(--control); background: var(--surface); border-color: var(--line); border-radius: 9px; color: var(--text); font-weight: 600; white-space: nowrap; text-decoration: none; }
   .btn.tall { height: var(--control); border-radius: 9px; }
   .btn.plain { background: none; border-color: transparent; color: var(--text); }
   .btn:is(.outlined, .plain):not(:disabled):hover { background: var(--secondary); }
@@ -301,12 +282,13 @@ window.addEventListener("storage", showTheme);
   .cam-side { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   .cam-side .tabs { height: max(48px, 3rem); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
   .cam-side .tabs button.on { background: none; color: var(--text); box-shadow: inset 0 -3px var(--text); }
-  .cam-side .box-head .choice { width: 130px; }
+  :is(.cam-side, .list-page) .box-head .choice { width: 130px; }
   .cam-body { min-height: 0; overflow: auto; }
   .cam-body p.muted { margin: 0; padding: 16px; }
   .moment-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-top: 1px solid var(--soft); }
   .moment-row:first-child { border-top: 0; }
   .moment-row .moment { padding-right: 4px; }
+  .moment-row .moment:only-child { padding-right: 16px; }
   .moment-row .square { margin-right: 6px; color: var(--muted); }
   .moment-row .moment.text { grid-template-columns: minmax(0, 1fr) auto; }
   .more-row { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; padding: 0 16px; border: 0; border-top: 1px solid var(--soft); border-radius: 0; background: none; color: var(--text); font-size: .92rem; font-weight: 600; text-decoration: none; }
@@ -379,12 +361,14 @@ window.addEventListener("storage", showTheme);
   .wall { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .wall-tile { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
   .wall-tile:hover { border-color: var(--muted); }
-  .wall-tile:is(:only-child, :first-child:nth-last-child(odd)), .wall[data-count="2"] .wall-tile { grid-column: 1 / -1; }
+  .wall .wall-tile:is(:only-child, :first-child:nth-last-child(odd)), .wall[data-count="2"] .wall-tile { grid-column: 1 / -1; }
   .wall-picture { position: relative; aspect-ratio: 4 / 3; background: #000; overflow: hidden; }
   .wall-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .wall-picture img.whole { object-fit: contain; background: var(--surface); }
   .wall-picture p { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #a5ada8; }
-  .wall-tile.gone img { filter: grayscale(1) brightness(.42); }
+  .wall-tile.gone img:not([data-guard]) { filter: grayscale(1) brightness(.42); }
+  /* Opposite the time, which is stamped on the picture itself */
+  .wall-note { position: absolute; right: 8px; bottom: 8px; max-width: 66%; padding: 3px 9px; border-radius: 6px; background: rgba(0, 0, 0, .7); color: #fff; font-size: .8125rem; }
   .wall-foot { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: max(42px, 2.8em); padding: 0 12px; border-top: 1px solid var(--line); }
   .state-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
   .state-dot.gone { background: none; border: 2px solid var(--muted); }
@@ -392,11 +376,36 @@ window.addEventListener("storage", showTheme);
   .wall-link { font-weight: 600; text-decoration: none; }
   /* The whole tile opens the camera, and only the time on it has an address of its own */
   .wall-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
-  .dash .wall-link:focus-visible { outline: none; }
+  .wall-link:focus-visible { outline: none; }
   .wall-link:focus-visible::after { outline: 2px solid var(--text); outline-offset: -3px; }
   .wall-state { font-size: .875rem; font-weight: 600; color: var(--muted); }
   a.wall-state { position: relative; z-index: 1; display: grid; align-items: center; height: 100%; margin-right: -12px; padding: 0 12px 0 4px; color: var(--motion-text); text-decoration: none; }
   a.wall-state:hover { text-decoration: underline; }
+
+  /* Cameras and Events: filters, and below them what they leave */
+  .list-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .list-page > .muted { margin: 0; }
+  .list-page :is(a, button, select, input):focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
+  .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .filters.two { grid-template-columns: minmax(0, 1fr) auto; }
+  .filter { position: relative; display: flex; align-items: center; height: var(--control); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; color: var(--text); font-size: .92rem; }
+  .filter:hover { background: var(--secondary); }
+  .filter .icon { position: absolute; left: 13px; color: var(--muted); pointer-events: none; }
+  .filter .icon-down { left: auto; right: 11px; }
+  .filter select { width: 100%; height: 100%; padding: 0 36px 0 42px; border: 0; background: none; appearance: none; font-size: inherit; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; cursor: pointer; }
+  .filter option { background: var(--surface); }
+  .filter.date { gap: 4px; padding-left: 13px; }
+  .filter.date span { color: var(--muted); }
+  .filter.date input { flex: 1; min-width: 0; height: 100%; padding: 0 10px; border: 0; background: none; font-size: inherit; font-weight: 600; }
+  .camera-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 12px; }
+  .event-days > .muted { margin: 0; padding: 16px; }
+  .day-name { margin: 0; padding: 9px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--soft); font-size: .8125rem; font-weight: 600; color: var(--muted); }
+  .day-name:first-child { border-top: 0; }
+  .moments.tiles.wide { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; padding: 16px; }
+  .moments.tiles.wide .moment { grid-template-columns: minmax(0, 1fr) auto; }
+  .moments.tiles.wide .moment-picture { grid-column: 1 / -1; }
+  .moments.tiles.wide .moment-what { display: grid; padding: 8px 4px 9px 11px; }
+  .moments.tiles.wide .moment-when { display: grid; padding: 8px 11px 9px 4px; }
 
   .dash-lower { display: grid; gap: 12px; }
   .dash-lower .box { display: flex; flex-direction: column; }
@@ -416,7 +425,7 @@ window.addEventListener("storage", showTheme);
 
   .moment { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 61px; padding: 0 16px; border: 0; border-top: 1px solid var(--soft); border-radius: 0; background: none; color: var(--text); text-align: left; }
   .moment:first-child { border-top: 0; }
-  @media (max-width: 899px) { .moment:nth-child(n + 4) { display: none; } }
+  @media (max-width: 899px) { .dash .moment:nth-child(n + 4) { display: none; } }
   .moment:hover { background: var(--secondary); }
   .moment-picture { height: 44px; border: 1px solid var(--line); border-radius: 6px; background: #000; overflow: hidden; }
   .moment-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -685,9 +694,7 @@ window.addEventListener("storage", showTheme);
 
     h2 { font-size: 1.2rem; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
-    .event-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
-    .modal { width: min(100%, 1100px); padding: 16px; }
-    .modal video { max-height: 74vh; }
+
     .live-frame { max-width: 960px; }
     .figures { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-columns: none; }
     .figure, .figure:last-child:nth-child(odd) { grid-column: auto; padding: 12px 16px; }
@@ -699,6 +706,8 @@ window.addEventListener("storage", showTheme);
     .wall[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     /* One or two pictures leave room for the rest of the page */
     .wall:is([data-count="1"], [data-count="2"]) .wall-picture { max-height: max(300px, calc(100vh - 470px)); width: 100%; }
+    .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .filters.two { grid-template-columns: 270px auto; justify-content: start; }
     .dash-lower { grid-template-columns: minmax(0, 1fr) 320px; }
     .lanes { --names: 120px; padding: 12px 16px 14px; }
     .lane-day { min-height: 44px; }
@@ -708,8 +717,19 @@ window.addEventListener("storage", showTheme);
     .dash-lower { grid-template-columns: minmax(0, 1fr) 380px; }
     .wall:not([data-count="1"], [data-count="2"], [data-count="3"], [data-count="5"], [data-count="6"]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
+  @media (min-width: 900px) and (max-width: 1279px) { .filter.date { grid-column: span 2; } }
   @media (max-width: 1023px) { .stage-time { display: none; } }
   @media (max-width: 899px) {
+    .moments.tiles.wide { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
+    /* The player comes from below, where the thumb is */
+    .modal-backdrop { place-items: end center; padding: 0; }
+    .modal { border-width: 1px 0 0; border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+    .modal video { height: min(56vh, 100vw); }
+    .filter .icon { left: 11px; }
+    .filter .icon-down { left: auto; right: 7px; }
+    .filter select { padding: 0 26px 0 36px; }
+    .filter.date { padding-left: 11px; }
+    .filter.date input { padding: 0 7px; }
     /* The picture and the day come before the lists */
     .cam-side { order: 1; }
     /* On a phone held sideways, the controls stay in view below the picture */
@@ -730,6 +750,14 @@ window.addEventListener("storage", showTheme);
     .tl-note span { white-space: nowrap; }
     .tl-bar .tall { flex: 1; }
     .timeline-wrap { margin: 12px 14px 10px; }
+  }
+  @media (max-width: 519px) {
+    /* Two tiles beside each other leave little room for the names */
+    .moments.tiles.wide .moment { font-size: .875rem; }
+    .moments.tiles.wide .moment-what { padding: 8px 2px 9px 9px; }
+    .moments.tiles.wide .moment-when { padding: 8px 9px 9px 2px; }
+    .modal-actions { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .filter.date { grid-column: 1 / -1; }
   }
   @media (max-width: 359px) {
     .mode-switch .choice button { padding: 0 9px; }
@@ -818,7 +846,7 @@ let cameraTab = "motion";    // what was last open beside the picture of a camer
 let updateTimer = null;      // polls a running server update while its page is open
 let dashboardTimer = null;   // polls the figures and notifications while the dashboard is open
 let dashboardRefresh = null; // set while the dashboard is the open page
-let eventsRefresh = null;    // set while the events view is open
+let pageRefresh = null;      // set while Cameras or Events is open, and called after every look at the layout
 let notificationsData = { items: [], unread: 0 };
 let renderToken = 0;
 let eventMode = localStorage.getItem("eventMode") || "details";
@@ -859,6 +887,14 @@ const ICONS = {
   left: "M14 6l-6 6 6 6",
   right: "M10 6l6 6-6 6",
   more: "M5 12h.01M12 12h.01M19 12h.01",
+  down: "M7 10l5 5 5-5",
+  home: "M4 11l8-7 8 7v9h-6v-6h-4v6H4z",
+  camera: "M3.5 7h11v10h-11zM14.5 10.5l6-3v9l-6-3",
+  clock: "M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0M12 7v5l3.5 2",
+  bars: "M6 19v-5M12 19V9M18 19V5",
+  download: "M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14",
+  keep: "M7 4.5h10v15l-5-4-5 4z",
+  trash: "M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7",
 };
 
 function icon(name) {
@@ -1025,10 +1061,6 @@ function roomNameOf(cam) {
   return room ? room.name : "No room";
 }
 
-function sensitivityOf(cam) {
-  return SENSITIVITY_LABELS[cam.motion_sensitivity] || "Medium";
-}
-
 function timeText(seconds) {
   return new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" });
 }
@@ -1090,9 +1122,8 @@ async function openNotification(item) {
     location.hash = `#/camera/${encodeURIComponent(item.guard_id)}`;
     return;
   }
-  const cam = camera(item.guard_id) || { guard_id: item.guard_id, label: "", room_id: null };
   try {
-    const found = await loadIncidents([cam], {
+    const found = await loadIncidents({
       camera: item.guard_id,
       from: item.created_at - 1800,
       to: item.created_at + 60,
@@ -1101,17 +1132,10 @@ async function openNotification(item) {
       || found.find((entry) => entry.incident.started_at <= item.created_at + 2 && entry.incident.ended_at >= item.created_at - 120)
       || found[0];
     if (!match) {
-      setStatus("No incident matches this notification.", true);
+      setStatus("No event matches this notification.", true);
       return;
     }
-    const segment = segmentFor(match);
-    if (!segment) {
-      createPlayer().message(missingFootageText(cam, match.incident));
-      return;
-    }
-    const offset = Math.max(0, match.incident.started_at - segment.started_at - PRE_ROLL_S);
-    createPlayer().playIncident(cam.guard_id, match.incident, segment, offset,
-      `${item.title} · ${timeText(match.incident.started_at)}`);
+    openIncident(match);
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -1375,73 +1399,97 @@ function snapshotNode(cam, alt) {
   return img;
 }
 
-// A room's general view that is offline borrows the picture of another online camera of the room
-function tilePicture(cam) {
-  if (cam.removed) return { shown: null, note: "This camera was removed. Its recorded footage remains." };
-  if (isOnline(cam)) return { shown: cam, note: null };
-  if (!cam.general_view || cam.room_id === null) return { shown: null, note: "This camera is offline." };
-  const other = camerasOfRoom(cam.room_id).find((c) => isOnline(c)) || null;
-  if (!other) return { shown: null, note: "No camera of this room is online right now." };
-  return { shown: other, note: `The general view is offline, showing ${nameOf(other)}.` };
+// The general view of a room that is offline borrows the picture of another camera there
+function standInFor(cam) {
+  if (cam.removed || isOnline(cam) || !cam.general_view || cam.room_id === null) return null;
+  return camerasOfRoom(cam.room_id).find((other) => isOnline(other) && other.snapshot_at !== null) || null;
 }
 
-function cameraCard(cam) {
-  const card = el("a", "card camera-card");
-  card.href = `#/camera/${encodeURIComponent(cam.guard_id)}`;
-  const picture = tilePicture(cam);
-  const box = el("div", "preview");
-  box.append(picture.shown
-    ? snapshotNode(picture.shown, `${nameOf(picture.shown)} picture`)
-    : el("div", "empty", picture.note));
-  const badgeClass = cam.removed ? "badge" : (isOnline(cam) ? "badge live" : "badge");
-  const badgeLabel = cam.removed ? "Removed" : (isOnline(cam) ? "Live" : "Offline");
-  box.append(el("span", badgeClass, badgeLabel));
-  const body = el("div", "card-body");
-  body.append(el("strong", "", nameOf(cam)), el("span", "", cam.removed ? "Removed camera" : `${sensitivityOf(cam)} sensitivity`));
-  if (picture.shown && picture.note) body.append(el("span", "warn", picture.note));
-  card.append(box, body);
-  return card;
+let filterInUse = "";        // the filter that was just changed keeps the focus when its page is built again
+
+// A list to choose from, with a drawn sign instead of a title. The first option means that nothing is left out
+function createFilter(label, iconName, options, value, onChange) {
+  const node = el("label", "filter");
+  const select = el("select");
+  select.setAttribute("aria-label", label);
+  for (const [each, text] of options) select.append(option(each, text));
+  select.value = value;
+  if (select.selectedIndex < 0) select.selectedIndex = 0;
+  select.title = select.value ? select.selectedOptions[0].text : label;
+  select.addEventListener("change", () => {
+    filterInUse = label;
+    onChange(select.value);
+  });
+  if (filterInUse === label) requestAnimationFrame(() => { select.focus(); filterInUse = ""; });
+  node.append(icon(iconName), select, icon("down"));
+  return node;
+}
+
+// The list of the rooms stands on both pages
+function roomOptions() {
+  return [["", "All rooms"], ...layout.rooms.map((room) => [String(room.id), room.name])];
+}
+
+// The filters are kept in the address, so a filtered page can be linked to and survives a reload
+function openFiltered(page, values) {
+  const query = new URLSearchParams(Object.entries(values).filter(([, value]) => value !== "")).toString();
+  location.hash = `#/${page}${query ? `?${query}` : ""}`;
 }
 
 function renderCameras(query = new URLSearchParams()) {
-  /* Removed individual H1s as now in topbar */
-  const offlineFirst = query.get("offline") === "1";
-  const active = layout.cameras.filter((c) => !c.removed);
-  const removed = layout.cameras.filter((c) => c.removed);
-  const order = (list) => offlineFirst
-    ? list.slice().sort((a, b) => Number(isOnline(a)) - Number(isOnline(b)))
-    : list;
-  const sections = layout.rooms.map((room) => ({ room, title: room.name, cameras: order(active.filter((c) => c.room_id === room.id)) }));
-  const loose = active.filter((c) => c.room_id === null || roomById(c.room_id) === null);
-  if (loose.length > 0) sections.push({ room: null, title: "Not in a room", cameras: loose });
-  if (removed.length > 0) sections.push({ room: null, title: "Removed cameras", cameras: removed });
-  if (sections.length === 0) {
-    view.append(el("p", "muted", isAdmin()
-      ? "No cameras yet. Pair a phone in Settings, under Cameras and rooms."
-      : "No cameras are shared with your account yet."));
-    return;
-  }
-  for (const section of sections) {
-    const head = el("div", "section-head");
-    head.append(el("h2", "", section.title));
-    if (section.room && section.cameras.length > 0) {
-      const events = el("a", "", "Room events");
-      events.href = `#/events?room=${section.room.id}`;
-      head.append(events);
-    }
-    view.append(head);
-    if (section.cameras.length === 0) {
-      view.append(el("p", "muted", "No cameras in this room yet."));
-      continue;
-    }
-    const grid = el("div", "grid");
-    // The general view of a room comes first unless offline cameras were requested first
-    const sorted = offlineFirst
-      ? section.cameras
-      : section.cameras.slice().sort((a, b) => Number(b.general_view) - Number(a.general_view));
-    for (const cam of sorted) grid.append(cameraCard(cam));
-    view.append(grid);
-  }
+  const asked = query.get("room") || "";
+  // A room that is gone leaves nothing out
+  const room = asked === "none" || asked === "removed" || roomById(Number(asked)) ? asked : "";
+  const offline = query.get("offline") || "";
+  const page = el("div", "list-page");
+  const filters = el("div", "filters two");
+  const wall = createWall("camera-wall");
+  const empty = el("p", "muted");
+  page.append(filters, wall.node, empty);
+  view.append(page);
+
+  const inNoRoom = (cam) => cam.room_id === null || roomById(cam.room_id) === null;
+  const camerasToShow = () => {
+    const active = layout.cameras.filter((cam) => !cam.removed);
+    if (room === "removed") return layout.cameras.filter((cam) => cam.removed);
+    if (room === "none") return active.filter(inNoRoom);
+    if (room) return active.filter((cam) => String(cam.room_id) === room);
+    return active;
+  };
+  // Room by room, and in each room the general view first. The Dashboard asks for the offline cameras before all others
+  const placeOf = (cam) => (inNoRoom(cam) ? layout.rooms.length : layout.rooms.findIndex((each) => each.id === cam.room_id));
+  const inOrder = (a, b) => (offline ? Number(isOnline(a)) - Number(isOnline(b)) : 0)
+    || placeOf(a) - placeOf(b) || Number(b.general_view) - Number(a.general_view);
+
+  let filterKey = "";
+  const drawFilters = () => {
+    const options = roomOptions();
+    const hasRemoved = layout.cameras.some((cam) => cam.removed);
+    if (room === "none" || layout.cameras.some((cam) => !cam.removed && inNoRoom(cam))) options.push(["none", "No room"]);
+    if (room === "removed" || hasRemoved) options.push(["removed", "Removed"]);
+    const key = JSON.stringify(options);
+    if (key === filterKey || filters.contains(document.activeElement)) return;
+    filterKey = key;
+    const events = el("a", "btn btn-secondary outlined");
+    events.href = `#/events${/^\d+$/.test(room) ? `?room=${room}` : ""}`;
+    events.append(icon("clock"), "Events");
+    filters.replaceChildren(
+      createFilter("Room", "home", options, room, (value) => openFiltered("cameras", { room: value, offline })), events,
+    );
+  };
+  const draw = () => {
+    drawFilters();
+    const cams = camerasToShow().sort(inOrder);
+    wall.draw(cams);
+    wall.node.hidden = cams.length === 0;
+    empty.hidden = cams.length > 0;
+    filters.hidden = layout.cameras.length === 0;
+    empty.textContent = room ? "No cameras here."
+      : isAdmin() ? "No cameras yet. Pair a phone in Settings, under Cameras and rooms."
+      : "No cameras are shared with your account yet.";
+  };
+  pageRefresh = draw;
+  draw();
 }
 
 // Motion events and footage
@@ -1454,11 +1502,61 @@ function createPlayer() {
   const backdrop = el("div", "modal-backdrop");
   backdrop.hidden = true;
   const box = el("div", "modal");
-  const head = el("div", "modal-head");
-  const caption = el("div", "caption", "");
+  box.tabIndex = -1;
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  const caption = el("h2", "caption");
   const video = el("video");
   video.controls = true;
   video.preload = "metadata";
+  const note = el("p", "modal-note");
+  note.setAttribute("role", "status");
+  const actions = el("div", "modal-actions");
+  const head = el("div", "box-head");
+  head.append(caption, iconButton("close", "Close", () => hide(), "outlined"));
+  box.append(head, video, note, actions);
+  backdrop.append(box);
+  document.body.append(backdrop);
+
+  let openedFrom = null;
+  const show = (guard, epoch, text = "") => {
+    const name = nameOf(camera(guard) || { guard_id: guard });
+    const isToday = epoch >= localDayStart(todayDateText());
+    caption.replaceChildren(el("span", "cut", name), el("span", "caption-time", isToday ? whenTimeText(epoch) : `${whenText(epoch)}, ${whenTimeText(epoch)}`));
+    caption.title = `${name}, ${timeText(epoch)}`;
+    box.setAttribute("aria-label", caption.title);
+    note.textContent = text;
+    note.className = "modal-note";
+    actions.textContent = "";
+    if (backdrop.hidden) openedFrom = document.activeElement;
+    backdrop.hidden = false;
+    box.focus();
+  };
+  const stopVideo = () => {
+    video.onerror = null;
+    video.onloadedmetadata = null;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  };
+  const hide = () => {
+    if (backdrop.hidden) return;
+    stopVideo();
+    actions.textContent = "";
+    backdrop.hidden = true;
+    if (openedFrom?.isConnected) openedFrom.focus();
+  };
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) hide();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !backdrop.hidden) hide();
+  });
+  const fail = (error) => {
+    note.textContent = error.message;
+    note.className = "modal-note alert";
+  };
+
   // The label and time are drawn by the browser, so the server does not encode a clip to show them
   const setCaptions = (address) => {
     for (const old of video.querySelectorAll("track")) old.remove();
@@ -1471,139 +1569,110 @@ function createPlayer() {
     video.append(captions);
     captions.track.mode = "showing";
   };
-  // Footage stamped by an earlier download already has the label in its picture
-  const segmentCaptions = (guard, segment) => segment.watermarked
-    ? null
-    : `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/subtitles.vtt`;
-  const actions = el("div", "row");
-  const hide = () => {
-    video.pause();
-    video.onerror = null;
-    video.onloadedmetadata = null;
-    video.removeAttribute("src");
-    video.load();
-    actions.textContent = "";
-    backdrop.hidden = true;
-  };
-  head.append(caption, button("Close", "secondary small", () => hide()));
-  box.append(head, video, actions);
-  backdrop.append(box);
-  document.body.append(backdrop);
-  backdrop.addEventListener("click", (event) => {
-    if (event.target === backdrop) hide();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !backdrop.hidden) hide();
-  });
-
-  const attachDelete = (guard, segment) => {
-    if (!canControl() || !segment) return;
-    actions.append(button("Delete this footage", "danger small", async () => {
-      if (!confirm("Delete this footage for good? It cannot be undone.")) return;
-      try {
-        await apiWithCheck("DELETE", `/admin/guards/${encodeURIComponent(guard)}/segments/${segment.id}`);
-        video.removeAttribute("src");
-        video.load();
-        caption.textContent = "The footage was deleted.";
-        actions.textContent = "";
-        cameraRefresh?.(true);
-      } catch (error) {
-        setStatus(error.message, true);
-      }
-    }));
+  const playSegment = (guard, segment, offsetSeconds) => {
+    video.onloadedmetadata = () => {
+      if (offsetSeconds > 0) video.currentTime = offsetSeconds;
+    };
+    video.onerror = () => fail({ message: "The recording could not be played." });
+    // Footage stamped by an earlier download already has the label in its picture
+    setCaptions(segment.watermarked ? null : `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/subtitles.vtt`);
+    video.src = `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/video`;
   };
 
-  const attachKeep = (guard, from, to) => {
-    if (!canChange()) return;
-    const keep = button("Keep", "secondary small", async () => {
-      try {
-        await api("PUT", `/admin/guards/${encodeURIComponent(guard)}/protect`, { from, to, protected: true });
-        keep.disabled = true;
-        keep.textContent = "Kept";
-        setStatus("This footage is kept. The storage limit will not remove it.");
-      } catch (error) {
-        setStatus(error.message, true);
-      }
+  const action = (iconName, text, label, look, onClick) => {
+    const node = button("", `${look} tall`, onClick);
+    node.append(icon(iconName), text);
+    node.setAttribute("aria-label", label);
+    actions.append(node);
+    return node;
+  };
+  const addActions = (guard, { from, to, downloadAddress, segment }) => {
+    action("clock", "Timeline", "Open in timeline", "btn-primary", () => {
+      hide();
+      location.hash = cameraAddress(guard, from);
     });
-    actions.append(keep);
-  };
-
-  const downloadSegments = (guard, segments) => {
-    segments.forEach((segment, index) => {
-      setTimeout(() => {
-        const link = el("a");
-        link.href = `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/video?download=1`;
-        document.body.append(link);
-        link.click();
-        link.remove();
-      }, index * 250);
+    action("download", "Download", "Download", "secondary outlined", () => {
+      const link = el("a");
+      link.href = downloadAddress;
+      link.download = "";
+      document.body.append(link);
+      link.click();
+      link.remove();
     });
+    if (canChange()) {
+      const keep = action("keep", "Keep", "Keep", "secondary outlined", async () => {
+        try {
+          await api("PUT", `/admin/guards/${encodeURIComponent(guard)}/protect`, { from, to, protected: true });
+          keep.disabled = true;
+          keep.replaceChildren(icon("keep"), "Kept");
+          keep.setAttribute("aria-label", "Kept");
+          note.textContent = "The storage limit will not remove this footage.";
+          note.className = "modal-note";
+        } catch (error) {
+          fail(error);
+        }
+      });
+    }
+    if (canControl() && segment) {
+      action("trash", "Delete", "Delete this footage", "secondary outlined delete", async () => {
+        if (!confirm("Delete this footage for good? It cannot be undone.")) return;
+        try {
+          await apiWithCheck("DELETE", `/admin/guards/${encodeURIComponent(guard)}/segments/${segment.id}`);
+          stopVideo();
+          video.hidden = true;
+          note.textContent = "The footage was deleted.";
+          note.className = "modal-note";
+          actions.textContent = "";
+          cameraRefresh?.(true);
+          pageRefresh?.(true);
+        } catch (error) {
+          fail(error);
+        }
+      });
+    }
   };
 
   footagePlayer = {
-    play(guard, segment, offsetSeconds, text) {
-      video.onerror = null;
-      video.onloadedmetadata = () => {
-        if (offsetSeconds > 0) video.currentTime = offsetSeconds;
-      };
-      setCaptions(segmentCaptions(guard, segment));
-      video.src = `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/video`;
-      caption.textContent = text;
-      actions.textContent = "";
-      actions.append(button("Open in timeline", "secondary small", () => {
-        hide();
-        location.hash = `#/camera/${encodeURIComponent(guard)}?t=${Math.floor(segment.started_at + offsetSeconds)}`;
-      }));
-      actions.append(button("Download", "secondary small", () => downloadSegments(guard, [segment])));
-      attachKeep(guard, segment.started_at, segment.ended_at);
-      attachDelete(guard, segment);
-      backdrop.hidden = false;
+    play(guard, segment) {
+      show(guard, segment.started_at);
+      video.hidden = false;
+      playSegment(guard, segment, 0);
+      addActions(guard, {
+        from: segment.started_at, to: segment.ended_at, segment,
+        downloadAddress: `/guards/${encodeURIComponent(guard)}/segments/${segment.id}/video?download=1`,
+      });
     },
-    playIncident(guard, incident, fallbackSegment, fallbackOffset, text) {
+    playIncident(guard, incident) {
+      const { segment } = incident;
+      if (!segment) {
+        stopVideo();
+        video.hidden = true;
+        show(guard, incident.started_at, missingFootageText(incident));
+        return;
+      }
+      show(guard, incident.started_at, incident.footage_ready ? "" : "The last part has not arrived from the phone yet.");
+      video.hidden = false;
+      const clip = `/guards/${encodeURIComponent(guard)}/events/${incident.id}`;
       const clipQuery = incident.event_count > 1 ? `?to=${encodeURIComponent(incident.ended_at)}` : "";
       video.onloadedmetadata = null;
       video.onerror = () => {
-        video.onerror = null;
-        if (!fallbackSegment) return;
-        caption.textContent = `${text} · The clip could not be prepared, so the whole recording is shown.`;
-        video.onloadedmetadata = () => {
-          if (fallbackOffset > 0) video.currentTime = fallbackOffset;
-        };
-        setCaptions(segmentCaptions(guard, fallbackSegment));
-        video.src = `/guards/${encodeURIComponent(guard)}/segments/${fallbackSegment.id}/video`;
+        note.textContent = "The clip could not be prepared, so the whole recording is shown.";
+        playSegment(guard, segment, Math.max(0, incident.started_at - segment.started_at - PRE_ROLL_S));
       };
-      setCaptions(`/guards/${encodeURIComponent(guard)}/events/${incident.id}/subtitles.vtt${clipQuery}`);
-      video.src = `/guards/${encodeURIComponent(guard)}/events/${incident.id}/video${clipQuery}`;
-      caption.textContent = incident.footage_ready ? text : `${text} · The last part has not arrived from the phone yet.`;
-      actions.textContent = "";
-      actions.append(button("Open in timeline", "secondary small", () => {
-        hide();
-        location.hash = `#/camera/${encodeURIComponent(guard)}?t=${Math.floor(incident.started_at)}`;
-      }));
-      actions.append(button("Download", "secondary small", () => {
-        const link = document.createElement("a");
-        link.href = `/guards/${encodeURIComponent(guard)}/events/${incident.id}/video${clipQuery}${clipQuery ? "&" : "?"}download=1`;
-        link.download = "";
-        document.body.append(link);
-        link.click();
-        link.remove();
-      }));
-      attachKeep(guard, incident.started_at, incident.ended_at);
-      attachDelete(guard, fallbackSegment);
-      backdrop.hidden = false;
-    },
-    message(text) {
-      video.onerror = null;
-      video.onloadedmetadata = null;
-      video.removeAttribute("src");
-      video.load();
-      caption.textContent = text;
-      actions.textContent = "";
-      backdrop.hidden = false;
+      setCaptions(`${clip}/subtitles.vtt${clipQuery}`);
+      video.src = `${clip}/video${clipQuery}`;
+      addActions(guard, {
+        from: incident.started_at, to: incident.ended_at, segment,
+        downloadAddress: `${clip}/video${clipQuery}${clipQuery ? "&" : "?"}download=1`,
+      });
     },
     hide,
   };
   return footagePlayer;
+}
+
+function openIncident(item) {
+  createPlayer().playIncident(item.cam.guard_id, item.incident);
 }
 
 function localDayStart(value) {
@@ -1626,14 +1695,14 @@ function todayDateText() {
   return `${y}-${m}-${d}`;
 }
 
-async function loadIncidents(cams, filters = {}) {
-  const params = new URLSearchParams({ limit: "200" });
+async function loadIncidents(filters) {
+  const params = new URLSearchParams({ limit: String(filters.limit || 200) });
   if (filters.camera) params.set("guard_id", filters.camera);
   if (filters.room) params.set("room_id", filters.room);
   if (filters.from) params.set("from", String(localDayStart(filters.from)));
   if (filters.to) params.set("to", String(localDayEnd(filters.to)));
-  if (filters.min_score !== undefined && filters.min_score !== "") params.set("min_score", String(filters.min_score));
-
+  if (filters.min_score) params.set("min_score", String(filters.min_score));
+  if (filters.before) params.set("before", String(filters.before));
   return incidentItems(await api("GET", `/incidents?${params}`));
 }
 
@@ -1648,127 +1717,15 @@ async function recentIncidentItems(limit) {
   return incidentItems(await api("GET", `/incidents?limit=${limit}`));
 }
 
-function segmentFor(item) {
-  return item.incident.segment;
-}
-
 // The footage follows the event by a few seconds, so its absence does not mean that it was removed
 function footageArrives(incident) {
   return !incident.footage_ready && Date.now() / 1000 - incident.ended_at < 3600;
 }
 
-function missingFootageText(cam, incident) {
+function missingFootageText(incident) {
   return footageArrives(incident)
-    ? `The footage of this incident is still on its way from ${nameOf(cam)}. Open it again in a moment.`
-    : `No footage covers this incident from ${nameOf(cam)}. It may have been removed.`;
-}
-
-function eventItem(item, player, showCamera, asTile) {
-  const { cam, incident } = item;
-  const button_ = el("button", asTile ? "event tile" : "event");
-  button_.type = "button";
-  const when = el("span", "when", timeText(incident.started_at));
-  const meta = [
-    showCamera ? nameOf(cam) : null,
-    incident.event_count > 1 ? `${incident.event_count} events` : null,
-    `score ${incident.max_score.toFixed(2)}`,
-    durationText(incident.clip_seconds),
-    footageArrives(incident) ? "footage arriving" : null,
-  ].filter(Boolean).join(" · ");
-  const picSrc = `/guards/${encodeURIComponent(cam.guard_id)}/events/${incident.picture_event_id}/picture`;
-
-  if (asTile) {
-    // The text sits over the bottom of the square, on top of the event's picture
-    const pic = el("img", "tile-pic");
-    pic.loading = "lazy";
-    pic.alt = "";
-    pic.src = picSrc;
-    pic.addEventListener("error", () => pic.remove());
-    const text = el("span", "tile-text");
-    text.append(when, el("span", "meta", meta));
-    button_.append(pic, text);
-  } else {
-    const thumb = el("img", "event-thumb");
-    thumb.loading = "lazy";
-    thumb.alt = "";
-    thumb.src = picSrc;
-    thumb.addEventListener("error", () => { thumb.hidden = true; });
-    const details = el("span", "event-details");
-    details.append(when, el("span", "meta", meta));
-    button_.append(thumb, details);
-  }
-  button_.addEventListener("click", () => openIncident(item, player));
-  return button_;
-}
-
-function openIncident(item, player) {
-  const { cam, incident } = item;
-  const segment = segmentFor(item);
-  if (!segment) {
-    player.message(missingFootageText(cam, incident));
-    return;
-  }
-  const offset = Math.max(0, incident.started_at - segment.started_at - PRE_ROLL_S);
-  player.playIncident(cam.guard_id, incident, segment, offset,
-    `Motion from ${nameOf(cam)} at ${timeText(incident.started_at)}`);
-}
-
-function eventsView(container, cams, { showCamera, title, filters = {} }) {
-  container.append(el("h2", "", title));
-  const player = createPlayer();
-  const toolbar = el("div", "toolbar");
-  const modes = el("div", "segmented");
-  const details = button("Details", "", () => setMode("details"));
-  const grid = button("Grid", "", () => setMode("grid"));
-  modes.append(details, grid);
-  toolbar.append(modes);
-  container.append(toolbar);
-  const list = el("div", "", "Loading…");
-  container.append(list);
-
-  const token = ++renderToken;
-  let items = [];
-  let loaded = false;
-  eventsRefresh = () => {
-    if (token !== renderToken) return;
-    loadIncidents(cams, filters).then((found) => {
-      if (token !== renderToken) return;
-      items = found;
-      loaded = true;
-      draw();
-    }).catch(() => {});
-  };
-  const draw = () => {
-    if (!loaded) return;
-    list.textContent = "";
-    if (items.length === 0) {
-      list.append(el("p", "muted", "No incidents match this filter."));
-      return;
-    }
-    const holder = el("div", eventMode === "grid" ? "event-grid" : "event-list");
-    for (const item of items.slice(0, 200)) holder.append(eventItem(item, player, showCamera, eventMode === "grid"));
-    list.append(holder);
-    if (items.length > 200) list.append(el("p", "muted", "Showing the newest 200 incidents."));
-  };
-  const setMode = (mode) => {
-    eventMode = mode;
-    try { localStorage.setItem("eventMode", mode); } catch (error) { /* storage is optional */ }
-    details.classList.toggle("on", mode === "details");
-    grid.classList.toggle("on", mode === "grid");
-    draw();
-  };
-  setMode(eventMode);
-
-  loadIncidents(cams, filters).then((found) => {
-    if (token !== renderToken) return;
-    items = found;
-    loaded = true;
-    draw();
-  }).catch((error) => {
-    if (token !== renderToken) return;
-    list.textContent = error.message;
-    list.className = "status alert";
-  });
+    ? "The footage is still on its way. Open it again in a moment."
+    : "No footage covers this event. It may have been removed.";
 }
 
 function dateTextFromEpoch(epochSeconds) {
@@ -2397,12 +2354,12 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   const motionRow = (incident) => {
     const segment = day.segments.find((each) => each.started_at < incident.ended_at && each.ended_at > incident.started_at) || null;
     const item = { cam: camera(guard), incident: { ...incident, segment } };
-    const main = momentRow(item, true);
+    const main = momentRow(item, "camera");
     main.addEventListener("click", () => {
       if (segment) engine.seek(incident.started_at, true);
-      else openIncident(item, createPlayer());
+      else openIncident(item);
     });
-    return row(main, () => openIncident(item, createPlayer()), "Open the clip");
+    return row(main, () => openIncident(item), "Open the clip");
   };
   const footageRow = (segment) => {
     const main = el("button", "moment text");
@@ -2414,7 +2371,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
     main.append(what);
     if (segment.motion_events > 0) main.append(el("span", "moment-when", `${segment.motion_events} motion`));
     main.addEventListener("click", () => engine.seek(segment.started_at, true));
-    return row(main, () => createPlayer().play(guard, segment, 0, `${nameOf(camera(guard))} · ${timeText(segment.started_at)}`), "Open the recording");
+    return row(main, () => createPlayer().play(guard, segment), "Open the recording");
   };
   const drawSide = () => {
     tabs.show(cameraTab);
@@ -2710,88 +2667,183 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   loadDay(activeDay);
 }
 
+const EVENT_ROWS = 60;
+const DAY_OPTIONS = [["", "All days"], ["today", "Today"], ["yesterday", "Yesterday"], ["7", "7 days"], ["30", "30 days"], ["other", "Other dates"]];
+// The first and the last day of each choice, counted from today
+const DAY_RANGES = { today: [0, 0], yesterday: [-1, -1], 7: [-6, 0], 30: [-29, 0] };
+const SCORE_OPTIONS = [["", "Any score"], ["0.3", "From 0.3"], ["0.5", "From 0.5"], ["0.8", "From 0.8"]];
+
 function renderEvents(query) {
-  /* Removed individual H1s as now in topbar */
-  const cams = layout.cameras;
-  if (cams.length === 0) {
-    view.append(el("p", "muted", "No cameras are shared with your account yet."));
+  const page = el("div", "list-page");
+  view.append(page);
+  if (layout.cameras.length === 0) {
+    page.append(el("p", "muted", "No cameras are shared with your account yet."));
     return;
   }
-  const day = query.get("day");
-  const today = day === "today" ? todayDateText() : "";
-  const chosenCamera = query.get("camera") || "";
-  const chosenRoom = query.get("room") || "";
-  const chosenFrom = query.get("from") || today;
-  const chosenTo = query.get("to") || today;
-  const chosenMinScore = query.get("min_score") || "";
-
-  const cameraSelect = el("select");
-  cameraSelect.append(option("", "All cameras"));
-  for (const cam of cams) cameraSelect.append(option(cam.guard_id, cam.removed ? `${nameOf(cam)} (removed)` : nameOf(cam)));
-  cameraSelect.value = chosenCamera;
-
-  const roomSelect = el("select");
-  roomSelect.append(option("", "All rooms"));
-  for (const room of layout.rooms) roomSelect.append(option(String(room.id), room.name));
-  roomSelect.value = chosenRoom;
-
-  const fromInput = textInput("date", chosenFrom);
-  const toInput = textInput("date", chosenTo);
-  const scoreInput = textInput("number", chosenMinScore, "0");
-  scoreInput.min = "0";
-  scoreInput.max = "1";
-  scoreInput.step = "0.05";
-
-  // The filters are kept in the address, so a filtered list can be linked to and survives a reload.
-  // Choosing a camera clears the room and the other way round, so the two never contradict each other.
-  const applyFilters = (changed) => {
-    const next = new URLSearchParams();
-    const camVal = changed === "room" ? "" : cameraSelect.value;
-    const roomVal = changed === "camera" ? "" : roomSelect.value;
-    if (camVal) next.set("camera", camVal);
-    if (roomVal) next.set("room", roomVal);
-    if (fromInput.value) next.set("from", fromInput.value);
-    if (toInput.value) next.set("to", toInput.value);
-    if (scoreInput.value !== "") next.set("min_score", scoreInput.value);
-    const qs = next.toString();
-    location.hash = qs ? `#/events?${qs}` : "#/events";
+  const chosen = {
+    camera: query.get("camera") || "",
+    room: query.get("room") || "",
+    days: query.get("days") || query.get("day") || "",
+    from: query.get("from") || "",
+    to: query.get("to") || "",
+    min_score: query.get("min_score") || "",
   };
-  cameraSelect.addEventListener("change", () => applyFilters("camera"));
-  roomSelect.addEventListener("change", () => applyFilters("room"));
-  fromInput.addEventListener("change", () => applyFilters("from"));
-  toInput.addEventListener("change", () => applyFilters("to"));
-  scoreInput.addEventListener("change", () => applyFilters("min_score"));
+  if (chosen.from || chosen.to) chosen.days = "other";
+  else if (!DAY_RANGES[chosen.days]) chosen.days = "";
+  // Counted when it is needed, so that a page left open goes on to the new day
+  const rangeOfDays = () => {
+    const range = DAY_RANGES[chosen.days];
+    if (!range) return { from: chosen.from, to: chosen.to };
+    const [from, to] = range.map((days) => shiftDateText(todayDateText(), days));
+    return { from, to };
+  };
+  const token = renderToken;
 
-  const picker = el("div", "toolbar filters");
-  picker.append(
-    field("Camera", cameraSelect),
-    field("Room", roomSelect),
-    field("From day", fromInput),
-    field("To day", toInput),
-    field("Min score", scoreInput),
-  );
-  view.append(picker);
+  // ------ The filters ------
 
-  const chosen = cams.filter((c) => (!chosenCamera || c.guard_id === chosenCamera)
-    && (!chosenRoom || String(c.room_id) === chosenRoom));
-  if (chosen.length === 0) {
-    view.append(el("p", "muted", "No camera matches this filter."));
+  const filters = el("div", "filters");
+  const change = (values) => {
+    const { days, ...rest } = { ...chosen, ...values };
+    openFiltered("events", days === "other" ? rest : { ...rest, from: "", to: "", days });
+  };
+  let filterKey = "";
+  const drawFilters = () => {
+    const key = JSON.stringify([layout.cameras.map((cam) => [cam.guard_id, nameOf(cam), cam.removed]), layout.rooms]);
+    if (key === filterKey || filters.contains(document.activeElement)) return;
+    filterKey = key;
+    const cameras = layout.cameras.map((cam) => [cam.guard_id, cam.removed ? `${nameOf(cam)} (removed)` : nameOf(cam)]);
+    const scores = SCORE_OPTIONS.slice();
+    // An address may hold any score
+    if (!scores.some(([value]) => value === chosen.min_score)) scores.push([chosen.min_score, `From ${chosen.min_score}`]);
+    filters.replaceChildren(
+      // Choosing a camera clears the room and the other way round, so the two never contradict each other
+      createFilter("Camera", "camera", [["", "All cameras"], ...cameras], chosen.camera, (camera) => change({ camera, room: "" })),
+      createFilter("Room", "home", roomOptions(), chosen.room, (room) => change({ room, camera: "" })),
+      createFilter("Days", "clock", DAY_OPTIONS, chosen.days, (days) => {
+        if (days !== "other") return change({ days });
+        const { from, to } = rangeOfDays();
+        return change({ days, from: from || todayDateText(), to: to || todayDateText() });
+      }),
+      createFilter("Score", "bars", scores, chosen.min_score, (min_score) => change({ min_score })),
+    );
+    if (chosen.days !== "other") return;
+    for (const [name, label] of [["from", "From"], ["to", "To"]]) {
+      const input = textInput("date", chosen[name]);
+      input.max = todayDateText();
+      input.setAttribute("aria-label", `${label} day`);
+      input.addEventListener("change", () => change({ [name]: input.value }));
+      const box = el("label", "filter date");
+      box.append(el("span", "", label), input);
+      filters.append(box);
+    }
+  };
+
+  // ------ The list ------
+
+  const box = el("section", "box");
+  const head = el("div", "box-head");
+  const count = el("h2");
+  const modes = createChoice("View", [["details", "List"], ["grid", "Grid"]], (mode) => {
+    eventMode = mode;
+    try { localStorage.setItem("eventMode", mode); } catch (error) { /* storage is optional */ }
+    draw();
+  });
+  head.append(count, modes.node);
+  const list = el("div", "event-days");
+  const more = el("button", "more-row", "Show earlier events");
+  more.type = "button";
+  box.append(head, list, more);
+  page.append(filters, box);
+
+  let items = [];
+  let hasMore = false;
+  let loadedOn = "";         // the day on which the list was loaded, or nothing before that
+  const rows = new Map();
+  // A row stays the same element as long as it says the same, so that no picture flickers
+  const rowFor = (item) => {
+    const { segment, ...incident } = item.incident;
+    const key = JSON.stringify([incident, Boolean(segment), nameOf(item.cam), footageArrives(incident)]);
+    let row = rows.get(incident.id);
+    if (row?.key !== key) {
+      const node = el("div", "moment-row");
+      node.append(momentRow(item, "events"));
+      row = { key, node };
+      rows.set(incident.id, row);
+    }
+    return row.node;
+  };
+  const draw = () => {
+    const isGrid = eventMode === "grid";
+    modes.show(isGrid ? "grid" : "details");
+    more.hidden = !hasMore;
+    if (!loadedOn) return;
+    const isOneDay = chosen.days === "today" || chosen.days === "yesterday";
+    count.textContent = `${items.length}${hasMore ? "+" : ""} ${isOneDay ? chosen.days : items.length === 1 ? "event" : "events"}`;
+    if (items.length === 0) {
+      list.replaceChildren(el("p", "muted", "No events match this filter."));
+      return;
+    }
+    const days = new Map();
+    for (const item of items) {
+      const day = dateTextFromEpoch(item.incident.started_at);
+      days.set(day, [...(days.get(day) || []), rowFor(item)]);
+    }
+    list.replaceChildren(...[...days].flatMap(([day, nodes]) => {
+      const moments = el("div", `moments${isGrid ? " tiles wide" : ""}`);
+      moments.append(...nodes);
+      return isOneDay ? [moments] : [el("h3", "day-name", shownDayText(day)), moments];
+    }));
+  };
+
+  const ask = (before = "") => {
+    const { from, to } = rangeOfDays();
+    return loadIncidents({ camera: chosen.camera, room: chosen.room, from, to, min_score: chosen.min_score, limit: EVENT_ROWS, before });
+  };
+  const load = async () => {
+    const day = todayDateText();
+    const newest = await ask();
+    if (token !== renderToken) return;
+    const isFull = newest.length === EVENT_ROWS;
+    const oldest = newest.at(-1)?.incident.started_at;
+    // What was loaded further back stays below the newest events
+    const known = new Set(newest.map((item) => item.incident.id));
+    const earlier = isFull && loadedOn === day
+      ? items.filter(({ incident }) => incident.started_at <= oldest && !known.has(incident.id)) : [];
+    if (earlier.length === 0) hasMore = isFull;
+    items = [...newest, ...earlier];
+    loadedOn = day;
+    draw();
+  };
+  more.addEventListener("click", async () => {
+    more.disabled = true;
+    try {
+      // Two cameras can begin an event at the same moment, so that moment is asked for again
+      const found = await ask(items.at(-1).incident.started_at + 0.001);
+      if (token !== renderToken) return;
+      const known = new Set(items.map((item) => item.incident.id));
+      const added = found.filter((item) => !known.has(item.incident.id));
+      items.push(...added);
+      hasMore = found.length === EVENT_ROWS && added.length > 0;
+      draw();
+    } catch (error) {
+      say(error.message, true);
+    }
+    more.disabled = false;
+  });
+
+  drawFilters();
+  if (chosen.camera && !camera(chosen.camera) || chosen.room && !roomById(Number(chosen.room))) {
+    box.replaceChildren(el("p", "muted", "No camera matches this filter."));
     return;
   }
-  const holder = el("div");
-  view.append(holder);
-  const room = chosenRoom ? roomById(Number(chosenRoom)) : null;
-  const title = chosenCamera ? nameOf(chosen[0]) : (room ? `Events in ${room.name}` : "Events from every camera");
-  eventsView(holder, chosen, {
-    showCamera: !chosenCamera,
-    title,
-    filters: {
-      camera: chosenCamera,
-      room: chosenRoom,
-      from: chosenFrom,
-      to: chosenTo,
-      min_score: chosenMinScore,
-    },
+  list.append(el("p", "muted", "Loading…"));
+  draw();
+  pageRefresh = (isNews) => {
+    drawFilters();
+    if (isNews || loadedOn !== todayDateText()) load().catch(() => {});
+  };
+  load().catch((error) => {
+    if (token === renderToken) list.replaceChildren(el("p", "status alert", error.message));
   });
 }
 
@@ -2874,14 +2926,20 @@ function wallTile(cam) {
   const paused = online && cam.recording === false;
   const tile = el("div", `wall-tile${online ? "" : " gone"}`);
   const picture = el("div", "wall-picture");
-  if (cam.snapshot_at === null) {
-    picture.append(el("p", "", "No picture yet"));
+  const other = standInFor(cam);
+  if (cam.removed || !other && cam.snapshot_at === null) {
+    picture.append(el("p", "", cam.removed ? "Its footage remains" : "No picture yet"));
   } else {
-    const img = snapshotNode(cam, `${nameOf(cam)} picture`);
+    const img = snapshotNode(other || cam, `${nameOf(other || cam)} picture`);
     // The last picture of a camera that is offline stays as it is
-    if (!online) delete img.dataset.guard;
+    if (!online && !other) delete img.dataset.guard;
     img.addEventListener("load", () => fitPicture(img));
     picture.append(img);
+    if (other) {
+      const note = el("span", "wall-note cut", `Shows ${nameOf(other)}`);
+      note.title = note.textContent;
+      picture.append(note);
+    }
   }
   const foot = el("div", "wall-foot");
   const link = el("a", "wall-link cut", nameOf(cam));
@@ -2889,7 +2947,7 @@ function wallTile(cam) {
   link.title = nameOf(cam);
   foot.append(el("span", `state-dot${online ? paused ? " paused" : "" : " gone"}`), link);
   if (!online || paused) {
-    foot.append(el("span", "wall-state", online ? "Paused" : "Offline"));
+    foot.append(el("span", "wall-state", cam.removed ? "Removed" : online ? "Paused" : "Offline"));
   } else if (cam.last_event_at) {
     const moment = el("a", "wall-state", whenText(cam.last_event_at));
     moment.href = cameraAddress(cam.guard_id, cam.last_event_at);
@@ -2900,31 +2958,57 @@ function wallTile(cam) {
   return tile;
 }
 
-// Beside the picture of a camera, its own name says nothing new, and the day is known
-function momentRow(item, isOwn = false) {
+// The pictures of cameras beside each other. Only the tile of a camera that changed is built anew
+function createWall(className) {
+  const node = el("div", className);
+  new ResizeObserver(() => { for (const img of node.querySelectorAll("img")) fitPicture(img); }).observe(node);
+  let tiles = new Map();
+  return {
+    node,
+    draw(cams) {
+      const before = tiles;
+      tiles = new Map(cams.map((cam) => {
+        const other = standInFor(cam);
+        // The day is a part of it, because yesterday's times are written differently
+        const key = JSON.stringify([todayDateText(), nameOf(cam), isOnline(cam), cam.recording, cam.snapshot_at === null,
+          cam.last_event_at, cam.removed, other && [other.guard_id, nameOf(other)]]);
+        const known = before.get(cam.guard_id);
+        return [cam.guard_id, known?.key === key ? known : { key, tile: wallTile(cam) }];
+      }));
+      const wanted = [...tiles.values()].map(({ tile }) => tile);
+      if (wanted.length !== node.children.length || wanted.some((tile, at) => tile !== node.children[at])) node.replaceChildren(...wanted);
+    },
+  };
+}
+
+// The Dashboard shows the newest rows of all days. On Events the day stands above them, and beside the picture of a camera
+// its own name says nothing new either
+function momentRow(item, place = "dashboard") {
   const { cam, incident } = item;
   const row = el("button", "moment");
   row.type = "button";
   const picture = el("span", "moment-picture");
   const img = el("img");
   img.alt = "";
+  img.loading = "lazy";
   img.src = `/guards/${encodeURIComponent(cam.guard_id)}/events/${incident.picture_event_id}/picture`;
   img.addEventListener("error", () => img.remove());
   picture.append(img);
   const what = el("span", "moment-what");
   const length = footageArrives(incident) ? "Arriving" : durationText(incident.clip_seconds);
-  if (isOwn) what.append(el("span", "", length), ...(incident.event_count > 1 ? [el("span", "muted", `${incident.event_count} events`)] : []));
-  else what.append(el("span", "cut", nameOf(cam)), el("span", "muted", length));
+  const parts = incident.event_count > 1 ? `${incident.event_count} motions` : "";
+  if (place === "camera") what.append(el("span", "", length), ...(parts ? [el("span", "muted", parts)] : []));
+  else what.append(el("span", "cut", nameOf(cam)), el("span", "muted cut", place === "events" && parts ? `${length} · ${parts}` : length));
   const when = el("span", "moment-when");
   const score = el("span", "score");
   score.title = `Score ${incident.max_score.toFixed(2)}`;
   const bar = el("i");
   bar.style.width = `${incident.max_score * 100}%`;
   score.append(bar);
-  when.append(el("span", "", isOwn ? whenTimeText(incident.started_at) : whenText(incident.started_at)), score);
+  when.append(el("span", "", place === "dashboard" ? whenText(incident.started_at) : whenTimeText(incident.started_at)), score);
   row.append(picture, what, when);
-  row.title = timeText(incident.started_at);
-  if (!isOwn) row.addEventListener("click", () => openIncident(item, createPlayer()));
+  row.title = `${nameOf(cam)}, ${timeText(incident.started_at)}`;
+  if (place !== "camera") row.addEventListener("click", () => openIncident(item));
   return row;
 }
 
@@ -3069,8 +3153,7 @@ function renderDashboard() {
   meter.append(fill);
   storage?.side.append(meter);
 
-  const wall = el("div", "wall");
-  new ResizeObserver(() => { for (const img of wall.querySelectorAll("img")) fitPicture(img); }).observe(wall);
+  const wall = createWall("wall");
   const lanes = createDayLanes();
   const moments = el("div");
   const all = el("a", "btn btn-line", "All");
@@ -3080,27 +3163,22 @@ function renderDashboard() {
   const empty = el("p", "muted", isAdmin()
     ? "No cameras yet. Pair a phone in Settings, under Cameras and rooms."
     : "No cameras are shared with your account yet.");
-  page.append(empty, figures, wall, lower);
+  page.append(empty, figures, wall.node, lower);
 
-  let wallKey = "";
   const drawCameras = () => {
     const cams = activeCameras();
     showHomeState(cams);
     modeSwitch?.show();
     empty.hidden = cams.length > 0;
-    figures.hidden = wall.hidden = lower.hidden = cams.length === 0;
+    figures.hidden = wall.node.hidden = lower.hidden = cams.length === 0;
     // Cameras that run come first, so that the large picture is a living one
     const sorted = cams.slice().sort((a, b) => Number(isOnline(b)) - Number(isOnline(a)));
-    // The day is a part of it, because yesterday's times are written differently
-    const key = JSON.stringify([todayDateText(), sorted.map((cam) => [cam.guard_id, cam.label, isOnline(cam), cam.recording, cam.snapshot_at === null, cam.last_event_at])]);
-    if (key === wallKey) return;
-    wallKey = key;
     const running = cams.filter(isOnline).length;
     online.value.textContent = `${running} / ${cams.length}`;
     online.link.title = `${running} of ${cams.length} cameras online`;
     pips.replaceChildren(...(cams.length <= 8 ? sorted.map((cam) => el("i", isOnline(cam) ? "" : "gone")) : []));
-    wall.dataset.count = String(cams.length);
-    wall.replaceChildren(...sorted.map(wallTile));
+    wall.node.dataset.count = String(cams.length);
+    wall.draw(sorted);
   };
 
   const drawFigures = (stats) => {
@@ -7172,7 +7250,7 @@ function renderPage(rebuild = false) {
   stopUpdateWatch();
   stopCameraPage();
   stopDashboard();
-  eventsRefresh = null;
+  pageRefresh = null;
   hideNotifPanel();
   renderToken++;
   view.textContent = "";
@@ -7493,13 +7571,17 @@ async function loadLayout(force = false) {
       if (changed || motionChanged) dashboardRefresh().catch(() => {});
       return;
     }
+    if ((name === "cameras" || name === "events") && pageRefresh && isSameUser && !force) {
+      layoutKey = key;
+      lastMotionKey = motionKey;
+      pageRefresh(changed || motionChanged);
+      return;
+    }
     // A page is never rebuilt under a field in use, and Settings pauses while unsaved, a dialog or a row menu is open.
     if (!force && !first && (typing || settingsBlocked)) return;
     layoutKey = key;
     lastMotionKey = motionKey;
-    // A new detection reloads the open event list; other changes rebuild the page
-    if (force || first || changed || (motionChanged && name !== "cameras")) renderPage(!first);
-    else if (motionChanged && eventsRefresh) eventsRefresh();
+    if (force || first || changed || motionChanged) renderPage(!first);
   } catch (error) {
     if (error.status === 401) {
       showLogin(me ? "Your session ended. Log in again." : "");

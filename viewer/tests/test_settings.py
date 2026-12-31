@@ -64,7 +64,7 @@ def test_leaving_with_unsaved_changes_asks_first(settings):
     expect(page.get_by_label("Storage limit")).to_have_value("20")
     page.locator("#nav").get_by_role("link", name="Cameras").click()
     page.get_by_role("button", name="Leave without saving").click()
-    expect(page.locator(".camera-card")).to_have_count(3)
+    expect(page.locator(".wall-tile")).to_have_count(3)
 
 
 def test_footage_is_cleaned_up_as_chosen(settings, home):
@@ -104,8 +104,10 @@ def test_a_camera_is_removed_and_its_footage_stays(settings, admin):
     dialog(page).get_by_role("button", name="Remove phone").click()
     expect(page.locator(".settings-table tr", has_text="cam-kitchen")).to_have_count(0)
     page.goto("/#/cameras")
-    expect(page.locator(".section-head h2").last).to_have_text("Removed cameras")
-    page.locator(".camera-card", has_text="Removed").click()
+    expect(page.locator(".wall-tile")).to_have_count(2)
+    page.get_by_label("Room").select_option(label="Removed")
+    expect(page.locator(".wall-tile")).to_contain_text("Its footage remains")
+    page.locator(".wall-tile", has_text="Removed").click()
     expect(page.locator(".tl-seg")).to_have_count(1)
     expect(page.locator(".live-frame")).to_contain_text("This camera was removed.")
     expect(page.get_by_role("button", name="Pause recording")).to_have_count(0)

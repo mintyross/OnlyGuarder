@@ -119,7 +119,7 @@ def test_the_latest_incidents_play(admin):
     moments = page.locator(".moment")
     expect(moments).to_have_count(3)
     moments.nth(1).click()
-    expect(page.locator(".modal .caption")).to_contain_text("Motion from Kitchen camera at")
+    expect(page.locator(".modal .caption")).to_contain_text("Kitchen camera")
     page.keyboard.press("Escape")
     expect(page.locator(".modal")).to_be_hidden()
     page.get_by_role("link", name="All", exact=True).click()
@@ -129,7 +129,8 @@ def test_the_latest_incidents_play(admin):
 def test_an_incident_without_footage_says_so(admin):
     page = admin.open("#/dashboard")
     page.locator(".moment", has_text="Front door").click()
-    expect(page.locator(".modal .caption")).to_contain_text("footage of this incident is still on its way from Front door")
+    expect(page.locator(".modal .caption")).to_contain_text("Front door")
+    expect(page.locator(".modal-note")).to_contain_text("The footage is still on its way.")
 
 
 def test_news_change_only_what_is_different(admin):

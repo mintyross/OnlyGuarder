@@ -1,3 +1,16 @@
+## 2026-12-31, Events and Cameras in the new look (this commit, after 84b4727)
+
+Before: CI passed for 84b4727 in all seven jobs. The owner asked for these two pages next, and for the settings later.
+Done: `viewer/index.html` has new pages for all cameras and for the events, and a new player, because it opens from both. The rules are in `docs/DESIGN.md`. The server did not change.
+Changed on purpose: Cameras shows one wall of tiles in place of a heading for each room, and a list above it chooses the room. Cameras without a room and removed ones are choices in this list. The sensitivity is no longer on the tile, because it stands on the page of the camera. In Events, the days are chosen by name, and *Other dates* opens the two date fields. The score has four steps, but an address may still hold any score. In place of the newest 200, the list shows 60 and loads earlier ones with a button. Two or more motions that make one event are called *motions*. Both pages change only what is different.
+Repaired: when the clip and the whole recording both fail, the player now says so.
+Verified on the Windows computer: 150 viewer tests pass, and the known fault in *Cameras and rooms* fails as marked. `test_cameras.py` is new. The layout check covers both pages and the player on ten sizes, with long names, large text, Verdana and Arial. Fifteen faults put into copies of the page are all noticed. One test had to be made stricter for this.
+Not verified before the push: CI, a real phone and real cameras.
+Pending, owner: *Update*, then a look at both pages and at one event on the phone. The rest is as in the entries below.
+Next step: the settings pages, with the two faults in *Cameras and rooms* and *Server* that the plan names.
+
+---
+
 ## 2026-12-31, the selected time fits on the smallest phones (this commit, after 460a063)
 
 Before: CI failed for 460a063 in the job `viewer`, in `test_the_page_of_a_camera_fits_every_size[large]`. The other six jobs passed. With large text and the wider letters of Linux, the times of a selected range left their box at 320 and 360 pixels.

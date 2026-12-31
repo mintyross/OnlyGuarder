@@ -151,7 +151,7 @@ def test_the_motion_is_shown_as_a_grid_too(admin):
         expect(page.locator(".moment-row")).to_have_count(2)
     page.get_by_role("link", name="All days").click()
     expect(page).to_have_url(f"{admin.home.url}/#/events?camera=cam-kitchen")
-    expect(page.locator(".event")).to_have_count(2)
+    expect(page.locator(".list-page .moment")).to_have_count(2)
 
 
 def test_the_buttons_jump_ten_seconds(admin):

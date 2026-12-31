@@ -50,7 +50,7 @@ def test_a_wrong_password_is_refused_and_the_right_one_opens(visit, home):
 def test_the_address_is_kept_through_the_login(visit, home):
     page = visit(home).open("#/events?camera=cam-kitchen")
     fill_login(page, ADMIN_PASSWORD)
-    expect(page.locator(".event-list .event")).to_have_count(2)
+    expect(page.locator(".list-page .moment")).to_have_count(2)
 
 
 def test_an_admin_sets_up_the_second_factor_and_logs_in_with_it(visit, strict_home):
@@ -103,13 +103,13 @@ def test_the_way_back_for_a_lost_login(visit, home):
 
 def test_a_session_that_ended_leads_to_the_login(admin):
     page = admin.open("#/cameras")
-    expect(page.locator(".camera-card")).to_have_count(3)
+    expect(page.locator(".wall-tile")).to_have_count(3)
     # Whatever the page asks for next is refused
     for path in ("/layout", "/guards/cam-kitchen/snapshot", "/guards/cam-hallway/snapshot", "/notifications"):
         admin.expected.add((401, path))
     admin.context.clear_cookies()
     expect(page.locator(".login")).to_contain_text("Your session ended. Log in again.")
-    expect(page.locator(".camera-card")).to_have_count(0)
+    expect(page.locator(".wall-tile")).to_have_count(0)
 
 
 def test_a_session_is_extended_shortly_before_its_end(admin):

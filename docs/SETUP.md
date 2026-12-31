@@ -308,14 +308,14 @@ The label and the room are stamped on every live picture and shown as subtitles 
 ## ✅ Part 4: Test it
 
 1. Open the viewer on a computer on your network: `http://192.168.1.50:8000/`. On an Android phone, use the Viewer app (part 5).
-2. You should see the **Cameras** page, with a heading for each room and a tile for each camera.
+2. You should see the **Cameras** page, with a tile for each camera and a choice of the room above them.
 3. Walk in front of a camera.
 4. Give it a few seconds, then click the camera's tile. Its page shows the live picture, with **Motion**, **Footage** and **Camera** beside it, or below it on a phone.
 5. On the same page, the admin can change the sensitivity and the recording size, and pause or resume recording.
 6. Optional: set up **alerts**. The Viewer app gets them once a phone is paired (part 5.3). As a second way, or without the app, set up **Telegram** (part 5.5). Walk in front of the camera again and check that the alert arrives.
 
 > [!IMPORTANT]
-> If a camera shows **Waiting for the first picture from this camera**, the phone has not sent its first picture yet. Give it a minute, then check *Trouble?* below.
+> If a camera shows **No picture yet**, the phone has not sent its first picture yet. Give it a minute, then check *Trouble?* below.
 
 ---
 

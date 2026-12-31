@@ -1,6 +1,6 @@
 # The look of OnlyGuarder
 
-Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes, the Dashboard and the page of a camera. The other pages have the colours, but still their old layout. The Guard, the Viewer app and the two small pages come later. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
+Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes, the Dashboard, the page of a camera, Cameras, Events and the player. The settings have the colours, but still their old layout. The Guard, the Viewer app and the two small pages come later. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
 
 ## Colours
 
@@ -46,6 +46,16 @@ The picture and its controls stand on the left, a column with *Motion*, *Footage
 A click on a row plays it in the page. The three dots open it in a window of its own, where it can be downloaded, kept or deleted.
 
 A choice between a few values is a row of buttons, built by `createChoice`. A slider is not used, because its value cannot be hit exactly on a phone. A button that shows only a picture is built by `iconButton`, which always gives it a name and a hint. The answer to a change is a short message over the page, shown by `say`. It moves nothing and goes away by itself. What stays wrong, such as a phone that does not record, stands above the picture until it is right again.
+
+## Cameras and Events
+
+Both pages begin with their filters, which are lists of equal size with a drawn sign, built by `createFilter`. The first choice of each, such as *All rooms*, leaves nothing out. What is chosen stands in the address, so a page can be linked to and stays the same after a reload.
+
+The tiles of the cameras are those of the Dashboard, built by `createWall`. They stand room by room, with the general view first. *Removed* is a choice among the rooms. A general view that is offline shows the picture of another camera in its room and says so.
+
+An event is one row or one tile, built by `momentRow` on every page. It shows a picture, the camera, the length, the time and the score as a bar. Events stand under their day, 60 at a time.
+
+The player is one window for the whole page. It comes from below on a phone. The main button leads to the timeline, and only the button that deletes is red. What it has to say stands in one line between the video and the buttons.
 
 ## Rules
 

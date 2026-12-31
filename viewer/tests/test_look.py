@@ -1,4 +1,4 @@
-"""The themes, and the frame, the Dashboard and the page of a camera on every size: nothing overflows, breaks into two lines or overlaps."""
+"""The themes, and every page in the new look on every size: nothing overflows, breaks into two lines or overlaps."""
 import pytest
 from playwright.sync_api import expect
 
@@ -11,17 +11,17 @@ LONG = "The camera behind the old cellar staircase"[:40]
 LIGHT, DARK = "rgb(236, 239, 236)", "rgb(15, 17, 16)"
 SIZES = [(320, 640), (360, 740), (390, 844), (640, 360), (768, 1024), (899, 700), (900, 700), (1024, 768), (1280, 860), (1920, 1080)]
 
-# Names every fault of the frame, the Dashboard and the page of a camera. A short name may be cut only on the smallest phones
+# Names every fault of the frame, the pages in the new look and the player. A short name may be cut only on the smallest phones
 FAULTS = r"""(long) => {
   const faults = new Set();
   const box = (each) => each.getBoundingClientRect();
   const name = (each) => (each.className || each.id || each.tagName) + ": " + each.textContent.trim().slice(0, 24);
   const seen = (each) => box(each).width > 0 && box(each).height > 0 && !each.closest("[aria-hidden=true]");
   if (document.documentElement.scrollWidth > innerWidth) faults.add("the page is wider than the screen");
-  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *, .camera-page *")].filter(seen);
+  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *, .camera-page *, .list-page *, .modal *")].filter(seen);
   for (const each of all) {
     const text = [...each.childNodes].find((node) => node.nodeType === 3 && node.data.trim());
-    if (!text || each.closest("svg, .watch-only, .tl-ticks, option, select, p.muted, .live-frame")) continue;
+    if (!text || each.closest("svg, .watch-only, .tl-ticks, option, select, p.muted, .live-frame, .modal-note")) continue;
     if (getComputedStyle(each).clipPath !== "none") continue;
     const shortens = getComputedStyle(each).textOverflow === "ellipsis";
     if (each.clientWidth && each.scrollWidth > each.clientWidth + 1 && !(shortens && (long || innerWidth < 390))) faults.add("no room for " + name(each));
@@ -29,7 +29,16 @@ FAULTS = r"""(long) => {
     range.selectNodeContents(text);
     if (new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size > 1) faults.add("two lines in " + name(each));
   }
-  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower, .camera-page, .stage, .cam-side, .day-box, .stage-bar, .stage-bar > div, .tl-bar, .choice, .day-choice, .moments:not(.tiles) > .moment-row, .facts, .control, .more-row")) {
+  for (const each of document.querySelectorAll(".filter :is(select, input)")) {
+    const style = getComputedStyle(each);
+    const pen = document.createElement("canvas").getContext("2d");
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const room = each.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    // A date is never cut, and a sign for the calendar stands beside it
+    if (each.type === "date" && pen.measureText("30/12/2026").width + 26 > room) faults.add("no room for the date");
+    if (each.selectedOptions && pen.measureText(each.selectedOptions[0].text).width > room && !long && innerWidth >= 390) faults.add("no room for the choice " + each.selectedOptions[0].text);
+  }
+  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower, .camera-page, .stage, .cam-side, .day-box, .stage-bar, .stage-bar > div, .tl-bar, .choice, .day-choice, .moments:not(.tiles) > .moment-row, .facts, .control, .more-row, .list-page, .filters, .camera-wall, .event-days, .moments.tiles, .modal, .modal-actions")) {
     const parts = [...row.children].filter(seen);
     parts.forEach((one, at) => parts.slice(at + 1).forEach((two) => {
       const [a, b] = [box(one), box(two)];
@@ -41,15 +50,15 @@ FAULTS = r"""(long) => {
     }
   }
   const edges = (parts, side) => new Set([...parts].filter(seen).map((part) => Math.round(box(part)[side])));
-  const page = document.querySelector(".camera-page") ? ".stage, .day-box" : ".dash > *";
+  const page = document.querySelector(".camera-page") ? ".stage, .day-box" : ".dash > *, .list-page > *";
   if (edges(document.querySelectorAll(page), "left").size > 1) faults.add("the left edges differ");
-  const last = document.querySelector(".camera-page") ? ".cam-side, .day-box" : ".dash > *";
+  const last = document.querySelector(".camera-page") ? ".cam-side, .day-box" : ".dash > *, .list-page > *";
   if (edges(document.querySelectorAll(last + ", .topbar-tools"), "right").size > 1) faults.add("the right edges differ");
-  for (const parts of [".stage-bar > div > :is(.btn, select)", ".tl-bar > :is(.btn, .choice, .day-choice)"]) {
+  for (const parts of [".stage-bar > div > :is(.btn, select)", ".tl-bar > :is(.btn, .choice, .day-choice)", ".filters > *", ".modal-actions .btn"]) {
     if (edges(document.querySelectorAll(parts), "height").size > 1) faults.add("not equally high: " + parts);
   }
   if (edges(document.querySelectorAll(".bell, .mode-switch .segmented, .pause-camera, #page-back"), "height").size > 1) faults.add("the controls of the bar differ in height");
-  for (const each of document.querySelectorAll(".topbar :is(a, button), .nav :is(a, button), .dash :is(a, button), .camera-page :is(a, button)")) {
+  for (const each of document.querySelectorAll(".topbar :is(a, button), .nav :is(a, button), .dash :is(a, button), .camera-page :is(a, button), .list-page :is(a, button), .modal :is(a, button)")) {
     if (seen(each) && !each.closest(".watch-only") && Math.min(box(each).width, box(each).height) < 18) faults.add("too small: " + name(each));
   }
   return [...faults];
@@ -74,7 +83,7 @@ FAINT = r"""() => {
   for (const each of document.querySelectorAll("body *")) {
     const text = [...each.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
     const box = each.getBoundingClientRect();
-    if (!text || !box.width || !box.height || each.closest("script, style, option, svg, .tile-text, :disabled")) continue;
+    if (!text || !box.width || !box.height || each.closest("script, style, option, svg, :disabled")) continue;
     const [a, b] = [light(parse(getComputedStyle(each).color)), light(behind(each))];
     const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     if (contrast < 4.5) faults.add(`${contrast.toFixed(1)} ${each.className || each.tagName}: ${each.textContent.trim().slice(0, 30)}`);
@@ -137,6 +146,40 @@ def test_the_page_of_a_camera_fits_every_size(admin, content):
         if faults:
             found[name] = faults
     assert {name: faults for name, faults in found.items() if faults} == {}
+
+
+@pytest.mark.parametrize("content", ["short", "long", "large"])
+def test_the_lists_and_the_player_fit_every_size(admin, content):
+    label = LONG if content == "long" else "Kitchen"
+    admin.home.ask("PUT", "/admin/guards/cam-kitchen/setup", json={"label": label, "room_id": admin.home.kitchen, "general_view": False})
+    found = {}
+    large = "document.head.append(Object.assign(document.createElement('style'), { textContent: 'html { font-size: 125%; }' }))"
+    for address in ("cameras", "cameras?room=none", "events", "events?from=2026-01-01&to=2026-12-31&camera=cam-kitchen"):
+        page = admin.open(f"#/{address}")
+        page.reload()
+        expect(page.locator(".wall-tile, .list-page .moment, .event-days .muted").first).to_be_visible()
+        expect(page.locator("#view")).not_to_contain_text("Loading")
+        if content == "large":
+            page.evaluate(large)
+        found[address] = faults_on_every_size(page, content != "short")
+        page.set_viewport_size(LAPTOP)
+    page = admin.open("#/events")
+    expect(page.locator(".list-page .moment")).to_have_count(3)
+    page.get_by_role("button", name="Grid").click()
+    found["grid"] = faults_on_every_size(page, content != "short")
+    page.set_viewport_size(LAPTOP)
+    page.locator(".list-page .moment", has_text=label).first.click()
+    expect(page.locator(".modal-actions .btn")).to_have_count(4)
+    found["player"] = faults_on_every_size(page, content != "short")
+    assert {name: faults for name, faults in found.items() if faults} == {}
+
+
+def test_the_player_comes_from_below_on_a_phone(phone):
+    page = phone.open("#/events")
+    page.locator(".list-page .moment", has_text="Kitchen camera").first.click()
+    box = page.locator(".modal").bounding_box()
+    assert (box["x"], box["width"]) == (0, PHONE["width"])
+    assert box["y"] > 0 and abs(box["y"] + box["height"] - PHONE["height"]) < 1
 
 
 def test_the_page_of_a_camera_fills_the_screen_without_scrolling(admin):
@@ -214,6 +257,13 @@ def test_every_text_can_be_read(visit, home, scheme):
             expect(page.locator(".toast")).to_be_visible()
             found["toast"] = page.evaluate(FAINT)
             page.locator(".toast").click()
+        if address == "events":
+            page.locator(".list-page .moment", has_text="Front door").click()
+            found["player without footage"] = page.evaluate(FAINT)
+            page.keyboard.press("Escape")
+            page.locator(".list-page .moment", has_text="Kitchen camera").first.click()
+            found["player"] = page.evaluate(FAINT)
+            page.keyboard.press("Escape")
     assert {address: faults for address, faults in found.items() if faults} == {}
 
 
@@ -237,7 +287,7 @@ def test_the_bar_of_the_phone_floats_and_names_the_open_page(phone):
 
 def test_the_end_of_every_page_is_above_the_bar(phone):
     page = phone.open("#/dashboard")
-    for address, last in (("dashboard", ".dash-lower"), ("camera/cam-kitchen", ".cam-side .more-row"), ("events", ".event-list"), ("settings", ".settings-section-list")):
+    for address, last in (("dashboard", ".dash-lower"), ("camera/cam-kitchen", ".cam-side .more-row"), ("cameras", ".camera-wall"), ("events", ".list-page .box"), ("settings", ".settings-section-list")):
         page.goto(f"/#/{address}")
         page.locator(last).wait_for()
         page.wait_for_load_state("networkidle")
