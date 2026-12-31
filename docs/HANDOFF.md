@@ -1,4 +1,13 @@
-## 2026-12-31, documents for visitors and the way to 1.0 (this commit, after 6f382f0)
+## 2026-12-31, the screen tests keep their copy of Android (this commit, after 72d6b54)
+
+Before: CI passed for 72d6b54 in all eight jobs. For 51f18e5 the job `guard` failed with the same Guard code: 16 screen tests load a copy of Android from Maven while they run, and that server refused.
+Done: CI and the release of the Viewer app keep this copy between runs, in a cache that is renewed when the build file of the app changes.
+Not verified before the push: CI. The first run after a renewal still loads it.
+Next step: the way to 1.0 in section 7 of `docs/RELEASE_1_PLAN.md`. The owner tests first.
+
+---
+
+## 2026-12-31, documents for visitors and the way to 1.0 (51f18e5 and 72d6b54, after 6f382f0)
 
 Before: CI passed for 6f382f0 in all eight jobs. The owner asked for README, documents and everything else for the release, but **no tag and no release before their own tests**.
 Done: a new README, `docs/HOW_IT_WORKS.md`, `docs/RESULTS.md`, `docs/PLANS.md`, `CONTRIBUTING.md`, `CHANGELOG.md` and forms for bugs, ideas and tested devices. `docs/SETUP.md` installs from the released package, explains the storage limit and helps when a disk or a phone is full. Until server 1.0.0 is out, a note there says to take the newest state instead. All pictures show drawn rooms, made by `viewer/tests/pictures.py`.

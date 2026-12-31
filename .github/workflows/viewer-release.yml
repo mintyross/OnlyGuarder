@@ -20,6 +20,11 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: "platforms;android-34"
+      # The screen tests load a copy of Android while they run. Kept here, a refusal of that server fails nothing
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-viewer-app-${{ hashFiles('viewer-app/app/build.gradle.kts') }}
       - name: Validate tag and signing secrets
         env:
           TAG: ${{ github.ref_name }}
