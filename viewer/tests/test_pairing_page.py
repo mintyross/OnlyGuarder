@@ -148,7 +148,7 @@ def new(decision, title):
         self.shows(title)
         if decision == "refuse":
             self.decide({"refused": True})
-            self.shows("This computer was not added")
+            self.shows("Not added")
     return reach
 
 

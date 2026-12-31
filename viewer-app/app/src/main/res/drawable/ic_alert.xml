@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The sign of the app without the wide edge that a launcher icon needs -->
+<!-- The sign of the app, for its notifications -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="54"
-    android:viewportHeight="54">
+    android:viewportWidth="24"
+    android:viewportHeight="24">
     <path
-        android:fillColor="#FFFFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M27,3 L52,24 L47,24 L47,51 L7,51 L7,24 L2,24 Z M21,22 L21,42 L38,32 Z" />
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12 3l8 2.8v6c0 5-3.6 8-8 9.4-4.4-1.4-8-4.4-8-9.4v-6zM10.3 8.4l5 2.9-5 2.9z" />
 </vector>

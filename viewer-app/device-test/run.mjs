@@ -122,6 +122,7 @@ async function setUp() {
   mode = "home"; seen = [];
   start();
   if (canTouch) {
+    await press("Type the address");
     const field = await until(() => texts().find((node) => node.type.endsWith("EditText")), 20, 700);
     touch(field); await wait(500);
     shell(`input text 127.0.0.1:${BETWEEN}`);
@@ -205,7 +206,7 @@ const parts = {
     if (canTouch) {
       await pressInPage("App settings");
       report("app settings", await shows("Forget this home"));
-      await press("Close");
+      shell("input keyevent 4"); await wait(700);
       await inPage(() => { window.answer = null; setTimeout(() => { window.answer = confirm("A question?"); }, 0); });
       report("a question of the page", await shows("A question?") && !texts().some((node) => node.text.includes("invalid")));
       await press("OK");
@@ -266,7 +267,7 @@ const parts = {
       report("a tap leads straight to Android's question", await shows("Cancel"), `${Date.now() - tapped} ms`);
       await press("Cancel");
       report("the app says that nothing was installed", await shows("The update was not installed.") && version() === "0.0.1");
-      await press("Close"); adb("logcat", "-c"); // The next check reads only its own answer
+      shell("input keyevent 4"); adb("logcat", "-c"); // The next check reads only its own answer
     }
     adb("shell", "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME"); await wait(2500);
     report("the installation is planned", shell(`dumpsys jobscheduler ${app}`).includes("UpdateJob"));

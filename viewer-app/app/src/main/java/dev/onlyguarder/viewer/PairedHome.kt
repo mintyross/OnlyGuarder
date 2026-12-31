@@ -135,6 +135,6 @@ class PairedHome(private val context: Context, private val store: HomeStore, pri
     }
 
     private companion object {
-        const val CONNECTING = "Paired. Connecting…"
+        const val CONNECTING = "Connecting…"
     }
 }

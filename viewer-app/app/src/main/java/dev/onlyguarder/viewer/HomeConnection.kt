@@ -112,13 +112,13 @@ class HomeConnection(private val onMessage: (JSONObject) -> Unit = {}, private v
                 tell(JSONObject().put("type", "lost"))
             }
             if (again) continue
-            say("Paired, but there is no connection from outside at the moment.")
+            say("No connection from outside at the moment.")
             pause(PAUSES_S[minOf(failures++, PAUSES_S.size - 1)])
         }
     }
 
     private fun describe(message: JSONObject): String {
-        if (!message.getBoolean("silent")) return "Paired and connected to your home."
+        if (!message.getBoolean("silent")) return "Connected to your home."
         return silentSince(if (message.isNull("since")) null else message.getLong("since"))
     }
 

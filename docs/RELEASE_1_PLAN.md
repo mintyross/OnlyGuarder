@@ -1,6 +1,6 @@
 # Plan for the first serious release: OnlyGuarder 1.0
 
-Status: draft, written on 2026-12-31 against commit `4bf7ad2`. The owner decided that this comes before the AI, and gave the order of the steps on the same day. The details, the goals and the answers in section 10 are proposals. The preparation in section 2 is done, and of step 1 the frame, both themes, the phone menu, the Dashboard, the page of a camera, Cameras, Events, the player, the settings, everything before the login, the Guard and the pairing page are built. The Viewer app follows.
+Status: draft, written on 2026-12-31 against commit `4bf7ad2`. The owner decided that this comes before the AI, and gave the order of the steps on the same day. The details, the goals and the answers in section 10 are proposals. The preparation in section 2 is done, and of step 1 the frame, both themes, the phone menu, the Dashboard, the page of a camera, Cameras, Events, the player, the settings, everything before the login, the Guard, the pairing page and the Viewer app are built. What the owner missed after the first try is listed at the end of step 1.
 
 ## The plan in short
 
@@ -87,6 +87,23 @@ The tests of the viewer do not belong in `server/tests`. The Update button runs 
 **Battery and upload queue on the page of a camera come after the design**, as the owner decided on 2026-12-31. The page has a place for both and shows it as soon as `GET /layout` sends `battery` and `queue_size` for a camera. The Guard already sends both with every heartbeat and the server keeps them, but only `GET /admin/guards` passes them on. So the server needs a small change, with a test, and the Guard probably none.
 
 **The pairing page at Cloudflare changes once.** Every change of its files changes the checksum of the introducer, and each home must then approve an update at Cloudflare. So this page is done in one go.
+
+### After the first try of the new design
+
+The owner tried the new design on 2026-12-31 and named what is missing. These can wait for the hunt for bugs in step 3, where more will turn up. Colour and animations change the design itself, so a draft of the colours is shown first.
+
+| What the owner saw | What to do |
+| --- | --- |
+| The system is too plain | An accent colour for the logo, progress bars and key buttons, in the viewer and both apps. Until now a colour always has a meaning, so the accent must not look like *runs*, *motion* or *error*, and `DESIGN.md` gets the new rule |
+| A pinch on the timeline only moves the playback | A pinch zooms the timeline |
+| The back gesture closes the app | It goes back to the page before, and first closes an open window |
+| Three windows lie on top of each other when a device is logged out | Only one window is seen at a time, everywhere |
+| Pages snap into place | Short, calm animations for pages, windows and lists, and none for people who switched them off |
+| The settings tear when they are scrolled: the bar on top comes loose, and `settings-nav` leaves a gap below | Repair the scrolling, or leave out the parts that stand still |
+| Buttons turn blue when they are pressed on a phone | They get a touched state in the colours of the design |
+| *People* and *Cameras* in the settings are only lists | **Later:** a drawing of people and cameras, maybe with zones and connections that can be moved |
+
+Found while trying the Viewer app: on a phone on its side, the sign at the top of the rail is slightly cut.
 
 ## 4. Step 2: tidy up
 

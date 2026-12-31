@@ -13,6 +13,8 @@ function showTheme() {
   const kept = localStorage.getItem("theme");
   const theme = ["light", "dark"].includes(kept) ? kept : "system";
   document.documentElement.classList.toggle("light", theme === "light" || (theme === "system" && systemIsLight.matches));
+  // The Viewer app gives its own bars and pages the same colours. An older one does not ask for this
+  window.OnlyGuarderApp?.look?.(theme, Boolean(document.body?.classList.contains("signed-in")));
   return theme;
 }
 
@@ -6737,6 +6739,7 @@ function clearSignedInPage() {
   stopUpdateWatch();
   stopCameraPage();
   document.body.classList.remove("signed-in");
+  showTheme();
   if (footagePlayer) footagePlayer.hide();
   $("nav").hidden = true;
   $("nav-settings").classList.remove("waits");
@@ -6938,6 +6941,7 @@ function showRecovery(name, isViewer = false) {
 
 function showSession() {
   document.body.classList.add("signed-in");
+  showTheme();
   $("nav").hidden = false;
   $("bell").hidden = false;
   $("nav-settings").hidden = false;

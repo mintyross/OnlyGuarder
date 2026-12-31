@@ -123,7 +123,7 @@ async function pair({ secret, fingerprint }) {
       }
       const result = await readAnswer(shared, "result", message.data, key.publicKey, { fingerprint, serverKey });
       if (result.refused) {
-        show("This computer was not added", "Somebody pressed Refuse in the viewer.");
+        show("Not added", "Somebody pressed Refuse in the viewer.");
         return;
       }
       await save({ id: result.id, privateKey: key.privateKey });

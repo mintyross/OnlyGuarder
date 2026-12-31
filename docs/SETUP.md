@@ -161,7 +161,7 @@ Tailscale lets you open the viewer from outside your home, without opening anyth
    tailscale ip -4
    ```
 
-5. On a watching computer, open `http://<tailscale address>:8000/`. The viewer should load as it does at home. On a phone, type `<tailscale address>:8000` in the Viewer app as the second address of your home.
+5. On a watching computer, open `http://<tailscale address>:8000/`. The viewer should load as it does at home. On a phone, type `<tailscale address>:8000` in the Viewer app, under **App settings**, as the second address.
 
 > [!NOTE]
 > The Tailscale address works only while both devices are online and signed in to the same account.
@@ -330,7 +330,7 @@ The **OnlyGuarder Viewer** shows everything that the website shows, on Android 8
 
 1. On the phone, open the [releases](https://github.com/mintyross/OnlyGuarder/releases) and take `OnlyGuarder-Viewer.apk` from the newest release named *OnlyGuarder Viewer*.
 2. Open the file and allow the installation.
-3. At home, on your own Wi-Fi, type the address of your server, for example `192.168.1.50:8000`, and tap **Connect**. The app remembers this server and accepts no other one.
+3. At home, on your own Wi-Fi, tap **Type the address**, enter the address of your server, for example `192.168.1.50:8000`, and tap **Connect**. The app remembers this server and accepts no other one.
 
 The app looks for new versions by itself and installs them while it is closed, if the phone allows it. To update at once, tap **Look for a new version** under **App settings**, then **Install**, and confirm Android's question. The app closes during the update, and you open it again.
 
@@ -341,7 +341,7 @@ A paired device has its own key, and your home knows it. **A paired device shows
 You need the outside connection from part 1.8 and your second factor. **Only an admin can pair devices, and only at home**, not through Tailscale. Open the viewer with the address that your other devices use too, such as `http://192.168.1.50:8000`.
 
 1. In the viewer, open **Settings**, **Security**, and tap **Pair a device**. For another person, open **People**, tap the account, then **Paired devices**, and tap **Pair a device** there. That person needs a second factor first.
-2. **For a phone**, open the app on it and tap **Scan a code**, or **Scan a pairing code** under **App settings**. If the viewer is already open in the app on this phone, tap **Pair this phone** instead. **For the computer you are using**, click **Pair this computer**. Chrome and Edge work.
+2. **For a phone**, open the app on it and tap **Scan a code**. If it already knows your home, tap **Scan a pairing code** under **App settings**. If the viewer is already open in the app on this phone, tap **Pair this phone** instead. **For the computer you are using**, click **Pair this computer**. Chrome and Edge work.
 3. The new device shows *Waiting for your home*. In the viewer, check its name and press **Add this device**.
 
 > [!IMPORTANT]

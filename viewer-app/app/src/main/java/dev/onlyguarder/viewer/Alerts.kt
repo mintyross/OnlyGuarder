@@ -117,7 +117,7 @@ object Alerts {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val build = {
-            Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_alert).setColor(context.getColor(R.color.accent))
+            Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_alert)
                 .setWhen(time).setShowWhen(true).setContentIntent(open).setAutoCancel(true)
                 .setOnlyAlertOnce(isUpdate)
         }
@@ -297,11 +297,12 @@ object Alerts {
     }
 
     /** The state for the app settings. */
-    fun describe(context: Context): String {
+    fun state(context: Context): AlertState {
         val store = AlertStore(context)
-        if (!store.isOn) return "Alerts are off on this phone."
-        if (!canShow(context)) return "Alerts are on, but notifications are not allowed for this app, so nothing is shown."
-        return "Alerts are on. The last message from your home came ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(store.heardAt))}."
+        if (!store.isOn) return AlertState.Off
+        if (!canShow(context)) return AlertState.Blocked
+        val heardAt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(store.heardAt))
+        return AlertState.On(heardAt, Silence.mayAskWhileAsleep(context))
     }
 }
 

@@ -22,9 +22,9 @@ import android.view.Gravity
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -42,30 +42,27 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preview = SurfaceView(this)
-        words = TextView(this).apply {
-            text = "Point the camera at the code in the viewer."
-            textSize = 16f
+        // Always dark, because it lies on the picture
+        val parts = Parts(Look.of(this, Theme.DARK))
+        words = parts.words("Point the camera at the code in the viewer.").apply {
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val gap = (16 * resources.displayMetrics.density).toInt()
         val below = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xB0000000.toInt())
-            setPadding(gap, gap, gap, gap)
-            addView(words)
-            addView(Button(this@ScanActivity).apply {
-                text = "Cancel"
-                isAllCaps = false
-                setOnClickListener { finish() }
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = gap })
+            background = parts.shape(R.color.surface, R.color.line, Parts.CORNER)
+            setPadding(parts.dp(16), parts.dp(16), parts.dp(16), parts.dp(16))
+            addView(words, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(parts.button("Cancel", isMain = false) { finish() }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = parts.dp(16) })
         }
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             fitsSystemWindows = true
             addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
-            addView(below, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            val place = FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM)
+            addView(below, place.apply { setMargins(parts.dp(12), parts.dp(12), parts.dp(12), parts.dp(12)) })
         })
+        Look.paintBars(window, parts.look, android.R.color.black, android.R.color.black)
         preview.holder.addCallback(this)
         if (!isAllowed()) requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
     }
@@ -73,7 +70,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
     private fun isAllowed() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
-        if (isAllowed()) open() else words.text = "Without the camera, the app cannot scan. You can allow it in the settings of Android, or log in and press \"Pair this phone\" in the viewer."
+        if (isAllowed()) open() else words.text = "The app may not use the camera. Allow it in the settings of Android, or log in and press Pair this phone in the viewer."
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) = Unit

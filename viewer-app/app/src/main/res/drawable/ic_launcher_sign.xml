@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shield of OnlyGuarder, with a play sign in the place of the lens that the Guard has. The wide edge is for the launcher -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="2.3"
+        android:scaleY="2.3"
+        android:translateX="26.4"
+        android:translateY="26.2">
+        <path
+            android:strokeColor="#FFF3F5F2"
+            android:strokeWidth="1.7"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M12 3l8 2.8v6c0 5-3.6 8-8 9.4-4.4-1.4-8-4.4-8-9.4v-6zM10.3 8.4l5 2.9-5 2.9z" />
+    </group>
+</vector>

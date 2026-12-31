@@ -89,7 +89,7 @@ class HomeConnectionTest {
         val newThread = new.begin()
         val newSocket = accepted.next()
         newSocket.say(CONNECTED)
-        assertEquals("Paired and connected to your home.", said.next())
+        assertEquals("Connected to your home.", said.next())
 
         mayGoOn.countDown()
         assertTrue("the old one is closed", accepted.next().isClosedByApp())
@@ -147,7 +147,7 @@ class HomeConnectionTest {
         accepted.next().run { say("{\"type\":\"refused\",\"error\":\"used\",\"newer_than\":${now + 2 * hour}}"); close() }
         assertEquals(now + 2 * hour + 1, times.next())
         accepted.next().say(CONNECTED)
-        assertEquals("Paired and connected to your home.", said.next())
+        assertEquals("Connected to your home.", said.next())
         connection.stop()
         assertTrue(running.hasEnded())
     }
@@ -203,6 +203,6 @@ class HomeConnectionTest {
 
     private companion object {
         const val CONNECTED = "{\"type\":\"home\",\"silent\":false}"
-        const val NO_CONNECTION = "Paired, but there is no connection from outside at the moment."
+        const val NO_CONNECTION = "No connection from outside at the moment."
     }
 }

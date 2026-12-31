@@ -1,3 +1,18 @@
+## 2026-12-31, the Viewer app in the new look (this commit, after b27fd81)
+
+Before: CI failed for b27fd81 in one test of the viewer. On Linux, whose letters are wider, the title *This computer was not added* of the pairing page took two lines at 320 pixels. It is now *Not added*. The other six jobs passed.
+Done: the Viewer app has the colours, both themes and the sign of the others, and an icon that belongs to that of the Guard. The page tells the app its theme, and the bars of Android follow. The app's own pages are new: *Connecting*, *No connection*, *Connect to your home*, *App settings* and the scanner. `MainActivity.kt` gave them to `OwnPages.kt`, `Parts.kt`, `MessageLine.kt` and `Look.kt`.
+Changed on purpose: the first start offers the code and the address one after the other. The second address is only under *App settings*. The back gesture leaves *App settings* and the page for the address without closing the app. An unused way to `/admin` is gone.
+Repaired: news from home, or a new network, could close *App settings* while somebody was typing there. The app stayed dark when the viewer was light.
+Verified on the Windows computer: 132 tests of the app and 250 of the viewer pass. New are 33 in the app. They measure 16 states on five sizes with three sizes of letters, check the contrast in both themes, press every button, and open the real window, also as Android 10. Eight faults put into a copy are noticed, one of them only after a test was made stricter.
+Verified on an emulator (Android 17) with a throwaway home: first start, address, login, all three themes while the phone changes its own, *App settings*, the question before forgetting, the look for a new version, a home that is gone and comes back, letters at 200%, the phone on its side, a dark start on a light phone, and the scanner.
+Not verified: CI, a real phone, a real pairing and alerts with the new pages, and a video in full screen. The scripts in `viewer-app/device-test/` have the new words but were not run.
+The owner tried the design and named what is missing. The list stands at the end of step 1 in `docs/RELEASE_1_PLAN.md`, and can wait for step 3.
+Pending, owner: *Update server* and then the introducer. Phones get the new Viewer app only with a release. The rest is as in the entries below.
+Next step: `GET /layout` sends the battery and the upload queue. Then the accent colour as a draft, and step 2 of the plan.
+
+---
+
 ## 2026-12-31, the pairing page in the new look (this commit, after e487947)
 
 Before: CI passed for e487947 in all seven jobs. The owner asked for the pairing page at Cloudflare next.

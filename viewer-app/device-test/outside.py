@@ -317,6 +317,8 @@ def pair(home):
     for _ in range(3):
         time.sleep(1)
         open_app()
+        if until(lambda: next((node for node in nodes() if node[0] == "Type the address"), None), 10):
+            press("Type the address")
         field = until(lambda: next((node for node in nodes() if "EditText" in node[2]), None), 10)
         if field:
             break

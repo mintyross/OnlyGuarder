@@ -1,7 +1,6 @@
 package dev.onlyguarder.viewer
 
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.net.Uri
@@ -31,8 +30,11 @@ interface PageHost {
     fun openOutside(uri: Uri)
     fun openCloudflare(page: String)
     fun openTelegram(bot: String, code: String)
-    fun openedSetupPage()
     fun openSettings()
+
+    /** The theme that was chosen in the page, and whether the page has its bar on top. */
+    fun lookOfPage(theme: String, hasBar: Boolean)
+    fun ask(question: String, answer: (Boolean) -> Unit)
     fun pair(link: String)
     fun copy(text: String)
     fun print()
@@ -97,7 +99,7 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url
             if (isOurs(uri) && (uri.path.orEmpty() in listOf("", "/") || isDownload(uri))) return false
-            if (isOurs(uri)) host.openedSetupPage() else if (uri.scheme == "otpauth") host.openOutside(uri)
+            if (uri.scheme == "otpauth") host.openOutside(uri)
             return true
         }
 
@@ -185,6 +187,9 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
         fun openSettings() { post { host.openSettings() } }
 
         @JavascriptInterface
+        fun look(theme: String, hasBar: Boolean) { post { host.lookOfPage(theme, hasBar) } }
+
+        @JavascriptInterface
         fun pair(link: String) { post { host.pair(link) } }
 
         @JavascriptInterface
@@ -213,18 +218,9 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
             return leavesWithoutAsking
         }
 
-        // Without these two, Android names an address that does not exist above the question
+        // Without this, Android names an address that does not exist above the question
         override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            AlertDialog.Builder(context).setMessage(message)
-                .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> result.cancel() }
-                .setOnCancelListener { result.cancel() }.show()
-            return true
-        }
-
-        override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            AlertDialog.Builder(context).setMessage(message).setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-                .setOnCancelListener { result.confirm() }.show()
+            host.ask(message) { isSure -> if (isSure) result.confirm() else result.cancel() }
             return true
         }
     }

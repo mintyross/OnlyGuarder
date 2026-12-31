@@ -56,6 +56,12 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        // The app's own pages are drawn in the tests
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { it.maxHeapSize = "1g" }
+    }
+
     buildFeatures {
         buildConfig = true
     }
@@ -67,4 +73,5 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // The unit test android.jar has only stubs of org.json
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

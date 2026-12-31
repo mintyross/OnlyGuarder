@@ -285,6 +285,26 @@ def test_the_theme_is_chosen_and_kept(admin):
     expect(body).to_have_css("background-color", LIGHT)
 
 
+def test_the_viewer_app_hears_the_theme_and_the_bar(visit, home):
+    guest = visit(home, size=PHONE, app=True, color_scheme="light")
+    guest.page.add_init_script("window.heard = []; OnlyGuarderApp.look = (theme, hasBar) => window.heard.push([theme, hasBar]);")
+    page = guest.open()
+    expect(page.locator("form")).to_be_visible()
+    assert page.evaluate("heard.at(-1)") == ["system", False]
+    guest.log_in(ADMIN, ADMIN_PASSWORD).open("#/dashboard")
+    page.reload()
+    expect(page.locator("#nav")).to_be_visible()
+    assert page.evaluate("heard.at(-1)") == ["system", True]
+    page.goto("/#/settings/theme")
+    page.get_by_role("button", name="Dark").click()
+    assert page.evaluate("heard.at(-1)") == ["dark", True]
+    page.reload()
+    expect(page.locator("#nav")).to_be_visible()
+    assert page.evaluate("heard[0]") == ["dark", False]
+    page.evaluate("clearSignedInPage()")
+    assert page.evaluate("heard.at(-1)") == ["dark", False]
+
+
 def test_the_theme_follows_the_system_only_when_told(admin):
     page = admin.open("#/settings/theme")
     body = page.locator("body")

@@ -1,6 +1,6 @@
 # The look of OnlyGuarder
 
-Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes, the Dashboard, the page of a camera, Cameras, Events, the player, the settings and the login. The Guard and the pairing page of the introducer follow it too, and the Viewer app comes next. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
+Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes, the Dashboard, the page of a camera, Cameras, Events, the player, the settings and the login. The Guard, the pairing page of the introducer and the Viewer app follow it too. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
 
 ## Colours
 
@@ -83,7 +83,15 @@ It has three pages, *Camera*, *Setup* and *Device*, and the title of the first i
 
 The lock is the door of the Guard, in the form of the login. Behind it nothing of the app exists on the screen, not even for a screen reader, and no window can stand over it. It says that recording goes on only while that is true.
 
-The icon is the sign on the dark surface. The Viewer app gets a matching one.
+The icon is the sign on the dark surface. The one of the Viewer app has a play sign in the place of the lens, so the two can be told apart on one phone.
+
+## The Viewer app
+
+The page tells the app its theme and whether its bar on top is there, with `OnlyGuarderApp.look`. The bars of Android then have the colour of what they touch, and the app keeps the theme for its next start. With *System*, both follow the phone.
+
+The app has only two forms of its own pages, in `OwnPages.kt`: the door, like the login, and *App settings*, with a bar and boxes like the settings of the viewer. `Parts.kt` builds their parts, and the colours are in `res/values` and `res/values-night`. `LookTest` compares them with the viewer, and `OwnPagesTest` measures every state.
+
+What the app has to say stands in a line below the page and not over it, because the page may need an answer in the same moment, such as *Add this device*. What Android itself draws in the page, such as an open list, follows the theme of the phone.
 
 ## Rules
 

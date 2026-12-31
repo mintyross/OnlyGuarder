@@ -11,7 +11,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Typeface
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -25,80 +25,63 @@ import android.os.SystemClock
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.Settings
-import android.text.InputType
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebStorage
-import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.ScrollView
-import android.widget.TextView
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
-/** The only window of the app: the viewer page, the app's own panels above it, and a line for messages below it. */
-class MainActivity : Activity(), PageHost {
+/** The only window of the app: the viewer page, the app's own pages above it, and a line for messages below it. */
+class MainActivity : Activity(), PageHost, OwnPageActions {
     private val store by lazy { HomeStore(this) }
     private val server by lazy {
         val outside = Outside(::pairedPhone, HomeLine.ForOutside(applicationContext), { LinePage(applicationContext, it) })
         HomeServer(store, HomeLine.appName, outside, ::homeWaitMs).apply {
-            onSearchOutside = { runOnUiThread { connecting?.text = "Your home does not answer in this network. Connecting from outside…" } }
+            onSearchOutside = { runOnUiThread { searchesOutside() } }
             onOtherWay = { isOutside -> runOnUiThread { changeWay(isOutside) } }
         }
     }
-    private val pairedHome: PairedHome by lazy { PairedHome(applicationContext, store) { runOnUiThread { statusLine?.text = pairedHome.status } } }
+    private val pairedHome: PairedHome by lazy { PairedHome(applicationContext, store) { runOnUiThread { ownView?.showPairing(pairedHome.status) } } }
     private val workers = Executors.newFixedThreadPool(6)
     private lateinit var frame: FrameLayout
     private lateinit var page: ViewerPage
-    private lateinit var panel: ScrollView
-    private lateinit var line: LinearLayout
+    private lateinit var above: FrameLayout
+    private lateinit var line: MessageLine
+    private lateinit var theme: Theme
+    private lateinit var parts: Parts
+    // The page of the app itself that is open, and how it is drawn
+    private var own: OwnPage? = null
+    private var ownView: OwnPageView? = null
+    // Whether the viewer shows its bar on top, which it does only after the login
+    private var pageHasBar = false
     private var problem: HomeProblem? = null
     private var fullScreen: View? = null
     private var closeFullScreen: WebChromeClient.CustomViewCallback? = null
     private var waitingDownload: String? = null
     private var installAfterPermission = false
     private var runningDownloads = 0
-    // Shows the state of the pairing while a panel with it is open
-    private var statusLine: TextView? = null
-    // Says what is tried while the viewer opens
-    private var connecting: TextView? = null
     private val main = Handler(Looper.getMainLooper())
     private var leftAt: Long? = null
     private var isPairing = false
     private var isChangingAlerts = false
     // The words of the alert that was tapped, for a place where the viewer cannot be reached
     private var tappedAlert: String? = null
-    // The text and the bar in the line for messages, while a step takes time
-    private var progress: Pair<TextView, ProgressBar>? = null
 
     // Lifecycle
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        theme = Theme.load(this)
+        parts = Parts(Look.of(this, theme))
         page = ViewerPage(this, server, workers, this)
-        panel = ScrollView(this).apply {
-            setBackgroundColor(getColor(R.color.background))
-            isFillViewport = true
-            isClickable = true
-        }
-        line = LinearLayout(this).apply {
-            setBackgroundColor(getColor(R.color.surface))
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(6), dp(8), dp(6))
-            minimumHeight = dp(48)
-            visibility = View.GONE
-        }
-        val above = FrameLayout(this).apply { addView(page); addView(panel) }
+        line = MessageLine(this, parts) { paintBars() }
+        above = FrameLayout(this).apply { addView(page) }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(above, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -106,10 +89,11 @@ class MainActivity : Activity(), PageHost {
         }
         frame = FrameLayout(this).apply { fitsSystemWindows = true; addView(column) }
         setContentView(frame)
+        repaint()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networks)
         Updates.planDailyCheck(this)
         if (savedInstanceState == null) noteTappedAlert(intent)
-        if (store.addresses.isEmpty() || store.key == null) showHomePanel() else openViewer(savedInstanceState?.getString("part"))
+        if (store.addresses.isEmpty() || store.key == null) show(OwnPage.Welcome) else openViewer(savedInstanceState?.getString("part"))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -172,8 +156,9 @@ class MainActivity : Activity(), PageHost {
     override fun onBackPressed() {
         when {
             fullScreen != null -> closeFullScreen?.onCustomViewHidden()
-            panel.visibility == View.VISIBLE && page.openPart != null && problem == null -> hidePanel()
-            panel.visibility == View.VISIBLE -> finish()
+            own is OwnPage.Settings -> closeOwnPage()
+            own is OwnPage.Address -> show(OwnPage.Welcome)
+            own != null -> finish()
             page.canGoBack() && page.openPart != "/dashboard" -> page.goBack()
             else -> finish()
         }
@@ -184,10 +169,50 @@ class MainActivity : Activity(), PageHost {
         override fun onAvailable(network: Network) {
             HomeLine.networkChanged()
             server.networkChanged()
-            runOnUiThread { if (problem is NoAnswer || problem is OutsideProblem) openViewer(page.openPart) }
+            runOnUiThread { openViewerAgain() }
         }
 
         override fun onLost(network: Network) = server.networkChanged()
+    }
+
+    // The look
+
+    override fun onConfigurationChanged(changed: Configuration) {
+        super.onConfigurationChanged(changed)
+        repaint()
+    }
+
+    override fun lookOfPage(theme: String, hasBar: Boolean) {
+        val chosen = Theme.ofName(theme)
+        val isNew = chosen != this.theme
+        this.theme = chosen
+        pageHasBar = hasBar
+        if (!isNew) return paintBars()
+        Theme.save(this, chosen)
+        repaint()
+    }
+
+    /** Draws in the chosen theme what the app itself shows. What was typed stays. */
+    private fun repaint() {
+        val look = Look.of(this, theme)
+        if (Look.isDark(look) != Look.isDark(parts.look) || frame.background == null) {
+            parts = Parts(look)
+            frame.setBackgroundColor(look.getColor(R.color.bg))
+            line.repaint(parts)
+            val typed = ownView?.typed.orEmpty()
+            when (val open = own) {
+                is OwnPage.Address -> show(OwnPage.Address(typed.first()))
+                is OwnPage.Settings -> show(open.copy(addresses = typed, pairing = pairedHome.status))
+                null -> Unit
+                else -> show(open)
+            }
+        }
+        paintBars()
+    }
+
+    private fun paintBars() {
+        val hasBar = ownView?.hasBar ?: pageHasBar
+        Look.paintBars(window, parts.look, if (hasBar) R.color.surface else R.color.bg, if (line.visibility == View.VISIBLE) R.color.surface else R.color.bg)
     }
 
     // The way to the home server
@@ -215,11 +240,15 @@ class MainActivity : Activity(), PageHost {
     /** Both ways have their own login, so the page begins again in the same place. */
     private fun changeWay(isOutside: Boolean) {
         // A page that is just loading already comes this way
-        if (isDestroyed || connecting != null) return
-        if (problem is NoAnswer || problem is OutsideProblem) return openViewer(page.openPart)
-        if (problem != null) return
+        if (isDestroyed || own is OwnPage.Connecting) return
+        if (problem != null) return openViewerAgain()
         say(if (isOutside) "You are now connected from outside." else "You are connected in your home network again.")
         page.beginAgain()
+    }
+
+    /** Does not take away the App settings while somebody types there. */
+    private fun openViewerAgain() {
+        if ((problem is NoAnswer || problem is OutsideProblem) && own !is OwnPage.Settings) openViewer(page.openPart)
     }
 
     // The viewer page
@@ -227,40 +256,43 @@ class MainActivity : Activity(), PageHost {
     private fun openViewer(part: String? = null) {
         problem = null
         server.tryAgain()
-        showPanel { connecting = text("Connecting to your home…", muted = true) }
+        show(OwnPage.Connecting())
         page.open(part)
+    }
+
+    private fun searchesOutside() {
+        if (own !is OwnPage.Connecting) return
+        own = OwnPage.Connecting(isOutside = true)
+        ownView?.showSearchOutside()
     }
 
     override fun pageShown() {
         tappedAlert = null
-        if (problem == null && store.key != null) hidePanel()
+        if (problem == null && store.key != null && own !is OwnPage.Settings) hideOwnPage()
     }
 
     override fun pageProblem(problem: HomeProblem) {
         if (store.key == null) return
         this.problem = problem
-        showPanel {
-            tappedAlert?.let { alert ->
-                title(alert.substringBefore('\n'))
-                text(alert.substringAfter('\n'))
-            }
-            title(if (problem is WrongServer) "This is not your home" else "No connection")
-            if (problem is OutsideProblem) text("Your home does not answer in this network, and the connection from outside did not work.")
-            text(problem.message.orEmpty())
-            if (pairedHome.isPaired && problem is NoAnswer) statusLine = text(pairedHome.status)
-            button("Try again") { openViewer(page.openPart) }
-            button("Change the address", quiet = true) { showHomePanel() }
-        }
+        // Somebody is just changing the address
+        if (own is OwnPage.Settings) return
+        val before = if (problem is OutsideProblem) "Your home does not answer in this network. From outside: " else ""
+        show(
+            OwnPage.NoHome(
+                title = if (problem is WrongServer) "This is not your home" else "No connection",
+                text = before + problem.message.orEmpty(),
+                seenOutside = if (pairedHome.isPaired && problem is NoAnswer) pairedHome.status else null,
+                alert = tappedAlert,
+            )
+        )
     }
 
     /** While home starts again after an update, the viewer waits by itself, so it stays open. */
     override fun outsideProblem(problem: OutsideProblem) {
-        if (panel.visibility != View.VISIBLE && (problem.isLasting || server.pageIsOutside == true)) pageProblem(problem)
+        if (own == null && (problem.isLasting || server.pageIsOutside == true)) pageProblem(problem)
     }
 
     override fun pageCrashed() = recreate()
-
-    override fun openedSetupPage() = say("Open this page on a computer: ${server.currentAddress()}/admin")
 
     override fun openOutside(uri: Uri) {
         try {
@@ -298,26 +330,14 @@ class MainActivity : Activity(), PageHost {
         fullScreen = view
         closeFullScreen = close
         frame.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        showSystemBars(false)
+        Look.showBars(window, false)
     }
 
     override fun closeFullScreen() {
         fullScreen?.let { frame.removeView(it) }
         fullScreen = null
         closeFullScreen = null
-        showSystemBars(true)
-    }
-
-    private fun showSystemBars(show: Boolean) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            val bars = window.insetsController ?: return
-            bars.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (show) bars.show(WindowInsets.Type.systemBars()) else bars.hide(WindowInsets.Type.systemBars())
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = if (show) 0 else
-                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        }
+        Look.showBars(window, true)
     }
 
     // Downloads
@@ -381,13 +401,13 @@ class MainActivity : Activity(), PageHost {
 
     private fun checkForUpdate(asked: Boolean) {
         val app = applicationContext
-        if (asked) showProgress("Looking for a new version…")
+        if (asked) line.showProgress("Looking for a new version…")
         workers.execute {
             val result = runCatching {
                 if (!asked && Updates.checkedRecently(app)) return@runCatching Updates.readyVersion(app)
                 var shown = -1
                 Updates.find(app) { version, percent ->
-                    if (asked && percent != shown) runOnUiThread { showProgress("Loading version $version: $percent %", percent) }
+                    if (asked && percent != shown) runOnUiThread { line.showProgress("Loading version $version: $percent %", percent) }
                     shown = percent
                 }
             }
@@ -410,7 +430,7 @@ class MainActivity : Activity(), PageHost {
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
-        showProgress("Preparing the update. Confirm it when Android asks. The app then closes, and you open it again.")
+        line.showProgress("Preparing the update. Confirm it when Android asks. The app then closes, and you open it again.")
         val app = applicationContext
         workers.execute {
             runCatching { Updates.install(app, asked = true) }.onFailure { runOnUiThread { say("The update was not installed: ${it.message}") } }
@@ -419,7 +439,7 @@ class MainActivity : Activity(), PageHost {
 
     // Pairing
 
-    private fun scan() {
+    override fun scan() {
         @Suppress("DEPRECATION")
         startActivityForResult(Intent(this, ScanActivity::class.java), SCAN)
     }
@@ -428,7 +448,7 @@ class MainActivity : Activity(), PageHost {
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         if (request == SCAN && result == RESULT_OK) data?.getStringExtra(ScanActivity.LINK)?.let(::pair)
         if (request == BACKGROUND && AlertStore(this).isOn) Silence.plan(this)
-        if (request == BACKGROUND && panel.visibility == View.VISIBLE && problem == null && statusLine != null) showHomePanel()
+        if (request == BACKGROUND) refreshSettings()
     }
 
     /** The viewer stays usable during this, because Add may have to be pressed on this same phone. */
@@ -454,7 +474,7 @@ class MainActivity : Activity(), PageHost {
                 } else {
                     if (Updates.appIsOpen) pairedHome.start()
                     // A code can also be the first contact with the home
-                    if (!knewHome && store.addresses.isNotEmpty()) openViewer() else if (panel.visibility == View.VISIBLE) showHomePanel()
+                    if (!knewHome && store.addresses.isNotEmpty()) openViewer() else if (own is OwnPage.Welcome || own is OwnPage.Address) openSettings() else refreshSettings()
                     afterPairing(result.getOrThrow())
                 }
             }
@@ -476,7 +496,7 @@ class MainActivity : Activity(), PageHost {
     private fun offerAlerts(words: String) {
         store.offeredAlerts = true
         say(words, stays = true, action = "Turn on alerts") { turnOnAlerts() }
-        line.postDelayed(hideLine, 30_000)
+        line.hideAfter(30_000)
     }
 
     private fun checkAlerts() {
@@ -497,37 +517,41 @@ class MainActivity : Activity(), PageHost {
         if (store.offeredBackground || Silence.mayAskWhileAsleep(this)) return
         store.offeredBackground = true
         say("${before}The app can also look by itself whether your home is still there, even while the phone sleeps.", stays = true, action = "Allow") { allowBackground() }
-        line.postDelayed(hideLine, 30_000)
+        line.hideAfter(30_000)
     }
 
     /** Android asks the person itself. Only an app outside Google's shop may do this for such a purpose. */
     @SuppressLint("BatteryLife")
-    private fun allowBackground() {
+    override fun allowBackground() {
         val question = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
         runCatching { startActivityForResult(question, BACKGROUND) }.onFailure {
             runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         }
     }
 
-    private fun turnOnAlerts(mayAsk: Boolean = true) {
+    override fun turnOnAlerts() = turnOnAlerts(mayAsk = true)
+
+    private fun turnOnAlerts(mayAsk: Boolean) {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && mayAsk) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), ALERTS)
             return
         }
         if (!Alerts.canShow(this)) {
-            say("Notifications are not allowed for this app.", stays = true, action = "Settings") { openNotificationSettings() }
+            say("Notifications are not allowed for this app.", stays = true, action = "Settings") { allowNotifications() }
             return
         }
         changeAlerts("Turning on alerts. Your home sends a first test, which can take a minute.", "Alerts are on.") { Alerts.turnOn(it) }
     }
 
-    private fun openNotificationSettings() =
+    override fun turnOffAlerts() = changeAlerts("Turning off alerts…", "Alerts are off on this phone.") { Alerts.turnOff(it) }
+
+    override fun allowNotifications() =
         startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
 
     private fun changeAlerts(during: String, after: String, change: (Context) -> Unit) {
         if (isChangingAlerts) return
         isChangingAlerts = true
-        showProgress(during)
+        line.showProgress(during)
         val app = applicationContext
         thread(name = "alert-change", isDaemon = true) {
             val error = runCatching { change(app) }.exceptionOrNull()
@@ -536,210 +560,104 @@ class MainActivity : Activity(), PageHost {
                 if (isDestroyed) return@runOnUiThread
                 say(if (error == null) after else (error as? AlertProblem)?.message ?: "That did not work. Try again later.")
                 if (error == null && AlertStore(app).isOn) offerBackground("$after ")
-                if (panel.visibility == View.VISIBLE && problem == null && statusLine != null) showHomePanel()
+                refreshSettings()
             }
         }
     }
 
-    // The app's own panels
+    // The app's own pages
 
-    override fun openSettings() = showHomePanel()
-
-    private fun showHomePanel() {
-        val known = store.key != null
-        lateinit var first: EditText
-        lateinit var second: EditText
-        lateinit var status: TextView
-        lateinit var save: Button
-        showPanel {
-            title(if (known) "App settings" else "Connect to your home")
-            if (!known) {
-                text("Do this at home, on your own Wi-Fi. The app then remembers your server and accepts no other one.")
-                button("Scan a code") { scan() }
-                text("The code is in the viewer on your computer: Settings, Security, Pair a device. Without a code, type the address:", muted = true)
-            }
-            first = field("Address of your home server", "192.168.1.50:8000", store.addresses.getOrNull(0))
-            second = field("Second address, for example through Tailscale (optional)", "", store.addresses.getOrNull(1))
-            status = text("")
-            save = button(if (known) "Save" else "Connect") { learn(first, second, status, save) }
-            if (known) {
-                text("Pairing", muted = true)
-                statusLine = text(pairedHome.status)
-                button(if (pairedHome.isPaired) "Pair again with a code" else "Scan a pairing code", quiet = true) { scan() }
-                if (pairedHome.isPaired) {
-                    text("Alerts", muted = true)
-                    text(Alerts.describe(this@MainActivity))
-                    if (!AlertStore(this@MainActivity).isOn) {
-                        button("Turn on alerts") { turnOnAlerts() }
-                    } else {
-                        if (!Alerts.canShow(this@MainActivity)) button("Allow notifications") { openNotificationSettings() }
-                        if (Silence.mayAskWhileAsleep(this@MainActivity)) {
-                            text("The app also looks by itself, about every 15 minutes, whether your home is still there. While the phone sleeps, this can take longer.")
-                        } else {
-                            text("While this phone sleeps, Android lets the app look only rarely whether your home is still there.")
-                            button("Allow it in the background") { allowBackground() }
-                        }
-                        button("Turn off alerts", quiet = true) { changeAlerts("Turning off alerts…", "Alerts are off on this phone.") { Alerts.turnOff(it) } }
-                    }
-                }
-                button("Close", quiet = true) { if (problem == null) hidePanel() else openViewer(page.openPart) }
-                text("OnlyGuarder Viewer ${BuildConfig.VERSION_NAME}", muted = true)
-                button("Look for a new version", quiet = true) { checkForUpdate(asked = true) }
-                button("Forget this home", quiet = true) { askToForget() }
-            }
-        }
+    private fun show(next: OwnPage) {
+        ownView?.let(above::removeView)
+        own = next
+        ownView = OwnPageView(parts, next, this).also { above.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        // The page below cannot be seen, so a screen reader must not find it either
+        page.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        paintBars()
     }
 
-    private fun learn(first: EditText, second: EditText, status: TextView, save: Button) {
-        val typed = listOf(first, second).map { it.text.toString().trim() }.filter { it.isNotEmpty() }
-        val addresses = typed.map { text ->
+    private fun hideOwnPage() {
+        ownView?.let(above::removeView)
+        own = null
+        ownView = null
+        page.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        paintBars()
+    }
+
+    override fun openSettings() = show(settingsNow(store.addresses))
+
+    private fun settingsNow(addresses: List<String>) = OwnPage.Settings(
+        addresses, pairedHome.isPaired, pairedHome.status, Alerts.state(this), BuildConfig.VERSION_NAME,
+    )
+
+    /** What was typed stays, because the news can come from something else. */
+    private fun refreshSettings() {
+        if (own is OwnPage.Settings) show(settingsNow(ownView?.typed.orEmpty()))
+    }
+
+    override fun closeOwnPage() = if (problem == null && page.url != null) hideOwnPage() else openViewer(page.openPart)
+
+    override fun tryAgain() = openViewer(page.openPart)
+
+    override fun typeAddress() = show(OwnPage.Address())
+
+    override fun lookForVersion() = checkForUpdate(asked = true)
+
+    override fun learn(typed: List<String>) {
+        val filled = typed.filter { it.isNotEmpty() }
+        val addresses = filled.map { text ->
             HomeAddress.parse(text) ?: run {
-                status.text = "This is not a usable address: $text. Outside your home network, only addresses with https:// are allowed."
+                ownView?.showFault("$text is not a usable address. Outside your home network, only addresses with https:// are allowed.")
                 return
             }
         }.distinct()
         if (addresses.isEmpty()) {
-            status.text = "Type the address that you open on your computer to see the cameras."
+            ownView?.showFault("Type the address that you open on your computer.")
             return
         }
-        save.isEnabled = false
-        status.text = "Connecting…"
+        ownView?.showBusy(true)
         workers.execute {
             val error = runCatching { server.learn(addresses) }.exceptionOrNull()
             runOnUiThread {
-                save.isEnabled = true
-                if (error == null) openViewer(page.openPart) else status.text = error.message
+                if (isDestroyed) return@runOnUiThread
+                ownView?.showBusy(false)
+                if (error == null) openViewer(page.openPart) else ownView?.showFault(error.message)
             }
         }
     }
 
-    private fun askToForget() {
-        AlertDialog.Builder(this).setTitle("Forget this home?")
-            .setMessage(
-                "The app forgets the address, the server and your login. Your recordings stay on the server." +
-                    if (pairedHome.isPaired) " Also remove this phone in the viewer, under Security, Paired devices." else ""
-            )
-            .setPositiveButton("Forget") { _, _ ->
-                workers.execute {
-                    pairedHome.forget()
-                    server.forgetHome()
-                    runOnUiThread {
-                        WebStorage.getInstance().deleteAllData()
-                        page.loadUrl("about:blank")
-                        problem = null
-                        showHomePanel()
-                    }
-                }
+    override fun askToForget() = ask(
+        "The app forgets the address, the server and your login. Your recordings stay on the server." +
+            if (pairedHome.isPaired) " Also remove this phone in the viewer: Security, Paired devices." else "",
+        title = "Forget this home?", yes = "Forget", deletes = true,
+    ) { isSure ->
+        if (isSure) workers.execute {
+            pairedHome.forget()
+            server.forgetHome()
+            runOnUiThread {
+                WebStorage.getInstance().deleteAllData()
+                page.loadUrl("about:blank")
+                problem = null
+                lookOfPage("system", hasBar = false)
+                show(OwnPage.Welcome)
             }
-            .setNegativeButton("Cancel", null).show()
+        }
     }
 
-    private fun hidePanel() {
-        connecting = null
-        panel.visibility = View.GONE
-        panel.removeAllViews()
+    override fun ask(question: String, answer: (Boolean) -> Unit) = ask(question, title = null, yes = "OK", deletes = false, answer)
+
+    private fun ask(question: String, title: String?, yes: String, deletes: Boolean, answer: (Boolean) -> Unit) {
+        val dialog = AlertDialog.Builder(parts.look).setTitle(title).setMessage(question)
+            .setPositiveButton(yes) { _, _ -> answer(true) }
+            .setNegativeButton("Cancel") { _, _ -> answer(false) }
+            .setOnCancelListener { answer(false) }.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(parts.look.getColor(if (deletes) R.color.alert else R.color.text))
+        for (button in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) dialog.getButton(button).isAllCaps = false
     }
-
-    private fun showPanel(fill: Panel.() -> Unit) {
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-        }
-        panel.removeAllViews()
-        statusLine = null
-        connecting = null
-        panel.addView(column)
-        panel.visibility = View.VISIBLE
-        Panel(column).fill()
-    }
-
-    private inner class Panel(private val column: LinearLayout) {
-        fun title(words: String) = text(words).apply {
-            textSize = 24f
-            typeface = Typeface.DEFAULT_BOLD
-        }
-
-        fun text(words: String, muted: Boolean = false) = TextView(this@MainActivity).apply {
-            text = words
-            textSize = 16f
-            setTextColor(getColor(if (muted) R.color.muted else R.color.text))
-            setPadding(0, dp(8), 0, dp(8))
-            column.addView(this)
-        }
-
-        fun field(label: String, example: String, value: String?) = EditText(this@MainActivity).apply {
-            id = View.generateViewId()
-            text(label, muted = true).labelFor = id
-            hint = example
-            setText(value.orEmpty())
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            column.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
-
-        fun button(words: String, quiet: Boolean = false, action: () -> Unit) =
-            Button(this@MainActivity, null, if (quiet) android.R.attr.borderlessButtonStyle else android.R.attr.buttonStyle).apply {
-                text = words
-                isAllCaps = false
-                setTextColor(getColor(if (quiet) R.color.accent else R.color.text))
-                if (!quiet) backgroundTintList = getColorStateList(R.color.accent)
-                setOnClickListener { action() }
-                column.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            }
-    }
-
-    // The line for messages
-
-    private val hideLine = Runnable { line.visibility = View.GONE }
 
     private fun say(words: String, stays: Boolean = false, action: String? = null, run: () -> Unit = {}) {
-        if (isDestroyed) return
-        line.removeCallbacks(hideLine)
-        line.removeAllViews()
-        progress = null
-        line.addView(TextView(this).apply {
-            text = words
-            textSize = 14f
-            setTextColor(getColor(R.color.text))
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        if (action != null) line.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-            text = action
-            isAllCaps = false
-            setTextColor(getColor(R.color.accent))
-            setOnClickListener { run() }
-        })
-        line.visibility = View.VISIBLE
-        if (!stays) line.postDelayed(hideLine, 8_000)
+        if (!isDestroyed) line.say(words, stays, action, run)
     }
-
-    /** Shows a step that takes time, with a bar. Without [percent], the bar only moves. It stays until the next message. */
-    private fun showProgress(words: String, percent: Int? = null) {
-        if (isDestroyed) return
-        val shown = progress ?: run {
-            say("", stays = true)
-            val text = line.getChildAt(0) as TextView
-            line.removeView(text)
-            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                progressTintList = getColorStateList(R.color.accent)
-                indeterminateTintList = getColorStateList(R.color.accent)
-            }
-            line.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(text, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-                addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            (text to bar).also { progress = it }
-        }
-        shown.first.text = words
-        // Not every percent is read aloud
-        shown.first.accessibilityLiveRegion = if (percent == null) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
-        shown.second.isIndeterminate = percent == null
-        shown.second.progress = percent ?: 0
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private companion object {
         const val SCAN = 2

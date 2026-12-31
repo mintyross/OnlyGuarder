@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The colours of docs/DESIGN.md. A test compares them with those of the viewer -->
+<resources>
+    <color name="bg">#ECEFEC</color>
+    <color name="surface">#FBFCFB</color>
+    <color name="secondary">#E6EAE6</color>
+    <color name="field">#F3F5F3</color>
+    <color name="line">#C2CAC5</color>
+    <color name="soft">#DDE2DE</color>
+    <color name="text">#161A18</color>
+    <color name="muted">#545D58</color>
+    <color name="accent">#161A18</color>
+    <color name="on_accent">#FBFCFB</color>
+    <color name="live">#15794A</color>
+    <color name="motion_text">#9A4D00</color>
+    <color name="alert">#B3261E</color>
+    <!-- The launcher icon is the same in both themes -->
+    <color name="icon">#171A19</color>
+</resources>
