@@ -1,6 +1,6 @@
 # Plan for the first serious release: OnlyGuarder 1.0
 
-Status: draft, written on 2026-12-31 against commit `4bf7ad2`. The owner decided that this comes before the AI, and gave the order of the steps on the same day. The details, the goals and the answers in section 10 are proposals. The preparation in section 2 is done, and of step 1 the frame, both themes, the phone menu and the Dashboard are built.
+Status: draft, written on 2026-12-31 against commit `4bf7ad2`. The owner decided that this comes before the AI, and gave the order of the steps on the same day. The details, the goals and the answers in section 10 are proposals. The preparation in section 2 is done, and of step 1 the frame, both themes, the phone menu, the Dashboard and the page of a camera are built.
 
 ## The plan in short
 
@@ -83,6 +83,8 @@ The tests of the viewer do not belong in `server/tests`. The Update button runs 
 **Rules for every screen:** it works at the widths of a phone, a tablet and a laptop, with the keyboard alone, with large text, and with enough contrast. Every screen also has a proper empty state, loading state and error state.
 
 **This is a redesign**, as the owner decided on 2026-12-31. The arrangement of the pages may change, not only their sizes and colours. No function is lost: whatever moves keeps a place, and the tests of the viewer check it. First the owner chooses a direction from drafts, then one page is built, and the design goes further only once that page is approved.
+
+**Battery and upload queue on the page of a camera come after the design**, as the owner decided on 2026-12-31. The page has a place for both and shows it as soon as `GET /layout` sends `battery` and `queue_size` for a camera. The Guard already sends both with every heartbeat and the server keeps them, but only `GET /admin/guards` passes them on. So the server needs a small change, with a test, and the Guard probably none.
 
 **The pairing page at Cloudflare changes once.** Every change of its files changes the checksum of the introducer, and each home must then approve an update at Cloudflare. So this page is done in one go.
 

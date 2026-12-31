@@ -71,9 +71,12 @@ def test_a_viewer_sees_only_the_rooms_of_the_group(viewer):
 
 def test_a_viewer_cannot_change_a_camera(viewer):
     page = viewer.open("#/camera/cam-kitchen")
+    page.get_by_role("button", name="Camera", exact=True).click()
     expect(page.locator(".cam-side")).to_contain_text("Only admin users can change this camera.")
     expect(page.get_by_role("button", name="Pause recording")).to_have_count(0)
-    expect(page.get_by_label("Live preview frame rate")).to_be_disabled()
+    choices = page.locator(".control button")
+    expect(choices).to_have_count(14)
+    assert all(each.is_disabled() for each in choices.all())
 
 
 def test_a_viewer_has_only_the_theme_and_the_own_security_in_the_settings(viewer):

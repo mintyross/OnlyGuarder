@@ -278,9 +278,9 @@ def try_live(home):
     in_page("document.querySelector('.live-question button').click()")
     report("it goes on after the answer", moves())
 
-    in_page("[...document.querySelectorAll('.player-bar button')].find((each) => each.textContent === 'Play').click()")
+    in_page("document.querySelector('.stage-bar .play').click()")
     report("a recording ends it", bool(videos(home, 0)))
-    in_page("[...document.querySelectorAll('.player-bar button')].find((each) => each.textContent === 'Live').click()")
+    in_page("document.querySelector('.go-live').click()")
     report("and Live brings it back", moves())
     shell("input keyevent HOME")
     began = time.monotonic()

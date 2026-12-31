@@ -58,7 +58,7 @@ def test_the_last_motion_opens_its_moment(admin):
     expect(figure.locator("img")).to_be_visible()
     figure.click()
     expect(page).to_have_url(f"{admin.home.url}/#/camera/cam-kitchen?t={int(admin.home.weak_at)}")
-    expect(page.locator(".tl-playhead")).to_be_visible()
+    expect(page.locator(".stage-time")).not_to_be_empty()
 
 
 def test_a_tile_opens_the_camera_and_its_time_the_moment(admin):

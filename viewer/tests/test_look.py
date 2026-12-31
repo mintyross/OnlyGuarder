@@ -1,8 +1,8 @@
-"""The themes, and the frame and the Dashboard on every size: nothing overflows, breaks into two lines or overlaps."""
+"""The themes, and the frame, the Dashboard and the page of a camera on every size: nothing overflows, breaks into two lines or overlaps."""
 import pytest
 from playwright.sync_api import expect
 
-from conftest import PHONE
+from conftest import LAPTOP, PHONE
 from home import ADMIN, ADMIN_PASSWORD, VIEWER, VIEWER_PASSWORD
 from test_pages import SECTIONS
 
@@ -11,17 +11,17 @@ LONG = "The camera behind the old cellar staircase"[:40]
 LIGHT, DARK = "rgb(236, 239, 236)", "rgb(15, 17, 16)"
 SIZES = [(320, 640), (360, 740), (390, 844), (640, 360), (768, 1024), (899, 700), (900, 700), (1024, 768), (1280, 860), (1920, 1080)]
 
-# Names every fault of the frame and the Dashboard. A short name may be cut only on the smallest phones
+# Names every fault of the frame, the Dashboard and the page of a camera. A short name may be cut only on the smallest phones
 FAULTS = r"""(long) => {
   const faults = new Set();
   const box = (each) => each.getBoundingClientRect();
   const name = (each) => (each.className || each.id || each.tagName) + ": " + each.textContent.trim().slice(0, 24);
   const seen = (each) => box(each).width > 0 && box(each).height > 0 && !each.closest("[aria-hidden=true]");
   if (document.documentElement.scrollWidth > innerWidth) faults.add("the page is wider than the screen");
-  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *")].filter(seen);
+  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *, .camera-page *")].filter(seen);
   for (const each of all) {
     const text = [...each.childNodes].find((node) => node.nodeType === 3 && node.data.trim());
-    if (!text || each.closest("svg, .watch-only")) continue;
+    if (!text || each.closest("svg, .watch-only, .tl-ticks, option, select, p.muted, .live-frame")) continue;
     if (getComputedStyle(each).clipPath !== "none") continue;
     const shortens = getComputedStyle(each).textOverflow === "ellipsis";
     if (each.clientWidth && each.scrollWidth > each.clientWidth + 1 && !(shortens && (long || innerWidth < 390))) faults.add("no room for " + name(each));
@@ -29,7 +29,7 @@ FAULTS = r"""(long) => {
     range.selectNodeContents(text);
     if (new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size > 1) faults.add("two lines in " + name(each));
   }
-  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower")) {
+  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower, .camera-page, .stage, .cam-side, .day-box, .stage-bar, .stage-bar > div, .tl-bar, .choice, .day-choice, .moments:not(.tiles) > .moment-row, .facts, .control, .more-row")) {
     const parts = [...row.children].filter(seen);
     parts.forEach((one, at) => parts.slice(at + 1).forEach((two) => {
       const [a, b] = [box(one), box(two)];
@@ -41,10 +41,15 @@ FAULTS = r"""(long) => {
     }
   }
   const edges = (parts, side) => new Set([...parts].filter(seen).map((part) => Math.round(box(part)[side])));
-  if (edges(document.querySelectorAll(".dash > *"), "left").size > 1) faults.add("the left edges differ");
-  if (edges(document.querySelectorAll(".dash > *, .topbar-tools"), "right").size > 1) faults.add("the right edges differ");
-  if (edges(document.querySelectorAll(".bell, .mode-switch .segmented"), "height").size > 1) faults.add("the controls of the bar differ in height");
-  for (const each of document.querySelectorAll(".topbar :is(a, button), .nav :is(a, button), .dash :is(a, button)")) {
+  const page = document.querySelector(".camera-page") ? ".stage, .day-box" : ".dash > *";
+  if (edges(document.querySelectorAll(page), "left").size > 1) faults.add("the left edges differ");
+  const last = document.querySelector(".camera-page") ? ".cam-side, .day-box" : ".dash > *";
+  if (edges(document.querySelectorAll(last + ", .topbar-tools"), "right").size > 1) faults.add("the right edges differ");
+  for (const parts of [".stage-bar > div > :is(.btn, select)", ".tl-bar > :is(.btn, .choice, .day-choice)"]) {
+    if (edges(document.querySelectorAll(parts), "height").size > 1) faults.add("not equally high: " + parts);
+  }
+  if (edges(document.querySelectorAll(".bell, .mode-switch .segmented, .pause-camera, #page-back"), "height").size > 1) faults.add("the controls of the bar differ in height");
+  for (const each of document.querySelectorAll(".topbar :is(a, button), .nav :is(a, button), .dash :is(a, button), .camera-page :is(a, button)")) {
     if (seen(each) && !each.closest(".watch-only") && Math.min(box(each).width, box(each).height) < 18) faults.add("too small: " + name(each));
   }
   return [...faults];
@@ -103,6 +108,50 @@ def test_the_dashboard_fits_every_size(admin, content):
     assert faults_on_every_size(page, content != "short") == {}
 
 
+@pytest.mark.parametrize("content", ["short", "long", "large"])
+def test_the_page_of_a_camera_fits_every_size(admin, content):
+    label = LONG if content == "long" else "Kitchen"
+    admin.home.ask("PUT", "/admin/guards/cam-kitchen/setup", json={"label": label, "room_id": None, "general_view": False})
+    # A little late, so that the shown time is long too
+    page = admin.open(f"#/camera/cam-kitchen?t={int(admin.home.footage_from + 5)}")
+    expect(page.locator(".stage-time")).not_to_be_empty()
+    expect(page.locator(".moment-row")).to_have_count(2)
+    page.locator(".stage-bar .play").click()
+    if content == "large":
+        page.add_style_tag(content="html { font-size: 125%; }")
+    found = {}
+    for name in ("Footage", "Camera", "Motion", "Grid", "List", "Select range"):
+        page.get_by_role("button", name=name, exact=True).click()
+        if name == "Select range":
+            box = page.locator(".timeline-track").bounding_box()
+            page.mouse.move(box["x"] + 20, box["y"] + 10)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 200, box["y"] + 10, steps=2)
+            page.mouse.up()
+        faults = faults_on_every_size(page, content != "short")
+        page.set_viewport_size(LAPTOP)
+        if faults:
+            found[name] = faults
+    assert found == {}
+
+
+def test_the_page_of_a_camera_fills_the_screen_without_scrolling(admin):
+    page = admin.open("#/camera/cam-kitchen")
+    expect(page.locator(".moment-row")).to_have_count(2)
+    for size in ((1024, 768), (1280, 860), (1920, 1080)):
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        assert page.evaluate("document.documentElement.scrollHeight") <= size[1]
+        end = page.locator(".day-box").bounding_box()
+        assert 0 <= size[1] - end["y"] - end["height"] <= 32
+
+
+def test_the_controls_are_in_view_on_a_phone_held_sideways(phone):
+    page = phone.open("#/camera/cam-kitchen")
+    page.set_viewport_size({"width": PHONE["height"], "height": PHONE["width"]})
+    bar = page.locator(".stage-bar").bounding_box()
+    assert bar["y"] + bar["height"] <= page.locator(".nav-bar").bounding_box()["y"]
+
+
 def test_the_state_stays_when_the_name_is_cut(admin):
     label = LONG
     admin.home.ask("PUT", "/admin/guards/cam-garage/setup", json={"label": label, "room_id": None, "general_view": False})
@@ -153,6 +202,14 @@ def test_every_text_can_be_read(visit, home, scheme):
         expect(page.locator("#view")).not_to_contain_text("Loading")
         page.wait_for_load_state("networkidle")
         found[address] = page.evaluate(FAINT)
+        if address == "camera/cam-kitchen":
+            for name in ("Footage", "Camera", "Select range"):
+                page.get_by_role("button", name=name, exact=True).click()
+                found[f"{address} {name}"] = page.evaluate(FAINT)
+            page.get_by_role("button", name="Pause recording").click()
+            expect(page.locator(".toast")).to_be_visible()
+            found["toast"] = page.evaluate(FAINT)
+            page.locator(".toast").click()
     assert {address: faults for address, faults in found.items() if faults} == {}
 
 
@@ -176,7 +233,7 @@ def test_the_bar_of_the_phone_floats_and_names_the_open_page(phone):
 
 def test_the_end_of_every_page_is_above_the_bar(phone):
     page = phone.open("#/dashboard")
-    for address, last in (("dashboard", ".dash-lower"), ("events", ".event-list"), ("settings", ".settings-section-list")):
+    for address, last in (("dashboard", ".dash-lower"), ("camera/cam-kitchen", ".cam-side .more-row"), ("events", ".event-list"), ("settings", ".settings-section-list")):
         page.goto(f"/#/{address}")
         page.locator(last).wait_for()
         page.wait_for_load_state("networkidle")

@@ -1,6 +1,6 @@
 # The look of OnlyGuarder
 
-Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes and the Dashboard. The other pages have the colours, but still their old layout. The Guard, the Viewer app and the two small pages come later. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
+Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes, the Dashboard and the page of a camera. The other pages have the colours, but still their old layout. The Guard, the Viewer app and the two small pages come later. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
 
 ## Colours
 
@@ -38,6 +38,14 @@ Every text has a contrast of at least 4.5 to 1. A test measures this in both the
 | Corners | 12 for cards, 9 for controls, and round for the menu |
 | Controls in the bar | `--control`, 40 high, and higher with large text |
 | Space between cards | 12 |
+
+## The page of a camera
+
+The picture and its controls stand on the left, a column with *Motion*, *Footage* and *Camera* on the right, and the day below both. From 900 pixels all of it fits on one screen, and only the column scrolls. On a phone the order is picture, day, column. The lists show the day that is chosen in the timeline.
+
+A click on a row plays it in the page. The three dots open it in a window of its own, where it can be downloaded, kept or deleted.
+
+A choice between a few values is a row of buttons, built by `createChoice`. A slider is not used, because its value cannot be hit exactly on a phone. A button that shows only a picture is built by `iconButton`, which always gives it a name and a hint. The answer to a change is a short message over the page, shown by `say`. It moves nothing and goes away by itself. What stays wrong, such as a phone that does not record, stands above the picture until it is right again.
 
 ## Rules
 

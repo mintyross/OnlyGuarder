@@ -1,3 +1,15 @@
+## 2026-12-31, the page of a camera in the new look (this commit, after 2095c2c)
+
+Before: CI passed for 2095c2c in all seven jobs. The owner asked for the page of a camera next.
+Done: `viewer/index.html` has a new page for a camera. The picture has its controls below it, a column beside it shows *Motion*, *Footage* and *Camera*, and the timeline of the day goes over the whole width. The server did not change. The rules are in `docs/DESIGN.md`.
+Changed on purpose: *Play* from the live picture starts the newest recording and not the one after midnight. A click near a mark in the timeline plays that motion from its beginning. The day is asked for once a minute, so new footage appears by itself, and a page left open over midnight goes on to the new day. *Motion* and *Footage* show the chosen day, and *All days* leads to Events. The zoom has four steps, with Ctrl and the wheel for everything between, the speed has 1, 2, 4 and 8, and the preview has six rates. Pausing stands in the bar on top. Battery and upload queue have a place, which stays hidden until `GET /layout` sends `battery` and `queue_size`. The owner wants this after the design is finished.
+Verified on the Windows computer: 131 viewer tests pass, and the known fault in *Cameras and rooms* fails as marked. The layout check covers this page on ten sizes, with a long name and large text, and the contrast check its three lists, a selected range and a message. Eleven faults put into copies of the page are all noticed. Two tests had to be made stricter for this.
+Not verified before the push: CI, a real phone, real cameras, a finger on the timeline and the smooth video from outside. `viewer-app/device-test/outside.py` presses the new buttons, but was not run.
+Pending, owner: *Update*, then look at a camera on the phone and drag and zoom its timeline. The rest is as in the entries below.
+Next step: Events, Cameras and the settings pages, with the two faults in *Cameras and rooms* and *Server* that the plan names.
+
+---
+
 ## 2026-12-31, the first part of the new look: frame, themes, phone menu and Dashboard (this commit, after e80277a)
 
 Before: CI passed for e80277a. The owner decided that step 1 of `docs/RELEASE_1_PLAN.md` is a redesign, accepted the third draft, and asked for these four parts in the real viewer first.

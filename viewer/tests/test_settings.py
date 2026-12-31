@@ -106,7 +106,11 @@ def test_a_camera_is_removed_and_its_footage_stays(settings, admin):
     page.goto("/#/cameras")
     expect(page.locator(".section-head h2").last).to_have_text("Removed cameras")
     page.locator(".camera-card", has_text="Removed").click()
-    expect(page.locator(".tl-seg")).to_have_count(3)
+    expect(page.locator(".tl-seg")).to_have_count(1)
+    expect(page.locator(".live-frame")).to_contain_text("This camera was removed.")
+    expect(page.get_by_role("button", name="Pause recording")).to_have_count(0)
+    page.get_by_role("button", name="Camera", exact=True).click()
+    expect(page.locator(".cam-side")).to_contain_text("Its recorded footage stays")
 
 
 def test_rooms_are_added_and_removed(settings, home):
