@@ -92,9 +92,3 @@ def test_a_phone_browser_is_sent_to_the_app(visit, home):
     page = visit(home, size=PHONE, user_agent="Mozilla/5.0 (Linux; Android 13) Mobile").open()
     expect(page.get_by_role("heading", name="Use the app")).to_be_visible()
     expect(page.locator("form")).to_have_count(0)
-
-
-def test_an_empty_home_says_what_to_do(visit, empty_home):
-    guest = visit(empty_home)
-    page = guest.open()
-    expect(page.get_by_role("link", name="Create admin account")).to_have_attribute("href", "/admin")

@@ -184,7 +184,7 @@ def test_command_can_be_stopped(app, tmp_path, capsys):
 def test_command_without_an_admin_points_to_the_setup(tmp_path, capsys):
     create_app(data_dir=tmp_path)
     assert recover(tmp_path, answers()) == 1
-    assert "/admin" in capsys.readouterr().out
+    assert "create it with the setup code" in capsys.readouterr().out
 
 
 def test_command_without_a_database_creates_none(tmp_path, capsys):

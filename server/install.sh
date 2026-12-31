@@ -181,7 +181,7 @@ echo "The server answered after $((SECONDS - START)) seconds"
 LAN_ADDRESS="$(hostname -I | awk '{print $1}')"
 echo
 echo "Installation complete. The OnlyGuarder server is running on port $PORT and starts at boot."
-echo "Open http://$LAN_ADDRESS:$PORT/admin on a device in your home network."
+echo "Open http://$LAN_ADDRESS:$PORT/ on a device in your home network."
 
 if echo "$STATUS" | grep -q '"configured":false'; then
     # The setup code is the last one logged, because each start prints a new code until the admin account exists

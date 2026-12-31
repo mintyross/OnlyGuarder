@@ -190,10 +190,10 @@ def test_logout_ends_the_session(client):
     assert client.get("/guards/guard-1/segments").status_code == 401
 
 
-def test_admin_page_is_served(anonymous):
-    response = anonymous.get("/admin")
-    assert response.status_code == 200
-    assert "OnlyGuarder admin" in response.text
+def test_the_older_address_of_the_setup_leads_to_the_viewer(anonymous):
+    response = anonymous.get("/admin", follow_redirects=False)
+    assert (response.status_code, response.headers["location"]) == (307, "/")
+    assert "<title>OnlyGuarder</title>" in anonymous.get("/admin").text
 
 
 def test_password_is_stored_as_a_hash(tmp_path):

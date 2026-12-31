@@ -84,7 +84,7 @@ The first run can take a while, because it downloads the Python packages. It sho
 
 When it finishes, it prints three things:
 
-- The address of the admin panel, such as `http://192.168.1.50:8000/admin`.
+- The address of the viewer, such as `http://192.168.1.50:8000/`.
 - A line that starts with **First start: enter this setup code**.
 - The server answers, and the service starts at every boot.
 
@@ -106,13 +106,13 @@ The code is the last word on the line.
 
 ### 1.5 Set the admin password
 
-1. On a computer on your network, open the admin address from the installer, for example `http://192.168.1.50:8000/admin`.
-2. You should see the heading **OnlyGuarder admin** and the sentence *Create the admin account.*
+1. On a computer on your network, open the address from the installer, for example `http://192.168.1.50:8000/`.
+2. You should see the heading **Welcome**.
 3. Type the **setup code** into **Setup code**.
 4. Choose a password of at least 8 characters and type it twice.
 5. Tap **Create admin account**.
 
-The viewer then opens, already logged in, at **Settings**, **Security**. From now on, everything is done in the viewer at `http://192.168.1.50:8000/`.
+The viewer then opens, already logged in, and offers to set up your second factor. From now on, everything is done in the viewer.
 
 > [!NOTE]
 > The admin password is the key to everything in the system. Write it down somewhere safe.
@@ -468,7 +468,7 @@ For the phones, install the newest APK over the old one. Your pairing stays in p
 
 Pairing codes expire after 10 minutes, and each one works once. Create a new code in **Settings**, then **Cameras**, and try again.
 
-If the phone says **Too many wrong codes**, create a new code in the admin panel and use that one.
+If the phone says **Too many wrong codes**, create a new code in the viewer and use that one.
 
 </details>
 
@@ -517,7 +517,7 @@ Power the computer on by hand. The service starts at boot, and the phones resume
 <details>
 <summary><b>I forgot the admin password</b></summary>
 
-If another admin account exists, that admin can set a new password in **Settings**, then **Accounts**. Otherwise, use the home server:
+If another admin account exists, that admin can set a new password in **Settings**, then **People**. Otherwise, use the home server:
 
 1. Log in on the server and run:
 

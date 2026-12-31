@@ -804,6 +804,7 @@ window.addEventListener("storage", showTheme);
 </div>
 
 <script>
+const IS_PHONE_BROWSER = !window.OnlyGuarderApp && /Android|iPhone|iPad|Mobile/.test(navigator.userAgent);
 const LAYOUT_POLL_MS = 3000;
 const DASHBOARD_POLL_MS = 5000;
 const SNAPSHOT_POLL_MS = 2000;
@@ -6775,8 +6776,9 @@ function showDoor(title, { state = "", nodes = [], rows = [] }) {
   view.append(door);
 }
 
-// Fields with one button. onSend throws what went wrong, and that stands between them
-function doorForm(fields, label, onSend) {
+// Fields with one button. onSend throws what went wrong, and that stands between them. When the server refuses, the
+// field that it checks is chosen again, and otherwise the last one
+function doorForm(fields, label, onSend, checked = null) {
   const form = el("form");
   const fault = el("p", "settings-error", "");
   fault.setAttribute("role", "alert");
@@ -6797,9 +6799,9 @@ function doorForm(fields, label, onSend) {
       const text = failure instanceof TypeError ? "The server does not answer. Try again." : failure.message;
       fault.textContent = text.charAt(0).toUpperCase() + text.slice(1);
       fault.hidden = false;
-      const last = fields[fields.length - 1].input;
-      last.focus();
-      last.select();
+      const { input } = (failure.status && checked) || fields[fields.length - 1];
+      input.focus();
+      input.select();
     }
   });
   return form;
@@ -6813,6 +6815,20 @@ function doorField(type, id, label, autocomplete, { value = "", maxLength = 200,
   return field;
 }
 
+// Two fields for a new password, and what is wrong with it
+function newPasswordFields(id) {
+  const first = doorField("password", `${id}-password`, "New password", "new-password", { placeholder: "At least 8 characters" });
+  const second = doorField("password", `${id}-repeat`, "Again", "new-password");
+  return {
+    fields: [first, second],
+    read() {
+      if (first.input.value.length < 8) throw new Error("The password must be at least 8 characters.");
+      if (first.input.value !== second.input.value) throw new Error("The two passwords are not the same.");
+      return first.input.value;
+    },
+  };
+}
+
 function backToLogin() {
   return settingsItem("Back to login", { mark: "left", onOpen: () => showLogin(""), worksOutside: true, hasArrow: false });
 }
@@ -6822,15 +6838,35 @@ function appSettingsItem() {
   return settingsItem("App settings", { mark: "phone", onOpen: () => OnlyGuarderApp.openSettings(), worksOutside: true, hasArrow: false });
 }
 
-function showLogin(message, needsSetup = false) {
-  if (needsSetup) {
-    const link = el("a", "btn btn-primary tall", "Create admin account");
-    link.href = "/admin";
-    const stack = el("div", "stack");
-    stack.append(helpText("This home has no account yet."), link);
-    showDoor("Welcome", { nodes: [stack], rows: [appSettingsItem()] });
-    return;
-  }
+// The first visit: whoever has the code from the server creates the first account
+function showSetup() {
+  const code = doorField("text", "setup-code", "Setup code", "off", { maxLength: 64 });
+  const name = doorField("text", "setup-name", "Admin name", "username", { value: "admin", maxLength: 40 });
+  const password = newPasswordFields("setup");
+  const form = doorForm([code, name, ...password.fields], "Create admin account", async () => {
+    const username = name.input.value.trim();
+    if (!/^[A-Za-z0-9_.-]+$/.test(username)) throw new Error("A name can have letters, digits, dots, dashes and underscores.");
+    const reply = await api("POST", "/admin/setup", { setup_code: code.input.value.trim(), username, password: password.read() });
+    if (IS_PHONE_BROWSER) { showPhoneBrowser(); return; }
+    // The second factor comes first, because nothing can be changed without it
+    history.replaceState(null, "", "#/settings/security");
+    await enterViewer(reply);
+  }, code);
+  const findCode = () => settingsDialog({
+    title: "Setup code",
+    body: [
+      helpText("The installer shows it at its end. This command on the server shows it again, as the last word of the line."),
+      copyLine("sudo journalctl -u onlyguarder --no-pager -n 200 | grep 'setup code' | tail -n 1"),
+    ],
+  });
+  showDoor("Welcome", {
+    nodes: [el("p", "box-note", "Create the first account. The installer shows the setup code at its end."), form],
+    rows: [settingsItem("I missed the setup code", { onOpen: findCode }), appSettingsItem()],
+  });
+  code.input.focus();
+}
+
+function showLogin(message) {
   const name = doorField("text", "login-name", "Username", "username", { value: "admin", maxLength: 40 });
   name.input.name = "username";
   const pass = doorField("password", "login-password", "Password", "current-password");
@@ -6891,13 +6927,11 @@ function showRecovery(name, isViewer = false) {
   if (!isViewer && !isOutside) {
     const user = doorField("text", "recover-name", "Admin name", "username", { value: name || "admin", maxLength: 40 });
     const code = doorField("text", "recover-code", "Code from the home server", "off", { maxLength: 64, placeholder: "XXXX-XXXX-XXXX-XXXX" });
-    const first = doorField("password", "recover-password", "New password", "new-password", { placeholder: "At least 8 characters" });
-    const second = doorField("password", "recover-repeat", "Again", "new-password");
-    nodes.push(doorForm([user, code, first, second], "Set new password", async () => {
-      if (first.input.value.length < 8) throw new Error("The password must be at least 8 characters.");
-      if (first.input.value !== second.input.value) throw new Error("The two passwords are not the same.");
-      await enterViewer(await api("POST", "/login/recover", { username: user.input.value.trim(), code: code.input.value, password: first.input.value }));
-    }), el("p", "box-note", "This also removes your second factor and your paired devices. Set them up again afterwards."));
+    const password = newPasswordFields("recover");
+    nodes.push(doorForm([user, code, ...password.fields], "Set new password", async () => {
+      const wanted = { username: user.input.value.trim(), code: code.input.value, password: password.read() };
+      await enterViewer(await api("POST", "/login/recover", wanted));
+    }, code), el("p", "box-note", "This also removes your second factor and your paired devices. Set them up again afterwards."));
   }
   showDoor("I can't log in", { nodes, rows: [backToLogin()] });
 }
@@ -7023,7 +7057,8 @@ async function start() {
       if (!location.hash) history.replaceState(null, "", "#/dashboard");
       await loadLayout(true);
     } else {
-      showLogin("", !status.configured);
+      if (status.configured) showLogin("");
+      else showSetup();
     }
   } catch (error) {
     if (error.status === 401) { showLogin(""); return; }
@@ -7052,8 +7087,16 @@ function showPhoneBrowser() {
   }
 }
 
-if (!window.OnlyGuarderApp && /Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) {
-  showPhoneBrowser();
+// The first account can be created in the browser of a phone too
+async function startOnPhone() {
+  let isNew = false;
+  try { isNew = !(await api("GET", "/admin/status")).configured; } catch (error) { /* the way to the app needs no answer */ }
+  if (isNew) showSetup();
+  else showPhoneBrowser();
+}
+
+if (IS_PHONE_BROWSER) {
+  startOnPhone();
 } else {
   start();
   setInterval(() => { if (me) loadLayout(); }, LAYOUT_POLL_MS);

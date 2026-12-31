@@ -25,19 +25,59 @@ def code_now(secret, steps=0):
     return main.totp_code(secret, int(time.time() // 30) + steps)
 
 
-def test_the_first_admin_is_created_on_the_setup_page(visit, empty_home):
+def fill_setup(page, code, password, again=None):
+    page.get_by_label("Setup code").fill(code)
+    page.get_by_label("New password").fill(password)
+    page.get_by_label("Again").fill(again or password)
+    page.get_by_role("button", name="Create admin account").click()
+
+
+def test_the_first_admin_is_created_on_the_first_visit(visit, empty_home):
     guest = visit(empty_home)
+    guest.expected.add((401, "/admin/setup"))
+    # The older address, which is still in some guides
     page = guest.open("admin")
-    page.get_by_label("Setup code").fill(empty_home.app.state.setup_code)
-    page.get_by_label("New password (at least 8 characters)").fill(ADMIN_PASSWORD)
-    page.get_by_label("Repeat password").fill("something-else")
-    page.get_by_role("button", name="Create admin account").click()
-    expect(page.get_by_role("status")).to_have_text("The two passwords do not match.")
-    page.get_by_label("Repeat password").fill(ADMIN_PASSWORD)
-    page.get_by_role("button", name="Create admin account").click()
+    expect(page.get_by_role("heading", name="Welcome")).to_be_visible()
+    expect(page.get_by_label("Setup code")).to_be_focused()
+    code = empty_home.app.state.setup_code
+    fill_setup(page, code, "short")
+    said(page, "The password must be at least 8 characters.")
+    fill_setup(page, code, ADMIN_PASSWORD, "something-else")
+    said(page, "The two passwords are not the same.")
+    page.get_by_label("Admin name").fill("Anna B")
+    fill_setup(page, code, ADMIN_PASSWORD)
+    said(page, "A name can have letters, digits, dots, dashes and underscores.")
+    page.get_by_label("Admin name").fill("anna")
+    fill_setup(page, "not-the-code", ADMIN_PASSWORD)
+    said(page, "Wrong setup code")
+    # Only the code was wrong, so only the code is typed again
+    expect(page.get_by_label("Setup code")).to_be_focused()
+    page.keyboard.type(code)
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("dialog")).to_contain_text("Set up your second factor")
+    page.get_by_role("button", name="Not now").click()
     expect(page.get_by_role("region", name="Security")).to_be_visible()
-    guest.open("admin")
-    expect(page.get_by_role("link", name="Open the viewer")).to_be_visible()
+    visit(empty_home).log_in("anna", ADMIN_PASSWORD)
+    # From now on, both addresses lead to the login
+    later = visit(empty_home).open("admin")
+    expect(later.get_by_role("heading", name="Log in")).to_be_visible()
+
+
+def test_the_setup_code_can_be_found_again(visit, empty_home):
+    page = visit(empty_home).open()
+    page.get_by_label("New password").fill("half a pass")
+    page.get_by_role("button", name="I missed the setup code").click()
+    expect(page.get_by_role("dialog").locator(".copy-line span")).to_contain_text("journalctl -u onlyguarder")
+    page.keyboard.press("Escape")
+    expect(page.get_by_label("New password")).to_have_value("half a pass")
+
+
+def test_the_browser_of_a_phone_can_create_the_first_account(visit, empty_home):
+    page = visit(empty_home, size=PHONE, user_agent="Mozilla/5.0 (Linux; Android 13) Mobile").open()
+    fill_setup(page, empty_home.app.state.setup_code, ADMIN_PASSWORD)
+    # The rest is done in the app
+    expect(page.get_by_role("heading", name="Use the app")).to_be_visible()
+    visit(empty_home).log_in(ADMIN, ADMIN_PASSWORD)
 
 
 def test_a_wrong_password_is_refused_and_the_right_one_opens(visit, home):
@@ -140,6 +180,7 @@ def test_an_admin_gets_back_in_with_a_code_from_the_server(visit, home, tmp_path
     page.get_by_label("Again").fill("another-good-one")
     set_password.click()
     said(page, "Wrong account name, or the code is wrong or too old.")
+    expect(page.get_by_label("Code from the home server")).to_be_focused()
     page.get_by_label("Code from the home server").fill(code)
     set_password.click()
     expect(page.locator("#nav a.current .nav-name")).to_have_text("Dashboard")

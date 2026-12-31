@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, Response as RawResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response as RawResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
@@ -148,7 +148,6 @@ LINE_PACKAGES_STATUS = Path(__file__).resolve().parents[2] / "line-packages" / "
 DEFAULT_DATA_DIR = Path("./data")
 ROOT_DIR = Path(__file__).resolve().parents[2]
 VIEWER_DIR = ROOT_DIR / "viewer"
-ADMIN_PAGE = Path(__file__).with_name("admin.html")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS segments (
@@ -1501,7 +1500,7 @@ def create_app(
     if needs_setup:
         setup_state["code"] = secrets.token_urlsafe(9)
         log.warning(
-            "No admin account is set yet. Open /admin and enter this setup code: %s",
+            "No admin account is set yet. Open the viewer and enter this setup code: %s",
             setup_state["code"],
         )
 
@@ -1817,7 +1816,8 @@ def create_app(
 
     @app.get("/admin")
     def admin_page():
-        return FileResponse(ADMIN_PAGE, media_type="text/html")
+        """The address of an older page. The viewer itself now creates the first account."""
+        return RedirectResponse("/")
 
     def describe_session(user: dict) -> dict:
         return {key: user[key] for key in ("username", "is_admin", "expires_at", "extend_limit", "second_factor", "can_change")}

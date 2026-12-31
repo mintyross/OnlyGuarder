@@ -47,7 +47,7 @@ def recover(data_dir: Path, ask: Callable[[str], str] = input) -> int:
     with closing(sqlite3.connect(path)) as db:
         accounts = admin_accounts(db)
         if not accounts:
-            print("There is no admin account yet. Open /admin in a browser and create it with the setup code.")
+            print("There is no admin account yet. Open the viewer and create it with the setup code.")
             return 1
         try:
             user_id, username = choose_account(accounts, ask)

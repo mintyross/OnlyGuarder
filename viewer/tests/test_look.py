@@ -376,8 +376,11 @@ def doors(visit, home, **options):
     page.get_by_role("button", name="Use a recovery code").click()
     page.get_by_label("Recovery code").fill("WXYZ-WXYZ-WXYZ-WXYZ")
     yield "recovery code", page
-    page.evaluate("showLogin('', true)")
+    page.evaluate("showSetup()")
     yield "first visit", page
+    page.get_by_role("button", name="I missed the setup code").click()
+    yield "lost setup code", page
+    page.keyboard.press("Escape")
     page.route("**/admin/status", lambda route: route.abort())
     page.reload()
     expect(page.get_by_role("heading", name="No connection")).to_be_visible()

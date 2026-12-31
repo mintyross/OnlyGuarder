@@ -1,3 +1,17 @@
+## 2026-12-31, the first account is created in the viewer (this commit, after d90bfd2)
+
+Before: CI passed for d90bfd2 in all seven jobs. The owner asked for the page that creates the admin account next.
+Done: `viewer/index.html` creates the first account itself, in the form of the login. `server/app/admin.html` is gone, and its address `/admin` leads to the viewer, so older guides still work. The installer, the log of the server and `docs/SETUP.md` name the address of the viewer.
+Changed on purpose: after the account is created, the viewer offers the second factor at once. A window shows the command that prints the setup code again. The first account can now be created in the Viewer app too, where the old page only said to use a computer. The browser of a phone can still do it and then leads to the app.
+Repaired: when the server refuses a code, the field of the code is chosen again and not the last password. A name with a space is now explained, where the old page said *Request failed (422)*.
+Verified on the Windows computer: 227 viewer tests pass, and the server tests around the setup, the login, the recovery and the list for outside. The layout check covers the new page and its window, with large text, Verdana and Arial, and the contrast check both themes. Six faults put into copies of the page are all noticed.
+Not verified before the push: CI, a real first installation with `install.sh`, and the setup in the real Viewer app.
+Left for later: `MainActivity.kt` still has the message for the old page, which nothing calls any more. `README.md` still names `/admin`, which works, and waits for the owner.
+Pending, owner: *Update*. The home has its account already, so this page does not appear there. The rest is as in the entries below.
+Next step: the Guard in the new look, and then the pairing page and the Viewer app.
+
+---
+
 ## 2026-12-31, the login in the new look (this commit, after d50820a)
 
 Before: CI passed for d50820a in all seven jobs. The owner asked for the login page next.
