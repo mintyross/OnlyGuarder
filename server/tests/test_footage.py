@@ -183,6 +183,8 @@ def test_incident_clip_leaves_out_the_time_between_movements(client, copies):
     upload(client, started_at=1000.0)
     event_id = add_event(client, 1005.0, 1008.0)
     add_event(client, 1040.0, 1042.0)
+    # The clip of the first event alone, made in the background, would otherwise come last
+    client.app.state.clip_queue.join()
     incident = client.get("/incidents").json()[0]
     assert (incident["event_count"], incident["clip_seconds"]) == (2, 9.0)
     client.get(f"/guards/guard-1/events/{event_id}/video?to={incident['ended_at']}")

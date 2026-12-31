@@ -1,3 +1,14 @@
+## 2026-12-31, a server test waits for the clips made in the background (this commit, after 49268e1)
+
+Before: CI failed for 49268e1 in the job `server`, in `test_incident_clip_leaves_out_the_time_between_movements`. The other six jobs passed. That commit did not change the server.
+Done: the test waits for the queue of clips before it looks at the last one. Before, the clip of the first event alone could be made late in the background and come last. The server did not change. The same chance could also have stopped an *Update* at home, because it runs these tests.
+Verified on the Windows computer: with the background work delayed on purpose, the old test fails exactly as in CI and the new one passes. `test_footage.py` passes, except for the tests that are skipped here.
+Not verified before the push: CI.
+Pending, owner: as in the entry below. Until the new settings pages are there, a storage limit of 0 must not be saved, because the page shows it as *no limit* while the server deletes all footage that is not kept.
+Next step: the settings pages in the new look.
+
+---
+
 ## 2026-12-31, Events and Cameras in the new look (this commit, after 84b4727)
 
 Before: CI passed for 84b4727 in all seven jobs. The owner asked for these two pages next, and for the settings later.
