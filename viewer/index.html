@@ -82,8 +82,6 @@ window.addEventListener("storage", showTheme);
   .page-title .name { overflow: hidden; text-overflow: ellipsis; }
   .topbar-tools { display: flex; align-items: center; gap: 8px; }
   .topbar-tools:empty { display: none; }
-  .brand { font-weight: 700; font-size: 1rem; }
-  body.signed-in .topbar .brand { display: none; }
   .btn.bell { position: relative; flex: none; width: var(--control); height: var(--control); padding: 0; border-radius: 9px; background: var(--surface); border-color: var(--line); color: var(--text); }
   .btn.bell:hover { background: var(--secondary); }
   .bell svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -198,12 +196,6 @@ window.addEventListener("storage", showTheme);
   th { color: var(--muted); font-weight: 500; font-size: .82rem; }
   .checks { display: flex; flex-wrap: wrap; gap: 6px 14px; }
   .checks label { color: var(--text); display: inline-flex; gap: 6px; align-items: center; }
-
-  .login { max-width: 360px; margin: 40px auto; }
-  .login form { display: grid; gap: 10px; }
-  .login input { width: 100%; }
-  .login .login-help { width: 100%; margin-top: 12px; }
-  .login .login-command { display: block; margin: 0 0 14px; padding: 10px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; user-select: all; }
 
   .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: flex; align-items: flex-end; justify-content: center; z-index: 20; }
   .overlay .panel { width: min(100%, 520px); margin: 0 0 0 0; border-radius: 14px 14px 0 0; max-height: 80vh; overflow: auto; }
@@ -531,6 +523,27 @@ window.addEventListener("storage", showTheme);
   .theme-sample.light { --page: #ecefec; --part: #a9b6af; }
   .theme-sample.system { background: linear-gradient(110deg, #ecefec 50%, #0f1110 50.5%); --part: #7d8a84; }
 
+  /* Before the login there is no frame, only one box in the middle */
+  body:not(.signed-in) .topbar { display: none; }
+  body:not(.signed-in) main { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; min-height: 100vh; min-height: 100dvh; }
+  .login { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; width: min(100%, 400px); margin: 0 auto; padding: 12px 0; }
+  .door-brand { display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .door-brand h1 { font-size: 1.375rem; font-weight: 700; letter-spacing: -.01em; }
+  .door-brand .icon { width: 34px; height: 34px; stroke-width: 1.6; }
+  .login .box-head { flex-wrap: wrap; gap: 0 12px; padding: 8px 16px; margin-bottom: -1px; }
+  .login .box-head h2 { font-size: 1.0625rem; }
+  .login .door-message { color: var(--text); font-weight: 600; }
+  .login .settings-error { border: 0; padding: 0 16px 14px; }
+  .login form > .form-field + .form-field { padding-top: 0; border: 0; }
+  .door-send { padding: 2px 16px 16px; }
+  .door-send .btn { width: 100%; font-weight: 600; }
+  .login .form-field + .stack > :first-child { margin-top: 0; }
+  .login .form-field input.door-code { font: 650 1.25rem monospace; letter-spacing: .12em; text-align: center; }
+  .login .form-field input.door-code.long { font-size: 16px; letter-spacing: 0; }
+  .login .form-field input.door-code::placeholder { font-weight: 400; font-size: 1rem; letter-spacing: 0; }
+  .login :is(a, button, input):focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
+  .login .btn:focus-visible { outline-offset: 2px; }
+
   /* What is not saved stays in view at the bottom, on a phone in the place of the menu */
   .save-bar { position: fixed; z-index: 12; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: min(440px, calc(100vw - 24px)); padding: 8px 8px 8px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 26px rgba(0, 0, 0, .3); }
   .save-bar span { flex: 1 1 0; min-width: 0; font-weight: 600; color: var(--motion-text); }
@@ -741,7 +754,6 @@ window.addEventListener("storage", showTheme);
 </head>
 <body>
 <header class="topbar">
-  <span class="brand">OnlyGuarder</span>
   <button type="button" id="settings-back" class="btn btn-secondary outlined square" hidden aria-label="Back to the settings" title="Back to the settings">
     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
   </button>
@@ -854,6 +866,7 @@ const ICONS = {
   full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   range: "M5 5v14M19 5v14M8 12h8M10 9l-3 3 3 3M14 9l3 3-3 3",
   close: "M6 6l12 12M18 6L6 18",
+  shield: "M12 3l8 2.8v6c0 5-3.6 8-8 9.4-4.4-1.4-8-4.4-8-9.4v-6zM8.8 11.3a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0",
   left: "M14 6l-6 6 6 6",
   right: "M10 6l6 6-6 6",
   more: "M5 12h.01M12 12h.01M19 12h.01",
@@ -5416,7 +5429,10 @@ function outsideLink(label, address, openInApp) {
 function copyLine(text) {
   const box = el("div", "copy-line");
   const copy = button("Copy", "secondary outlined", () => settingsCopyText(text, copy));
-  box.append(el("span", "settings-password-value", text), copy);
+  const shown = el("span", "settings-password-value");
+  // A long path breaks after a slash and not inside a word
+  for (const part of text.split(/(?<=\/)/)) shown.append(part, el("wbr"));
+  box.append(shown, copy);
   return box;
 }
 
@@ -5856,7 +5872,7 @@ function settingsMenu(sections, section) {
     list.append(link);
   }
   const last = el("div", "box");
-  if (window.OnlyGuarderApp) last.append(settingsItem("App settings", { mark: "phone", onOpen: () => OnlyGuarderApp.openSettings(), worksOutside: true, hasArrow: false }));
+  if (window.OnlyGuarderApp) last.append(appSettingsItem());
   // The menu at the bottom of a phone has no place for it
   const leave = settingsItem("Log out", { mark: "leave", onOpen: logOut, worksOutside: true, hasArrow: false });
   leave.classList.add("log-out");
@@ -6748,162 +6764,142 @@ async function enterViewer(reply) {
   offerSecondFactor(reply);
 }
 
+// The page before the login: the sign of OnlyGuarder, and below it one box with one main button
+function showDoor(title, { state = "", nodes = [], rows = [] }) {
+  clearSignedInPage();
+  const brand = el("div", "door-brand");
+  brand.append(icon("shield"), el("h1", "", "OnlyGuarder"));
+  const box = settingsBox(title, state).add(nodes, rows);
+  const door = el("div", "login");
+  door.append(brand, box.node);
+  view.append(door);
+}
+
+// Fields with one button. onSend throws what went wrong, and that stands between them
+function doorForm(fields, label, onSend) {
+  const form = el("form");
+  const fault = el("p", "settings-error", "");
+  fault.setAttribute("role", "alert");
+  fault.hidden = true;
+  const send = button(label, "tall", () => {});
+  send.type = "submit";
+  const foot = el("div", "door-send");
+  foot.append(send);
+  form.append(...fields.map((field) => field.row), fault, foot);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (send.disabled) return;
+    fault.hidden = true;
+    try {
+      await settingsWithBusy(send, onSend);
+    } catch (failure) {
+      // The browser itself reports a missing answer, and its words help nobody
+      const text = failure instanceof TypeError ? "The server does not answer. Try again." : failure.message;
+      fault.textContent = text.charAt(0).toUpperCase() + text.slice(1);
+      fault.hidden = false;
+      const last = fields[fields.length - 1].input;
+      last.focus();
+      last.select();
+    }
+  });
+  return form;
+}
+
+function doorField(type, id, label, autocomplete, { value = "", maxLength = 200, placeholder = "" } = {}) {
+  const field = textField(id, label, value, maxLength, placeholder);
+  field.input.type = type;
+  field.input.autocomplete = autocomplete;
+  field.input.required = true;
+  return field;
+}
+
+function backToLogin() {
+  return settingsItem("Back to login", { mark: "left", onOpen: () => showLogin(""), worksOutside: true, hasArrow: false });
+}
+
+function appSettingsItem() {
+  if (!window.OnlyGuarderApp) return null;
+  return settingsItem("App settings", { mark: "phone", onOpen: () => OnlyGuarderApp.openSettings(), worksOutside: true, hasArrow: false });
+}
+
 function showLogin(message, needsSetup = false) {
-  clearSignedInPage();
-  const box = el("section", "login panel");
-  box.append(el("h2", "", "Log in"));
-  if (message) box.append(el("p", "warn", message));
-  if (isOutside) box.append(el("p", "muted", "You are connected from outside. This login is separate from the one at home, so it can ask for your code again."));
   if (needsSetup) {
-    const setup = el("p", "muted", "No admin account exists yet. ");
-    const link = el("a", "", "Create it on the setup page");
+    const link = el("a", "btn btn-primary tall", "Create admin account");
     link.href = "/admin";
-    setup.append(link);
-    box.append(setup);
-  }
-  const form = el("form");
-  const user = el("input");
-  user.type = "text";
-  user.name = "username";
-  user.autocomplete = "username";
-  user.value = "admin";
-  user.maxLength = 40;
-  const pass = el("input");
-  pass.type = "password";
-  pass.name = "password";
-  pass.autocomplete = "current-password";
-  pass.placeholder = "Password";
-  const submit = button("Log in", "", () => {});
-  submit.type = "submit";
-  const error = el("div", "status alert", "");
-  form.append(el("label", "", "Username"), user, el("label", "", "Password"), pass, submit, error);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    submit.disabled = true;
-    try {
-      const reply = await api("POST", "/login", { username: user.value.trim(), password: pass.value });
-      if (reply.code_required) showCodeStep(reply.login_token);
-      else await enterViewer(reply);
-    } catch (failure) {
-      error.textContent = failure.message;
-      submit.disabled = false;
-    }
-  });
-  box.append(form);
-  if (!needsSetup) box.append(button("I can't log in", "secondary login-help", () => showRecovery(user.value.trim())));
-  view.append(box);
-  setTimeout(() => pass.focus(), 0);
-}
-
-function showCodeStep(loginToken) {
-  clearSignedInPage();
-  const box = el("section", "login panel");
-  const help = el("p", "muted", "");
-  const form = el("form");
-  const caption = el("label", "", "");
-  caption.htmlFor = "login-code";
-  const code = el("input");
-  code.id = "login-code";
-  code.type = "text";
-  code.required = true;
-  code.spellcheck = false;
-  const submit = button("Log in", "", () => {});
-  submit.type = "submit";
-  const error = el("div", "status alert", "");
-  error.setAttribute("role", "status");
-  form.append(caption, code, submit, error);
-  let recovery = false;
-  const other = button("", "secondary login-help", () => { recovery = !recovery; draw(); });
-  const draw = () => {
-    help.textContent = recovery
-      ? "Type one of the recovery codes you saved during the setup. It works once."
-      : "Type the 6-digit code from your authenticator app.";
-    caption.textContent = recovery ? "Recovery code" : "Code";
-    code.value = "";
-    code.placeholder = recovery ? "XXXX-XXXX-XXXX-XXXX" : "";
-    code.maxLength = recovery ? 64 : 10;
-    code.inputMode = recovery ? "text" : "numeric";
-    code.autocomplete = recovery ? "off" : "one-time-code";
-    other.textContent = recovery ? "Use the authenticator app" : "Use a recovery code";
-    error.textContent = "";
-    code.focus();
-  };
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    submit.disabled = true;
-    error.textContent = "";
-    try {
-      const reply = await api("POST", "/login/code", { login_token: loginToken, code: code.value.trim() });
-      await enterViewer(reply);
-    } catch (failure) {
-      if (failure.status === 410) { showLogin(failure.message); return; }
-      error.textContent = failure.message;
-      submit.disabled = false;
-      code.select();
-    }
-  });
-  box.append(el("h2", "", "Enter your code"), help, form, other,
-    button("Back to login", "secondary login-help", () => showLogin("")));
-  view.append(box);
-  draw();
-}
-
-function showRecovery(name) {
-  clearSignedInPage();
-  const box = el("section", "login panel");
-  box.append(
-    el("h2", "", "I can't log in"),
-    el("p", "muted", "Viewers: ask an admin for a new password, or to reset your second factor. Both are in Settings, People."),
-    el("p", "muted", "Admins: log in on the home server itself and run this command. It shows a code that works for 15 minutes. You then choose a new password and set up your authenticator again."),
-    el("code", "login-command", "sudo bash /opt/onlyguarder/server/recover.sh"),
-  );
-  if (isOutside) {
-    box.append(el("p", "muted", "The code works only at home."), button("Back to login", "secondary login-help", () => showLogin("")));
-    view.append(box);
+    const stack = el("div", "stack");
+    stack.append(helpText("This home has no account yet."), link);
+    showDoor("Welcome", { nodes: [stack], rows: [appSettingsItem()] });
     return;
   }
-  const form = el("form");
-  const field = (label, type, id, autocomplete) => {
-    const input = el("input");
-    input.type = type;
-    input.id = id;
-    input.autocomplete = autocomplete;
-    input.required = true;
-    const caption = el("label", "", label);
-    caption.htmlFor = id;
-    form.append(caption, input);
-    return input;
-  };
-  const user = field("Admin name", "text", "recover-name", "username");
-  user.value = name || "admin";
-  user.maxLength = 40;
-  const code = field("Code from the home server", "text", "recover-code", "off");
-  code.placeholder = "XXXX-XXXX-XXXX-XXXX";
-  code.maxLength = 64;
-  code.spellcheck = false;
-  const pass = field("New password (at least 8 characters)", "password", "recover-password", "new-password");
-  const repeat = field("Repeat password", "password", "recover-repeat", "new-password");
-  const submit = button("Set new password", "", () => {});
-  submit.type = "submit";
-  const error = el("div", "status alert", "");
-  error.setAttribute("role", "status");
-  form.append(submit, error);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (pass.value.length < 8) { error.textContent = "The password must be at least 8 characters."; return; }
-    if (pass.value !== repeat.value) { error.textContent = "The two passwords do not match."; return; }
-    submit.disabled = true;
+  const name = doorField("text", "login-name", "Username", "username", { value: "admin", maxLength: 40 });
+  name.input.name = "username";
+  const pass = doorField("password", "login-password", "Password", "current-password");
+  pass.input.name = "password";
+  const form = doorForm([name, pass], "Log in", async () => {
+    const reply = await api("POST", "/login", { username: name.input.value.trim(), password: pass.input.value });
+    if (reply.code_required) showCodeStep(reply.login_token);
+    else await enterViewer(reply);
+  });
+  showDoor("Log in", {
+    state: isOutside ? "From outside" : "",
+    nodes: [
+      message ? el("p", "box-note door-message", message) : null,
+      isOutside ? el("p", "box-note", "This login is separate from the one at home.") : null,
+      form,
+    ],
+    rows: [settingsItem("I can't log in", { onOpen: () => showRecovery(name.input.value.trim()), worksOutside: true }), appSettingsItem()],
+  });
+  setTimeout(() => pass.input.focus(), 0);
+}
+
+function showCodeStep(loginToken, usesRecovery = false) {
+  const code = usesRecovery
+    ? doorField("text", "login-code", "Recovery code", "off", { maxLength: 64, placeholder: "XXXX-XXXX-XXXX-XXXX" })
+    : doorField("text", "login-code", "Code from your app", "one-time-code", { maxLength: 10 });
+  code.input.inputMode = usesRecovery ? "text" : "numeric";
+  code.input.classList.add("door-code", usesRecovery ? "long" : "short");
+  const form = doorForm([code], "Log in", async () => {
     try {
-      const reply = await api("POST", "/login/recover", { username: user.value.trim(), code: code.value, password: pass.value });
-      await enterViewer(reply);
+      await enterViewer(await api("POST", "/login/code", { login_token: loginToken, code: code.input.value.trim() }));
     } catch (failure) {
-      error.textContent = failure.message;
-      submit.disabled = false;
+      if (failure.status !== 410) throw failure;
+      showLogin(failure.message);
     }
   });
-  box.append(form, button("Back to login", "secondary login-help", () => showLogin("")));
-  view.append(box);
-  setTimeout(() => code.focus(), 0);
+  showDoor("Enter your code", {
+    state: isOutside ? "From outside" : "",
+    nodes: [form, usesRecovery ? el("p", "box-note", "You saved these codes during the setup. Each one works once.") : null],
+    rows: [
+      settingsItem(usesRecovery ? "Use the authenticator app" : "Use a recovery code", { onOpen: () => showCodeStep(loginToken, !usesRecovery), worksOutside: true }),
+      backToLogin(),
+    ],
+  });
+  code.input.focus();
+}
+
+function showRecovery(name, isViewer = false) {
+  const role = createChoice("Your account", [["admin", "Admin"], ["viewer", "Viewer"]], (chosen) => showRecovery(name, chosen === "viewer"));
+  role.show(isViewer ? "viewer" : "admin");
+  const help = el("div", "stack");
+  const nodes = [formField("Your account", role.node), help];
+  if (isViewer) {
+    help.append(helpText("Ask an admin for a new password, or to reset your second factor. Both are in Settings, People."));
+  } else {
+    help.append(helpText("On the home server itself, run this command. It shows a code that works for 15 minutes."), copyLine("sudo bash /opt/onlyguarder/server/recover.sh"));
+    if (isOutside) help.append(helpText("The code works only at home."));
+  }
+  if (!isViewer && !isOutside) {
+    const user = doorField("text", "recover-name", "Admin name", "username", { value: name || "admin", maxLength: 40 });
+    const code = doorField("text", "recover-code", "Code from the home server", "off", { maxLength: 64, placeholder: "XXXX-XXXX-XXXX-XXXX" });
+    const first = doorField("password", "recover-password", "New password", "new-password", { placeholder: "At least 8 characters" });
+    const second = doorField("password", "recover-repeat", "Again", "new-password");
+    nodes.push(doorForm([user, code, first, second], "Set new password", async () => {
+      if (first.input.value.length < 8) throw new Error("The password must be at least 8 characters.");
+      if (first.input.value !== second.input.value) throw new Error("The two passwords are not the same.");
+      await enterViewer(await api("POST", "/login/recover", { username: user.input.value.trim(), code: code.input.value, password: first.input.value }));
+    }), el("p", "box-note", "This also removes your second factor and your paired devices. Set them up again afterwards."));
+  }
+  showDoor("I can't log in", { nodes, rows: [backToLogin()] });
 }
 
 function showSession() {
@@ -6983,7 +6979,8 @@ async function loadLayout(force = false) {
     if (force || first || changed || motionChanged) renderPage(!first);
   } catch (error) {
     if (error.status === 401) {
-      showLogin(me ? "Your session ended. Log in again." : "");
+      // A late answer must not clear a login that somebody types in already
+      if (me) showLogin("Your session ended. Log in again.");
     } else {
       setStatus(error.message, true);
     }
@@ -7029,30 +7026,30 @@ async function start() {
       showLogin("", !status.configured);
     }
   } catch (error) {
-    setStatus(error.message, true);
+    if (error.status === 401) { showLogin(""); return; }
+    const again = el("div", "stack");
+    again.append(helpText("The server does not answer. Check that it runs, and check your connection."), button("Try again", "tall", start));
+    showDoor("No connection", { nodes: [again], rows: [appSettingsItem()] });
   }
 }
 
 // Phones use the app, which shows this same page. This only guides people: the login protects the footage
 function showPhoneBrowser() {
-  const box = el("section", "login panel");
+  const stack = el("div", "stack");
   if (/Android/.test(navigator.userAgent)) {
-    const link = el("a", "btn btn-primary login-help", "Get the app");
+    const link = el("a", "btn btn-primary tall", "Get the app");
     link.href = APP_RELEASES;
-    box.append(
-      el("h2", "", "Use the app on this phone"),
-      el("p", "", "On phones, OnlyGuarder opens only in the OnlyGuarder Viewer app."),
-      el("p", "muted", "Install OnlyGuarder-Viewer.apk from the newest version, open the app and type this address:"),
-      el("code", "login-command", location.host),
+    stack.append(
+      helpText("On phones, OnlyGuarder opens only in its own app. Install OnlyGuarder-Viewer.apk from the newest version."),
       link,
+      helpText("Then open the app and type this address:"),
+      copyLine(location.host),
     );
+    showDoor("Use the app", { nodes: [stack] });
   } else {
-    box.append(
-      el("h2", "", "Use a computer or an Android phone"),
-      el("p", "", "On phones, OnlyGuarder opens only in its own app, and there is no app for this phone."),
-    );
+    stack.append(helpText("On phones, OnlyGuarder opens only in its own app, and that needs Android. Use a computer instead."));
+    showDoor("No app for this phone", { nodes: [stack] });
   }
-  view.replaceChildren(box);
 }
 
 if (!window.OnlyGuarderApp && /Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) {

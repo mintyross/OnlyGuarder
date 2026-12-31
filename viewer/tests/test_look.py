@@ -4,7 +4,7 @@ from playwright.sync_api import expect
 
 from conftest import LAPTOP, PHONE
 from home import ADMIN, ADMIN_PASSWORD, VIEWER, VIEWER_PASSWORD
-from states import NOW, draw
+from states import NOW, draw, from_outside
 from test_pages import SECTIONS
 from test_settings import dialog, row
 
@@ -20,7 +20,7 @@ FAULTS = r"""(long) => {
   const name = (each) => (each.className || each.id || each.tagName) + ": " + each.textContent.trim().slice(0, 24);
   const seen = (each) => box(each).width > 0 && box(each).height > 0 && !each.closest("[aria-hidden=true]");
   if (document.documentElement.scrollWidth > innerWidth) faults.add("the page is wider than the screen");
-  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *, .camera-page *, .list-page *, .modal *, .settings-shell *, .save-bar *, .settings-dialog *")].filter(seen);
+  const all = [...document.querySelectorAll(".topbar *, .nav *, .dash *, .camera-page *, .list-page *, .modal *, .settings-shell *, .save-bar *, .settings-dialog *, .login *")].filter(seen);
   for (const each of all) {
     const text = [...each.childNodes].find((node) => node.nodeType === 3 && node.data.trim());
     if (!text || each.closest("svg, .watch-only, .tl-ticks, option, select, p.muted, .live-frame, .modal-note, .settings-help, .settings-error, .box-note, .setup-step, .settings-dialog h2, .settings-password-value, .code, .log")) continue;
@@ -40,7 +40,7 @@ FAULTS = r"""(long) => {
     if (each.type === "date" && pen.measureText("30/12/2026").width + 26 > room) faults.add("no room for the date");
     if (each.selectedOptions && pen.measureText(each.selectedOptions[0].text).width > room && !long && innerWidth >= 390) faults.add("no room for the choice " + each.selectedOptions[0].text);
   }
-  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower, .camera-page, .stage, .cam-side, .day-box, .stage-bar, .stage-bar > div, .tl-bar, .choice, .day-choice, .moments:not(.tiles) > .moment-row, .facts, .control, .more-row, .list-page, .filters, .camera-wall, .event-days, .moments.tiles, .modal, .modal-actions, .settings-shell, .settings, .settings-column, .box, .item, .stepper, .stepper-value, .theme-choice, .readings, .stack, .form-field, .save-bar, .copy-line, .settings-dialog:not(:has(.box-head + .stack > .cleanup-list)), .settings-dialog-actions")) {
+  for (const row of document.querySelectorAll(".topbar, .topbar-tools, .nav-bar, .figure, .wall, .wall-foot, .box-head, .lane, .moment, .dash, .dash-lower, .camera-page, .stage, .cam-side, .day-box, .stage-bar, .stage-bar > div, .tl-bar, .choice, .day-choice, .moments:not(.tiles) > .moment-row, .facts, .control, .more-row, .list-page, .filters, .camera-wall, .event-days, .moments.tiles, .modal, .modal-actions, .settings-shell, .settings, .settings-column, .box, .item, .stepper, .stepper-value, .theme-choice, .readings, .stack, .form-field, .save-bar, .copy-line, .settings-dialog:not(:has(.box-head + .stack > .cleanup-list)), .settings-dialog-actions, .login, .door-brand, .door-send, .login form")) {
     // What floats over the page has no place of its own there
     const parts = [...row.children].filter((each) => seen(each) && getComputedStyle(each).position !== "fixed");
     parts.forEach((one, at) => parts.slice(at + 1).forEach((two) => {
@@ -57,11 +57,11 @@ FAULTS = r"""(long) => {
   if (edges(document.querySelectorAll(page), "left").size > 1) faults.add("the left edges differ");
   const last = document.querySelector(".camera-page") ? ".cam-side, .day-box" : ".dash > *, .list-page > *";
   if (edges(document.querySelectorAll(last + ", .topbar-tools"), "right").size > 1) faults.add("the right edges differ");
-  for (const parts of [".stage-bar > div > :is(.btn, select)", ".tl-bar > :is(.btn, .choice, .day-choice)", ".filters > *", ".modal-actions .btn", ".settings-dialog-actions .btn", ".save-bar .btn", ".stepper"]) {
+  for (const parts of [".stage-bar > div > :is(.btn, select)", ".tl-bar > :is(.btn, .choice, .day-choice)", ".filters > *", ".modal-actions .btn", ".settings-dialog-actions .btn", ".save-bar .btn", ".stepper", ".login :is(.door-send .btn, .stack > .btn, .form-field input, .choice)"]) {
     if (edges(document.querySelectorAll(parts), "height").size > 1) faults.add("not equally high: " + parts);
   }
   if (edges(document.querySelectorAll(".bell, .mode-switch .segmented, .pause-camera, #page-back, #settings-back"), "height").size > 1) faults.add("the controls of the bar differ in height");
-  for (const each of document.querySelectorAll(".topbar :is(a, button), .nav :is(a, button), .dash :is(a, button), .camera-page :is(a, button), .list-page :is(a, button), .modal :is(a, button), .settings-shell :is(a, button, input[type=checkbox]), .settings-dialog :is(a, button, input[type=checkbox])")) {
+  for (const each of document.querySelectorAll(".topbar :is(a, button), .nav :is(a, button), .dash :is(a, button), .camera-page :is(a, button), .list-page :is(a, button), .modal :is(a, button), .settings-shell :is(a, button, input[type=checkbox]), .settings-dialog :is(a, button, input[type=checkbox]), .login :is(a, button, input)")) {
     if (seen(each) && !each.closest(".watch-only") && Math.min(box(each).width, box(each).height) < 18) faults.add("too small: " + name(each));
   }
   return [...faults];
@@ -346,6 +346,72 @@ def test_every_text_of_the_settings_can_be_read(visit, home, scheme):
             found[f"{section} {name}"] = page.locator(".settings-backdrop").evaluate(FAINT.replace('"body *"', '".settings-dialog *"'))
             page.keyboard.press("Escape")
     assert {name: faults for name, faults in found.items() if faults} == {}
+
+
+def doors(visit, home, **options):
+    """Every page before the login, one after the other: what it is called, and the page itself."""
+    guest = visit(home, app=True, **options)
+    guest.expected |= {(401, "/login")}
+    from_outside(guest)
+    page = guest.open()
+    yield "from outside", page
+    page.get_by_role("button", name="I can't log in").click()
+    yield "lost from outside", page
+    page.unroute("**/admin/status")
+    page.reload()
+    page.get_by_label("Password").fill("wrong")
+    page.get_by_role("button", name="Log in", exact=True).click()
+    expect(page.get_by_role("alert")).to_be_visible()
+    yield "wrong password", page
+    page.get_by_role("button", name="I can't log in").click()
+    page.get_by_role("button", name="Set new password").wait_for()
+    yield "lost", page
+    page.get_by_role("button", name="Viewer", exact=True).click()
+    yield "lost by a viewer", page
+    page.evaluate("showLogin('This login took too long. Enter your password again.')")
+    yield "message", page
+    page.evaluate("showCodeStep('token')")
+    page.get_by_label("Code").fill("123 456")
+    yield "code", page
+    page.get_by_role("button", name="Use a recovery code").click()
+    page.get_by_label("Recovery code").fill("WXYZ-WXYZ-WXYZ-WXYZ")
+    yield "recovery code", page
+    page.evaluate("showLogin('', true)")
+    yield "first visit", page
+    page.route("**/admin/status", lambda route: route.abort())
+    page.reload()
+    expect(page.get_by_role("heading", name="No connection")).to_be_visible()
+    yield "no answer", page
+    page.evaluate("showPhoneBrowser()")
+    yield "no app for this phone", page
+    page.evaluate("Object.defineProperty(navigator, 'userAgent', { value: 'Android' }); showPhoneBrowser()")
+    expect(page.get_by_role("link", name="Get the app")).to_be_visible()
+    yield "browser of a phone", page
+
+
+@pytest.mark.parametrize("content", ["short", "large"])
+def test_every_page_before_the_login_fits_every_size(visit, home, content):
+    found = {}
+    for name, page in doors(visit, home):
+        if content == "large":
+            page.add_style_tag(content="html { font-size: 125%; }")
+        found[name] = faults_on_every_size(page, content != "short")
+        cut = page.evaluate("[...document.querySelectorAll('.login input')].filter((each) => each.scrollWidth > each.clientWidth + 1).map((each) => each.id)")
+        assert cut == [], name
+    assert {name: faults for name, faults in found.items() if faults} == {}
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_every_text_before_the_login_can_be_read(visit, home, scheme):
+    found = {name: page.evaluate(FAINT) for name, page in doors(visit, home, color_scheme=scheme)}
+    assert {name: faults for name, faults in found.items() if faults} == {}
+
+
+def test_the_login_stands_in_the_middle(visit, home):
+    page = visit(home).open()
+    box = page.locator(".login").bounding_box()
+    assert abs(box["x"] + box["width"] / 2 - LAPTOP["width"] / 2) < 1
+    assert abs(box["y"] + box["height"] / 2 - LAPTOP["height"] / 2) < 2
 
 
 def test_the_login_has_the_theme_too(visit, home):

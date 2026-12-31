@@ -1,15 +1,24 @@
-"""The first setup, the login with one and two steps, and the end of a session."""
+"""The first setup, the login with one and two steps, the way back for a lost login, and the end of a session."""
+import sqlite3
 import time
 
 from playwright.sync_api import expect
 
-from home import ADMIN, ADMIN_PASSWORD, main
+from conftest import PHONE
+from home import ADMIN, ADMIN_PASSWORD, VIEWER, VIEWER_PASSWORD, main
+from states import from_outside
+
+from app.recover import create_code
 
 
 def fill_login(page, password, name=ADMIN):
     page.locator("input[name=username]").fill(name)
     page.locator("input[name=password]").fill(password)
     page.get_by_role("button", name="Log in", exact=True).click()
+
+
+def said(page, text):
+    expect(page.locator(".login").get_by_role("alert")).to_have_text(text)
 
 
 def code_now(secret, steps=0):
@@ -35,11 +44,17 @@ def test_a_wrong_password_is_refused_and_the_right_one_opens(visit, home):
     guest = visit(home)
     guest.expected.add((401, "/login"))
     page = guest.open()
+    expect(page.locator(".topbar")).to_be_hidden()
+    expect(page.get_by_label("Password")).to_be_focused()
     fill_login(page, "not-the-password")
-    expect(page.locator(".login .status.alert")).not_to_be_empty()
-    fill_login(page, ADMIN_PASSWORD)
+    said(page, "Wrong username or password")
+    # The next try only has to be typed
+    page.keyboard.type(ADMIN_PASSWORD)
+    page.keyboard.press("Enter")
     expect(page.locator("#nav a.current .nav-name")).to_have_text("Dashboard")
     page.get_by_role("dialog").get_by_role("button", name="Not now").click()
+    # A picture that is asked for during the logout would be refused
+    page.wait_for_load_state("networkidle")
     page.locator("#logout").click()
     expect(page.locator(".login")).to_contain_text("You have logged out.")
     expect(page.locator("#nav")).to_be_hidden()
@@ -80,7 +95,7 @@ def test_an_admin_sets_up_the_second_factor_and_logs_in_with_it(visit, strict_ho
     expect(page.get_by_role("heading", name="Enter your code")).to_be_visible()
     page.get_by_label("Code").fill("000000" if code_now(secret) != "000000" else "111111")
     page.get_by_role("button", name="Log in", exact=True).click()
-    expect(page.locator(".login .status.alert")).not_to_be_empty()
+    expect(page.locator(".login").get_by_role("alert")).to_be_visible()
     page.get_by_label("Code").fill(code_now(secret, 1))
     page.get_by_role("button", name="Log in", exact=True).click()
     expect(page.locator("#nav a.current .nav-name")).to_have_text("Dashboard")
@@ -96,9 +111,94 @@ def test_an_admin_sets_up_the_second_factor_and_logs_in_with_it(visit, strict_ho
 def test_the_way_back_for_a_lost_login(visit, home):
     page = visit(home).open()
     page.get_by_role("button", name="I can't log in").click()
-    expect(page.locator(".login-command")).to_have_text("sudo bash /opt/onlyguarder/server/recover.sh")
+    expect(page.locator(".copy-line span")).to_have_text("sudo bash /opt/onlyguarder/server/recover.sh")
+    page.get_by_role("button", name="Viewer", exact=True).click()
+    expect(page.locator(".login")).to_contain_text("Ask an admin for a new password")
+    expect(page.locator(".login input")).to_have_count(0)
     page.get_by_role("button", name="Back to login").click()
     expect(page.get_by_role("heading", name="Log in")).to_be_visible()
+
+
+def test_an_admin_gets_back_in_with_a_code_from_the_server(visit, home, tmp_path):
+    with sqlite3.connect(tmp_path / "data" / "onlyguarder.sqlite3") as db:
+        user = db.execute("SELECT id FROM users WHERE username = ?", (ADMIN,)).fetchone()[0]
+        code = create_code(db, user)
+    guest = visit(home)
+    guest.expected.add((401, "/login/recover"))
+    page = guest.open()
+    page.get_by_role("button", name="I can't log in").click()
+    set_password = page.get_by_role("button", name="Set new password")
+    page.get_by_label("Code from the home server").fill("AAAA-AAAA-AAAA-AAAA")
+    page.get_by_label("New password").fill("short")
+    page.get_by_label("Again").fill("short")
+    set_password.click()
+    said(page, "The password must be at least 8 characters.")
+    page.get_by_label("New password").fill("another-good-one")
+    page.get_by_label("Again").fill("a-different-one")
+    set_password.click()
+    said(page, "The two passwords are not the same.")
+    page.get_by_label("Again").fill("another-good-one")
+    set_password.click()
+    said(page, "Wrong account name, or the code is wrong or too old.")
+    page.get_by_label("Code from the home server").fill(code)
+    set_password.click()
+    expect(page.locator("#nav a.current .nav-name")).to_have_text("Dashboard")
+    visit(home).log_in(ADMIN, "another-good-one")
+
+
+def test_from_outside_the_login_says_so(visit, home):
+    guest = visit(home, size=PHONE, app=True)
+    from_outside(guest)
+    page = guest.open()
+    expect(page.locator(".login")).to_contain_text("From outside")
+    expect(page.locator(".login")).to_contain_text("This login is separate from the one at home.")
+    page.get_by_role("button", name="I can't log in").click()
+    expect(page.locator(".login")).to_contain_text("The code works only at home.")
+    expect(page.locator(".login input")).to_have_count(0)
+    page.get_by_role("button", name="Back to login").click()
+    page.get_by_role("button", name="App settings").click()
+    assert page.evaluate("window.appSettingsOpened")
+    fill_login(page, VIEWER_PASSWORD, VIEWER)
+    expect(page.locator("#nav a.current .nav-name")).to_have_text("Dashboard")
+
+
+def test_a_login_that_took_too_long_begins_again(visit, home):
+    guest = visit(home)
+    guest.expected.add((410, "/login/code"))
+    guest.page.route("**/login", lambda route: route.fulfill(json={"code_required": True, "login_token": "old"}))
+    page = guest.open()
+    fill_login(page, ADMIN_PASSWORD)
+    page.get_by_label("Code").fill("123456")
+    page.get_by_role("button", name="Log in", exact=True).click()
+    expect(page.locator(".login")).to_contain_text("This login took too long. Enter your password again.")
+    expect(page.get_by_label("Password")).to_be_focused()
+
+
+def test_a_server_that_does_not_answer_is_named(visit, home):
+    guest = visit(home)
+    guest.page.route("**/admin/status", lambda route: route.abort())
+    page = guest.open()
+    expect(page.get_by_role("heading", name="No connection")).to_be_visible()
+    page.unroute("**/admin/status")
+    page.get_by_role("button", name="Try again").click()
+    page.route("**/login", lambda route: route.abort())
+    fill_login(page, ADMIN_PASSWORD)
+    said(page, "The server does not answer. Try again.")
+    page.unroute("**/login")
+    page.get_by_role("button", name="Log in", exact=True).click()
+    expect(page.locator("#nav a.current .nav-name")).to_have_text("Dashboard")
+
+
+def test_a_late_answer_does_not_clear_the_login(admin):
+    page = admin.open("#/cameras")
+    expect(page.locator(".wall-tile")).to_have_count(3)
+    page.locator("#logout").click()
+    expect(page.locator(".login")).to_contain_text("You have logged out.")
+    page.get_by_label("Password").fill("half a pass")
+    admin.expected.add((401, "/layout"))
+    page.evaluate("loadLayout(true)")
+    expect(page.get_by_label("Password")).to_have_value("half a pass")
+    expect(page.locator(".login")).to_contain_text("You have logged out.")
 
 
 def test_a_session_that_ended_leads_to_the_login(admin):

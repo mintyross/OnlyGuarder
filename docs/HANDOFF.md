@@ -1,3 +1,16 @@
+## 2026-12-31, the login in the new look (this commit, after d50820a)
+
+Before: CI passed for d50820a in all seven jobs. The owner asked for the login page next.
+Done: everything that `viewer/index.html` shows before the login has one new form: the login, the code, the recovery code, *I can't log in*, the first visit, and the page for the browser of a phone. The rules are in `docs/DESIGN.md`. The server did not change.
+Changed on purpose: *I can't log in* asks whether the account is an admin or a viewer and shows only what helps there. It now also says that this way removes the paired devices, which the server always did. The first visit shows only the button to the setup page, and no login that cannot work yet. In the Viewer app, *App settings* can be opened before the login too.
+Repaired: when the server does not answer at the start, the page says so and offers *Try again*, where it stayed empty before. A late answer of the server no longer clears a login that somebody types in already.
+Verified on the Windows computer: 226 viewer tests pass. The layout check covers twelve states before the login on ten sizes, with large text, Verdana and Arial, and the contrast check both themes. Eleven faults put into copies of the page are all noticed.
+Not verified before the push: CI, a real phone with its keyboard open, a password manager, and `viewer-app/device-test/outside.py`, which still finds the fields it uses.
+Pending, owner: *Update*, then log in once on the phone, at home and from outside. The rest is as in the entries below.
+Next step: the setup page `server/app/admin.html`, which still has the old look and is the first thing a new home sees, then the Guard and the pairing page.
+
+---
+
 ## 2026-12-31, the settings in the new look (this commit, after 58de650)
 
 Before: CI passed for 58de650 in all seven jobs. The owner asked to go on with the settings pages.
