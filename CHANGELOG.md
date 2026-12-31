@@ -2,9 +2,9 @@
 
 What is new for people who use OnlyGuarder. The server, the Guard and the Viewer app each have their own numbers. The text of a version is also shown with its [release](https://github.com/mintyross/OnlyGuarder/releases).
 
-## Server 1.0.0, not released yet
+## Server 0.9.0, 2026-12-31
 
-The first version for everybody. The whole viewer has a new look, and updates come as tested packages.
+The trial version before 1.0. The whole viewer has a new look, and updates come as tested packages.
 
 ### New
 
@@ -26,9 +26,9 @@ The first version for everybody. The whole viewer has a new look, and updates co
 
 Press *Update server*. If the page then asks for it, approve the update of the introducer at Cloudflare. If you never set a storage limit, choose one under *Settings*, *Storage*.
 
-## Guard 1.0.0, not released yet
+## Guard 0.9.0, 2026-12-31
 
-The first version for everybody.
+The trial version before 1.0.
 
 ### New
 
@@ -43,9 +43,9 @@ The first version for everybody.
 
 Install the update that the app offers under *Device*. The pairing stays.
 
-## Viewer app 1.0.0, not released yet
+## Viewer app 0.9.0, 2026-12-31
 
-The first version for everybody. It needs Server 1.0.0 for the new look.
+The trial version before 1.0. For the new look, update the server to 0.9.0 first.
 
 ### New
 

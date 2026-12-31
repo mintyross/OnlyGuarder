@@ -210,10 +210,10 @@ Found while trying the Viewer app: on a phone on its side, the sign at the top o
 | 1 | *Update server* at home installs the newest main, as long as no server was released | Owner |
 | 2 | The viewer, both apps and the updates are tried at home, with the list from the last report | Owner |
 | 3 | The list in section 4 is deleted. Done on 2026-12-31 | Agent |
-| 4 | Trial version: headings for 0.9.0 in `CHANGELOG.md`, then the tags `server-v0.9.0`, `v0.9.0` and `app-v0.9.0`, one after another. Each workflow must pass, and the *latest* release must still be a Guard | Agent |
+| 4 | Trial version: the tags `server-v0.9.0`, `v0.9.0` and `app-v0.9.0`, one after another. Each workflow must pass, and the *latest* release must still be a Guard. The owner asked for it on 2026-12-31 | Agent |
 | 5 | Both apps offer their update, and the server goes from main to 0.9.0 and says so | Owner |
 | 6 | The guide from nothing: a fresh Debian and a phone without the app, with the files of the release | Both |
-| 7 | *Not released yet* leaves `CHANGELOG.md`, the note leaves part 1.3 of `docs/SETUP.md`, and the badge and *Version 1.0 is being prepared* leave the README. `CLAUDE.md` no longer says that there are no public users | Agent |
+| 7 | `CHANGELOG.md` gets the parts for 1.0.0, part 1.3 of `docs/SETUP.md` names 1.0.0, and the badge and the sentence about the trial version leave the README. `CLAUDE.md` no longer says that there are no public users | Agent |
 | 8 | CI passes, then the tags `server-v1.0.0`, `v1.0.0` and `app-v1.0.0`. The server comes first, because the Viewer app needs it | Agent |
 | 9 | The page of the project at GitHub gets a description, topics, a picture and *Discussions* | Owner |
 

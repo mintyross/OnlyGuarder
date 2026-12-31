@@ -64,7 +64,7 @@ You need a computer with [Debian](https://www.debian.org/) that stays on, one ol
 ## What you should know first
 
 > [!IMPORTANT]
-> **This is a hobby project of one person, made with much help from AI.** It has not been checked by independent security experts, and it does not replace a certified alarm system. Version 1.0 is being prepared, so expect rough edges.
+> **This is a hobby project of one person, made with much help from AI.** It has not been checked by independent security experts, and it does not replace a certified alarm system. The present version, 0.9.0, is a trial before 1.0, so expect rough edges.
 
 **The law decides what you may record.** Filming a street, a neighbour or a guest is restricted in many places, and the rules for sound are often stricter than those for pictures. OnlyGuarder records both. Read the rules of your country before you start, and tell the people who live with you.
 

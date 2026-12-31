@@ -15,7 +15,17 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
-## 2026-12-31, the tidy-up list is deleted (this commit, after 474a28b)
+## 2026-12-31, the trial version 0.9.0 (this commit, after f2bd992)
+
+Before: the four old releases and their tags are deleted. v0.1.12 and app-v0.7.0 remain.
+Done: the owner asked to publish 0.9.0. `CHANGELOG.md` holds its notes, and `docs/SETUP.md` installs the server from its package, without the detour through `git clone`. The tags `server-v0.9.0`, `v0.9.0` and `app-v0.9.0` follow on this commit, once CI has passed.
+Not verified before the push: CI and the three release workflows. `server-release.yml` has never run.
+Pending, owner: install 0.9.0 on the server, the Guards and the Viewer app, and try them. The question about a full disk without a limit is still open.
+Next step: repair what the trial finds, then 1.0.0 as in section 7 of `docs/RELEASE_1_PLAN.md`.
+
+---
+
+## 2026-12-31, the tidy-up list is deleted (f2bd992)
 
 Before: CI passed for 474a28b in all eight jobs. **The owner approved the whole list** in section 4 of `docs/RELEASE_1_PLAN.md`.
 Done: three old scripts, `experiments/` with its local test data, two photos of a real room, seven drawings, 14 finished plans and notes, and the older entries of this log are deleted. `CLAUDE.md` points to `docs/HOW_IT_WORKS.md` in place of the old plan. The releases and tags v0.1.10, v0.1.11, app-v0.5.0 and app-v0.6.0 go after the push.
