@@ -126,7 +126,7 @@ Found while trying the Viewer app: on a phone on its side, the sign at the top o
 | `experiments/viewer-app-test/server.py` | The phone tests in `viewer-app/device-test` use it, so it moves there first |
 | The example files `*_example.json` | They hold the server, the introducer and the app to the same messages |
 
-**The complete list of what should be deleted, of 2026-12-31. Nothing on it is deleted before the owner says yes.** Files can be brought back from the history, releases and their numbers of downloads cannot.
+**The complete list, approved by the owner and deleted on 2026-12-31.** Files can be brought back from the history (`git show 474a28b:<path>`), releases and their numbers of downloads cannot.
 
 | What | Why it can go |
 | --- | --- |
@@ -139,7 +139,7 @@ Found while trying the Viewer app: on a phone on its side, the sign at the top o
 | `docs/HANDOFF.md`, the entries before 2026-12-31 | 25,000 words. The newest ones say where the work stands |
 | Releases and tags `v0.1.10`, `v0.1.11`, `app-v0.5.0`, `app-v0.6.0` | Replaced by newer ones. `v0.1.12` and `app-v0.7.0` stay |
 
-**What stays from the first proposal:** `docs/AI_PLAN.md`, because the work on it begins after the release, and `docs/LONG_RUN_TEST.md`, because the long run is still to be done. When the plans go, the mention of `docs/REMOTE_VIDEO_PLAN.md` in `CLAUDE.md` goes too.
+**What stays from the first proposal:** `docs/AI_PLAN.md`, because the work on it begins after the release, and `docs/LONG_RUN_TEST.md`, because the long run is still to be done.
 
 **Large files are not split now.** `main.py` has 210 KB and the viewer 319 KB. Splitting them would touch everything right before a release. It comes after 1.0.
 
@@ -209,7 +209,7 @@ Found while trying the Viewer app: on a phone on its side, the sign at the top o
 | --- | --- | --- |
 | 1 | *Update server* at home installs the newest main, as long as no server was released | Owner |
 | 2 | The viewer, both apps and the updates are tried at home, with the list from the last report | Owner |
-| 3 | Yes or no to the list in section 4, and what is approved is deleted | Owner, then agent |
+| 3 | The list in section 4 is deleted. Done on 2026-12-31 | Agent |
 | 4 | Trial version: headings for 0.9.0 in `CHANGELOG.md`, then the tags `server-v0.9.0`, `v0.9.0` and `app-v0.9.0`, one after another. Each workflow must pass, and the *latest* release must still be a Guard | Agent |
 | 5 | Both apps offer their update, and the server goes from main to 0.9.0 and says so | Owner |
 | 6 | The guide from nothing: a fresh Debian and a phone without the app, with the files of the release | Both |
