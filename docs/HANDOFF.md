@@ -1,4 +1,17 @@
-## 2026-12-31, the server updates from released packages (this commit, after b9f55e7)
+## 2026-12-31, bugs of the server under load and abuse (this commit, after f8a6798)
+
+Before: CI for f8a6798 passed in seven of eight jobs. The new job `install` failed: the updater runs the tests of the server with settings of its own, and the tests of the updater took them over. A home that updated from a package would have stopped there. `conftest.py` removes them now. The commit before this one took away unused code and moved the throwaway home of the Viewer app to `viewer-app/device-test/viewer_home.py`.
+Repaired, footage: a recording is written to the disk completely before the phone hears that it is stored, because the phone deletes its copy then. A recording or picture that arrives twice at the same time no longer fails. Half-stored files are removed at the start. With less than 500 MB of free space the server refuses new recordings, tells the admins once, and the phones keep theirs.
+Repaired, requests: a storage limit below 1 GB is refused, and a saved 0 counts as no limit. It deleted all footage before. Impossible times and numbers get a clear refusal instead of an error of the server, and a refusal no longer sends back what was typed.
+Repaired, speed: with 60 days of four cameras, one day of the timeline took about ten seconds and takes 0.1 now, and an upload with a limit 0.1 instead of 1.4. New indexes are made at the first start.
+Verified: `test_rights.py` tries every request without a login, with a wrong one and as a viewer of another room. None gives more than it should. `test_storing.py` ends the real program suddenly four times during uploads, and every confirmed recording is complete. 12 of these tests fail with the code before. Twelve cameras and ten viewers at once lost nothing. The suite passes on Windows, and the updater, the new tests and those of the packages also at the home server in a temporary folder.
+Not verified before the push: CI, a real power cut, and a slow disk.
+Open for the owner: **should a full disk delete the oldest footage when no storage limit is set?** Now it does not, so recordings wait on the phones.
+Next step: the security review and the installation with the guide, then the documents.
+
+---
+
+## 2026-12-31, the server updates from released packages (f8a6798)
 
 Before: CI passed for b9f55e7 in all eight jobs. The owner asked that updates come from packages at GitHub and not from main.
 Done: a tag `server-vX.Y.Z` builds a package with its checksum, tests what is inside and publishes it (`server/release.py`, `server-release.yml`). *Update server* installs the newest released version. `install.sh` works from an unpacked package too, and the viewer shows the version. Under *Install*, an admin can choose the newest changes instead.

@@ -118,7 +118,9 @@ def test_missing_package_skips_at_home_and_fails_in_ci(tmp_path, required, packa
     result = subprocess.run(
         [
             sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
-            "-c", str(SERVER_DIR / "pytest.ini"), "--rootdir", str(tmp_path), str(test_file),
+            "-c", str(SERVER_DIR / "pytest.ini"), "--rootdir", str(tmp_path),
+            # Else pytest looks through the shared folder for temporary files, where other programs delete theirs
+            "--confcutdir", str(tmp_path), str(test_file),
         ],
         cwd=tmp_path, env=environment, capture_output=True, text=True,
     )

@@ -7,6 +7,7 @@ import hashlib
 import html
 import hmac
 import io
+import itertools
 import json
 import logging
 import math
@@ -22,15 +23,16 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Iterator, Literal, NamedTuple, Optional
+from typing import Annotated, Callable, Iterator, Literal, NamedTuple, Optional
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response as RawResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from app import alerts, cloud_limits, guide, introducer_build, introducer_setup, keys, live, offline_alarm, outside, pairing, remote, telegram
 from app.telegram import send_telegram
@@ -103,6 +105,17 @@ CLEANUP_DISK_FREE_RATIO = 0.1
 # Events of newer footage may still be on their way, so it is not offered for cleanup
 CLEANUP_MIN_AGE_S = 10 * 60
 CLEANUP_MAX_SEGMENTS = 5000
+# Without these, a home with months of footage reads all of it for a single day
+INDEXES = """
+CREATE INDEX IF NOT EXISTS segments_by_end ON segments (guard_id, ended_at);
+CREATE INDEX IF NOT EXISTS segments_by_age ON segments (protected, started_at, size_bytes);
+CREATE INDEX IF NOT EXISTS segments_by_upload ON segments (uploaded_at, size_bytes);
+CREATE INDEX IF NOT EXISTS events_by_end ON events (guard_id, ended_at);
+"""
+# Below this much free space nothing more is stored, so that the database and the rest of the computer keep working
+DISK_RESERVE_BYTES = 500 * 10**6
+# The limit deletes footage at once, so a slip of the finger must not get through
+MIN_QUOTA_BYTES = 10**9
 # The phone sends pictures at the chosen rate only while someone watches the live view
 IDLE_PREVIEW_FPS = 0.5
 MAX_PREVIEW_FPS = 15.0
@@ -114,6 +127,33 @@ OFFLINE_CHECK_S = 30
 NTFY_ENDS_AFTER_S = 5 * 60
 # Motion sensitivity positions the phones understand, set in the admin panel
 MotionSensitivityLevel = Literal["low", "medium", "high", "maximum"]
+
+
+def unfinished_name(target: Path) -> Path:
+    """A phone that waited too long sends the same again while the first one is still written. Each gets a file of its own."""
+    return target.with_name(f"{target.name}.{secrets.token_hex(4)}.part")
+
+
+def sync_folder(folder: Path) -> None:
+    """Makes a new name in a folder survive a power cut. Windows, where only the tests run, has no way for it."""
+    if os.name == "nt":
+        return
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def check_moment(value: float) -> float:
+    """Seconds since 1970, until the year 3000. A phone or a stranger may send anything, also something that is not a number."""
+    if not 0 <= value <= 32_503_680_000:
+        raise ValueError("not a time")
+    return value
+
+
+# FastAPI leaves this check out when Query or Form stand behind it as a default, so there they stand inside of Annotated
+Moment = Annotated[float, AfterValidator(check_moment)]
 DEFAULT_MOTION_SENSITIVITY = "medium"
 MOVEMENT_ALERT_COOLDOWN_S = 60
 # A phone sends a heartbeat every 30 s, so four missed beats make a camera offline
@@ -333,8 +373,8 @@ class ControlRequest(BaseModel):
 
 
 class MovementEvent(BaseModel):
-    started_at: float
-    ended_at: float
+    started_at: Moment
+    ended_at: Moment
 
 
 class RemoteAccessSwitch(BaseModel):
@@ -362,8 +402,8 @@ class NotificationSeenRequest(BaseModel):
 
 
 class ProtectRequest(BaseModel):
-    from_ts: float = Field(..., alias="from")
-    to_ts: float = Field(..., alias="to")
+    from_ts: Moment = Field(..., alias="from")
+    to_ts: Moment = Field(..., alias="to")
     protected: bool
 
 
@@ -444,8 +484,8 @@ class CleanupRequest(BaseModel):
 
 
 class MotionEvent(BaseModel):
-    started_at: float
-    ended_at: float
+    started_at: Moment
+    ended_at: Moment
     score: float = Field(ge=0, le=1)
 
 
@@ -1031,6 +1071,8 @@ def create_app(
         if table == "paired_devices" and "guide_alert_at" not in existing:
             # Phones from before the setup guide are not tested again, and an alert that they confirmed is enough
             setup.execute("UPDATE paired_devices SET guide_alert_at = 0, guide_alarm_at = 0, try_confirmed_at = push_confirmed_at")
+    # After the columns, which older homes get only above
+    setup.executescript(INDEXES)
     setup.commit()
     setup.close()
 
@@ -1439,8 +1481,9 @@ def create_app(
             raise HTTPException(status_code=404, detail="not found")
 
     def get_quota(db: sqlite3.Connection) -> Optional[int]:
-        value = get_setting(db, "storage_quota_bytes")
-        return int(value) if value else None
+        value = int(get_setting(db, "storage_quota_bytes") or 0)
+        # Older versions accepted a limit of 0, which would delete everything
+        return value if value > 0 else None
 
     def enforce_quota() -> None:
         """Deletes the oldest segments until the footage fits the quota."""
@@ -1449,15 +1492,19 @@ def create_app(
             if quota is None:
                 return
             total = db.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM segments").fetchone()[0]
-            rows = db.execute(
-                "SELECT id, path, size_bytes FROM segments WHERE protected = 0 ORDER BY started_at"
-            ).fetchall()
-            for segment_id, path, size in rows:
-                if total <= quota:
-                    break
-                db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
-                Path(path).unlink(missing_ok=True)
-                total -= size
+            surplus = total - quota
+            while surplus > 0:
+                rows = db.execute(
+                    "SELECT id, path, size_bytes FROM segments WHERE protected = 0 ORDER BY started_at LIMIT 100"
+                ).fetchall()
+                if not rows:
+                    return
+                for segment_id, path, size in rows:
+                    if surplus <= 0:
+                        break
+                    db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
+                    Path(path).unlink(missing_ok=True)
+                    surplus -= size
 
     def read_settings(db: sqlite3.Connection) -> dict:
         used = db.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM segments").fetchone()[0]
@@ -1563,6 +1610,32 @@ def create_app(
             send_alert(title, message, is_security=not guard_id)
         return notif_id
 
+    # What was only half stored when the power failed. The phones send it again
+    for unfinished in (*data_dir.glob("snapshots/*.part"), *data_dir.glob("*/*/*.part")):
+        unfinished.unlink(missing_ok=True)
+
+    # Only the way into a full disk is told, and not every recording that is refused
+    disk_state = {"is_full": False}
+    storing_lock = threading.Lock()
+
+    def make_room_for(size: int) -> None:
+        """Refuses a recording when the disk is full. The phone keeps it and tries again. Only the storage limit deletes footage."""
+        free = shutil.disk_usage(data_dir).free
+        is_full = free - size < DISK_RESERVE_BYTES
+        with storing_lock:
+            is_new = is_full and not disk_state["is_full"]
+            # A little room that comes and goes is not told again and again
+            if is_full or free > 2 * DISK_RESERVE_BYTES:
+                disk_state["is_full"] = is_full
+        if is_new:
+            record_notification(
+                "security", "", None, "The disk is full",
+                "New footage waits on the phones, and they have little room for it. Delete footage or set a lower storage limit under Settings, Storage.",
+                push=True,
+            )
+        if is_full:
+            raise HTTPException(status_code=507, detail="the disk of the server is full")
+
     def record_change(admin: dict, title: str, message: str, push: Optional[bool] = None) -> None:
         """Tells all admins what one of them did, so nobody can do it unnoticed with a stolen login."""
         record_notification("security", "", None, title, f"{message} Done by {admin['username']}.", push=push)
@@ -1615,6 +1688,19 @@ def create_app(
     # Without the pages that describe all requests, which FastAPI otherwise shows to everybody
     app = FastAPI(title="OnlyGuarder server", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.setup_code = setup_state["code"]
+
+    @app.exception_handler(RequestValidationError)
+    async def refuse_wrong_request(_: Request, error: RequestValidationError):
+        """Says what is wrong without sending it back. It may be a password, or something that JSON cannot hold."""
+        return JSONResponse({"detail": [{key: each[key] for key in ("type", "loc", "msg")} for each in error.errors()]}, status_code=422)
+
+    @app.exception_handler(OverflowError)
+    @app.exception_handler(UnicodeEncodeError)
+    async def refuse_unusable_value(request: Request, _: Exception):
+        """A number too large for the database, or a text with half a letter. Both fit their type and no real client sends them."""
+        log.warning("Refused a value that cannot be stored, at %s %s", request.method, request.url.path)
+        return JSONResponse({"detail": "a value in this request cannot be used"}, status_code=422)
+
     app.state.check_online_transitions = check_online_transitions
 
     def end_ntfy() -> None:
@@ -2358,6 +2444,8 @@ def create_app(
 
     @app.put("/admin/settings", dependencies=[Depends(require_admin), Depends(require_recent_check)])
     def put_admin_settings(body: AdminSettings, admin: dict = Depends(require_admin)):
+        if body.quota_bytes is not None and body.quota_bytes < MIN_QUOTA_BYTES:
+            raise HTTPException(status_code=422, detail="The storage limit must be at least 1 GB. A smaller one would delete almost everything.")
         with connect() as db:
             before = read_settings(db)
         changes_alerts = body.alert_min_score != before["alert_min_score"]
@@ -2837,7 +2925,7 @@ def create_app(
         by_guard: dict[str, list[dict]] = {}
         for segment_id, guard_id, started_at, ended_at, size in db.execute(
             "SELECT id, guard_id, started_at, ended_at, size_bytes FROM segments "
-            "WHERE protected = 0 AND ended_at < ? ORDER BY guard_id, started_at",
+            "WHERE +protected = 0 AND ended_at < ? ORDER BY guard_id, started_at",
             (time.time() - CLEANUP_MIN_AGE_S,),
         ):
             by_guard.setdefault(guard_id, []).append(
@@ -3278,8 +3366,8 @@ def create_app(
     @app.post("/guards/{guard_id}/segments")
     def upload_segment(
         guard_id: str,
-        started_at: float = Form(...),
-        ended_at: float = Form(...),
+        started_at: Annotated[Moment, Form()],
+        ended_at: Annotated[Moment, Form()],
         file: UploadFile = File(...),
         x_guard_token: Optional[str] = Header(default=None),
     ):
@@ -3299,17 +3387,30 @@ def create_app(
         target_dir = data_dir / "guards" / guard_id
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / f"{started_at:.3f}.mp4"
-        partial = target.with_name(target.name + ".part")
-        with partial.open("wb") as out:
-            shutil.copyfileobj(file.file, out)
-        partial.replace(target)  # rename is atomic, so a half-written file is never listed
-
-        with connect() as db:
-            cursor = db.execute(
-                "INSERT INTO segments (guard_id, started_at, ended_at, size_bytes, path, uploaded_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (guard_id, started_at, ended_at, target.stat().st_size, str(target), time.time()),
-            )
+        make_room_for(file.size or 0)
+        partial = unfinished_name(target)
+        try:
+            with partial.open("wb") as out:
+                shutil.copyfileobj(file.file, out)
+                # The phone deletes its copy after the answer, so the footage must survive a power cut from here on
+                out.flush()
+                os.fsync(out.fileno())
+            size = partial.stat().st_size
+            with connect() as db:
+                try:
+                    cursor = db.execute(
+                        "INSERT INTO segments (guard_id, started_at, ended_at, size_bytes, path, uploaded_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (guard_id, started_at, ended_at, size, str(target), time.time()),
+                    )
+                except sqlite3.IntegrityError:
+                    row = db.execute("SELECT id FROM segments WHERE guard_id = ? AND started_at = ?", (guard_id, started_at)).fetchone()
+                    return {"id": row[0], "duplicate": True}
+                # Inside of the transaction: a recording is listed only with its file, and the name changes in one step
+                partial.replace(target)
+                sync_folder(target_dir)
+        finally:
+            partial.unlink(missing_ok=True)
         segment_id = cursor.lastrowid
         enforce_quota()
         clip_queue.put((guard_id, started_at, ended_at))
@@ -3499,7 +3600,7 @@ def create_app(
         target_dir = data_dir / "snapshots"
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / f"{guard_id}.jpg"
-        partial = target.with_name(target.name + ".part")
+        partial = unfinished_name(target)
         picture = io.BytesIO()
         stamped.save(picture, "JPEG", quality=SNAPSHOT_QUALITY)
         partial.write_bytes(picture.getvalue())
@@ -3515,7 +3616,7 @@ def create_app(
     @app.post("/guards/{guard_id}/events/{started_at}/picture")
     async def upload_event_picture(
         guard_id: str,
-        started_at: float,
+        started_at: Moment,
         request: Request,
         x_guard_token: Optional[str] = Header(default=None),
     ):
@@ -3538,28 +3639,61 @@ def create_app(
         raw_target = event_picture_path(guard_id, started_at)
         target = raw_target.with_name(raw_target.stem + "_stamped.jpg")
         target.parent.mkdir(parents=True, exist_ok=True)
-        partial = target.with_name(target.name + ".part")
+        partial = unfinished_name(target)
         stamped.save(partial, "JPEG", quality=SNAPSHOT_QUALITY)
         partial.replace(target)
         return {"ok": True}
 
     # Viewer read endpoints. These need a login, and viewers only see the rooms of their groups.
 
-    def group_incidents(db: sqlite3.Connection, guard_ids: list[str]) -> list[dict]:
-        if not guard_ids:
-            return []
+    # The incidents of each camera, and what they were made from. Years of them stay the same while a new one comes
+    grouped: dict[str, tuple[tuple, list[dict]]] = {}
+
+    def group_incidents(
+        db: sqlite3.Connection, guard_ids: list[str], from_ts: float = 0, to_ts: float = float("inf"), most: Optional[int] = None,
+        is_wanted: Callable[[dict], bool] = lambda incident: True,
+    ) -> list[dict]:
+        """The incidents that touch this time, camera by camera and the oldest first, or only the newest ones of each camera."""
         gap_raw = get_setting(db, "incident_gap_seconds")
         gap_s = int(gap_raw) if gap_raw not in (None, "") else DEFAULT_INCIDENT_GAP_S
-        placeholders = ",".join("?" for _ in guard_ids)
+        found = []
+        for guard_id in guard_ids:
+            incidents = known_incidents(db, guard_id, gap_s)
+            newest = db.execute("SELECT MAX(ended_at) FROM segments WHERE guard_id = ?", (guard_id,)).fetchone()[0] or 0.0
+            chosen = (
+                {**incident, "footage_ready": newest >= incident["ended_at"]}
+                for incident in reversed(incidents)
+                if incident["ended_at"] >= from_ts and incident["started_at"] <= to_ts and is_wanted(incident)
+            )
+            found += list(itertools.islice(chosen, most))[::-1]
+        return found
+
+    def known_incidents(db: sqlite3.Connection, guard_id: str, gap_s: int) -> list[dict]:
+        """Events are only added and never changed, and nearly always at the end. Then only the last incident is made again."""
+        made_from = (gap_s, *db.execute("SELECT COUNT(*), MAX(id) FROM events WHERE guard_id = ?", (guard_id,)).fetchone())
+        known = grouped.get(guard_id)
+        if known is not None and known[0] == made_from:
+            return known[1]
+        kept: list[dict] = []
+        if known is not None and known[1] and known[0][0] == gap_s:
+            added, first = db.execute(
+                "SELECT COUNT(*), MIN(started_at) FROM events WHERE guard_id = ? AND id > ?", (guard_id, known[0][2]),
+            ).fetchone()
+            if added and known[0][1] + added == made_from[1] and first >= known[1][-1]["started_at"]:
+                kept = known[1][:-1]
+        incidents = kept + incidents_of(db, guard_id, gap_s, known[1][-1]["started_at"] if kept else 0)
+        grouped[guard_id] = (made_from, incidents)
+        return incidents
+
+    def incidents_of(db: sqlite3.Connection, guard_id: str, gap_s: int, from_ts: float) -> list[dict]:
         rows = db.execute(
-            f"SELECT id, guard_id, started_at, ended_at, score FROM events "
-            f"WHERE guard_id IN ({placeholders}) ORDER BY guard_id, started_at, id",
-            tuple(guard_ids),
+            "SELECT id, guard_id, started_at, ended_at, score FROM events WHERE guard_id = ? AND started_at >= ? ORDER BY started_at, id",
+            (guard_id, from_ts),
         ).fetchall()
         incidents: list[dict] = []
         current: Optional[dict] = None
         for event_id, g_id, started_at, ended_at, score in rows:
-            if current is None or current["guard_id"] != g_id or started_at - current["ended_at"] > gap_s:
+            if current is None or started_at - current["ended_at"] > gap_s:
                 if current is not None:
                     incidents.append(current)
                 current = {
@@ -3581,13 +3715,35 @@ def create_app(
                     current["picture_event_id"] = event_id
         if current is not None:
             incidents.append(current)
-        newest_footage = dict(db.execute("SELECT guard_id, MAX(ended_at) FROM segments GROUP BY guard_id").fetchall())
         for incident in incidents:
             windows = clip_windows(incident.pop("parts"))
             # The length of the clip that plays, which leaves out the time between movements
             incident["clip_seconds"] = sum(end - start for start, end in windows)
-            incident["footage_ready"] = newest_footage.get(incident["guard_id"], 0.0) >= incident["ended_at"]
         return incidents
+
+    def removed_cameras(db: sqlite3.Connection, table: Literal["segments", "events"]) -> list[str]:
+        """Cameras that left something behind. One step for each name, instead of reading every row."""
+        names, last = [], ""
+        while (last := db.execute(f"SELECT MIN(guard_id) FROM {table} WHERE guard_id > ?", (last,)).fetchone()[0]) is not None:
+            names.append(last)
+        present = {row[0] for row in db.execute("SELECT guard_id FROM devices")}
+        return [name for name in names if name not in present]
+
+    def describe_segments(db: sqlite3.Connection, guard_id: str, rows: list[tuple]) -> list[dict]:
+        """Recordings with the number of events in each. The rows hold id, start, end, size and watermarked."""
+        events = db.execute(
+            "SELECT started_at, ended_at FROM events WHERE guard_id = ? AND ended_at > ? AND started_at < ?",
+            (guard_id, min((row[1] for row in rows), default=0), max((row[2] for row in rows), default=0)),
+        ).fetchall()
+        starts, ends = sorted(event[0] for event in events), sorted(event[1] for event in events)
+        return [
+            {
+                "id": segment_id, "started_at": started_at, "ended_at": ended_at, "size_bytes": size, "watermarked": bool(watermarked),
+                # All that began before its end, without those that were over before its start
+                "motion_events": bisect.bisect_left(starts, ended_at) - bisect.bisect_right(ends, started_at),
+            }
+            for segment_id, started_at, ended_at, size, watermarked in rows
+        ]
 
     def add_first_segment(db: sqlite3.Connection, incidents: list[dict]) -> None:
         """Adds the first recording of each incident, or None when no footage covers it."""
@@ -3623,14 +3779,8 @@ def create_app(
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
             ).fetchall()
             recorded = [] if rooms_filter is not None else [
-                (
-                    r[0],
-                    db.execute("SELECT MAX(started_at) FROM events WHERE guard_id = ?", (r[0],)).fetchone()[0],
-                )
-                for r in db.execute(
-                    "SELECT DISTINCT guard_id FROM segments "
-                    "WHERE guard_id NOT IN (SELECT guard_id FROM devices) ORDER BY guard_id"
-                )
+                (name, db.execute("SELECT MAX(started_at) FROM events WHERE guard_id = ?", (name,)).fetchone()[0])
+                for name in removed_cameras(db, "segments")
             ]
 
         now = time.time()
@@ -3767,7 +3917,7 @@ def create_app(
 
     @app.get("/stats")
     def get_stats(
-        day_start: float = Query(...),
+        day_start: Annotated[Moment, Query()],
         user: dict = Depends(require_session),
     ):
         """Dashboard numbers for the viewer's local day. Storage is admin only."""
@@ -3787,23 +3937,16 @@ def create_app(
             guard_ids = [row[0] for row in visible_devices]
             # A removed camera's events remain visible to admins
             if rooms_filter is None:
-                guard_ids += [
-                    r[0]
-                    for r in db.execute(
-                        "SELECT DISTINCT guard_id FROM events "
-                        "WHERE guard_id NOT IN (SELECT guard_id FROM devices) ORDER BY guard_id"
-                    )
-                ]
+                guard_ids += removed_cameras(db, "events")
 
-            incidents = group_incidents(db, guard_ids)
+            incidents = group_incidents(db, guard_ids, yesterday_start, day_end)
             event_rows = db.execute(
                 "SELECT guard_id, started_at FROM events "
                 "WHERE started_at >= ? AND started_at < ?",
                 (yesterday_start, day_end),
             ).fetchall()
             last_event_by_guard = {
-                row[0]: row[1]
-                for row in db.execute("SELECT guard_id, MAX(started_at) FROM events GROUP BY guard_id")
+                name: db.execute("SELECT MAX(started_at) FROM events WHERE guard_id = ?", (name,)).fetchone()[0] for name in guard_ids
             }
 
             storage = None
@@ -3886,11 +4029,11 @@ def create_app(
     def list_incidents(
         guard_id: Optional[str] = None,
         room_id: Optional[int] = None,
-        from_ts: Optional[float] = Query(default=None, alias="from"),
-        to_ts: Optional[float] = Query(default=None, alias="to"),
+        from_ts: Optional[Moment] = Query(default=None, alias="from"),
+        to_ts: Optional[Moment] = Query(default=None, alias="to"),
         min_score: Optional[float] = Query(default=None, ge=0, le=1),
         limit: int = Query(default=200, ge=1, le=500),
-        before: Optional[float] = None,
+        before: Optional[Moment] = None,
         user: dict = Depends(require_session),
     ):
         rooms_filter = visible_room_ids(user)
@@ -3910,33 +4053,17 @@ def create_app(
             elif rooms_filter is not None:
                 guard_ids = [g for g, r in devices if r is not None and r in rooms_filter]
             else:
-                extra = [
-                    r[0]
-                    for r in db.execute(
-                        "SELECT DISTINCT guard_id FROM events "
-                        "WHERE guard_id NOT IN (SELECT guard_id FROM devices) ORDER BY guard_id"
-                    )
-                ]
-                guard_ids = [g for g, _ in devices] + extra
+                guard_ids = [g for g, _ in devices] + removed_cameras(db, "events")
 
-            incidents = group_incidents(db, guard_ids)
+            def is_wanted(incident: dict) -> bool:
+                return (min_score is None or incident["max_score"] >= min_score) and (before is None or incident["started_at"] < before)
 
-        filtered = []
-        for inc in incidents:
-            if from_ts is not None and inc["ended_at"] < from_ts:
-                continue
-            if to_ts is not None and inc["started_at"] > to_ts:
-                continue
-            if min_score is not None and inc["max_score"] < min_score:
-                continue
-            if before is not None and inc["started_at"] >= before:
-                continue
-            filtered.append(inc)
-        filtered.sort(key=lambda inc: (inc["started_at"], inc["id"]), reverse=True)
-        filtered = filtered[:limit]
-        with connect() as db:
-            add_first_segment(db, filtered)
-        return filtered
+            incidents = group_incidents(db, guard_ids, from_ts or 0, float("inf") if to_ts is None else to_ts, limit, is_wanted)
+
+            incidents.sort(key=lambda inc: (inc["started_at"], inc["id"]), reverse=True)
+            newest = incidents[:limit]
+            add_first_segment(db, newest)
+        return newest
 
     @app.get("/guards/{guard_id}/snapshot")
     def get_snapshot(guard_id: str, live: bool = False, user: dict = Depends(require_session)):
@@ -3978,8 +4105,8 @@ def create_app(
     @app.get("/guards/{guard_id}/timeline")
     def get_timeline(
         guard_id: str,
-        from_ts: float = Query(..., alias="from"),
-        to_ts: float = Query(..., alias="to"),
+        from_ts: Annotated[Moment, Query(alias="from")],
+        to_ts: Annotated[Moment, Query(alias="to")],
         user: dict = Depends(require_session),
     ):
         require_camera_access(user, guard_id)
@@ -3987,33 +4114,21 @@ def create_app(
             raise HTTPException(status_code=422, detail="to must be after from")
         with connect() as db:
             seg_rows = db.execute(
-                "SELECT s.id, s.started_at, s.ended_at, s.size_bytes, s.watermarked, "
-                "(SELECT COUNT(*) FROM events e WHERE e.guard_id = s.guard_id "
-                " AND e.started_at < s.ended_at AND e.ended_at > s.started_at) AS motion_events "
-                "FROM segments s WHERE s.guard_id = ? AND s.started_at < ? AND s.ended_at > ? "
-                "ORDER BY s.started_at",
+                "SELECT id, started_at, ended_at, size_bytes, watermarked FROM segments "
+                "WHERE guard_id = ? AND started_at < ? AND ended_at > ? ORDER BY started_at",
                 (guard_id, to_ts, from_ts),
             ).fetchall()
+            segments = describe_segments(db, guard_id, seg_rows)
             incidents = [
                 inc
-                for inc in group_incidents(db, [guard_id])
+                for inc in group_incidents(db, [guard_id], from_ts, to_ts)
                 if inc["ended_at"] > from_ts and inc["started_at"] < to_ts
             ]
         return {
             "guard_id": guard_id,
             "from": from_ts,
             "to": to_ts,
-            "segments": [
-                {
-                    "id": r[0],
-                    "started_at": r[1],
-                    "ended_at": r[2],
-                    "size_bytes": r[3],
-                    "watermarked": bool(r[4]),
-                    "motion_events": r[5],
-                }
-                for r in seg_rows
-            ],
+            "segments": segments,
             "incidents": incidents,
         }
 
@@ -4027,23 +4142,11 @@ def create_app(
         require_camera_access(user, guard_id)
         with connect() as db:
             rows = db.execute(
-                "SELECT s.id, s.started_at, s.ended_at, s.size_bytes, s.watermarked, "
-                "(SELECT COUNT(*) FROM events e WHERE e.guard_id = s.guard_id "
-                " AND e.started_at < s.ended_at AND e.ended_at > s.started_at) AS motion_events "
-                "FROM segments s WHERE s.guard_id = ? ORDER BY s.started_at DESC LIMIT ?",
+                "SELECT id, started_at, ended_at, size_bytes, watermarked FROM segments "
+                "WHERE guard_id = ? ORDER BY started_at DESC LIMIT ?",
                 (guard_id, -1 if limit is None else limit),
             ).fetchall()[::-1]
-        return [
-            {
-                "id": r[0],
-                "started_at": r[1],
-                "ended_at": r[2],
-                "size_bytes": r[3],
-                "watermarked": bool(r[4]),
-                "motion_events": r[5],
-            }
-            for r in rows
-        ]
+            return describe_segments(db, guard_id, rows)
 
     @app.get("/guards/{guard_id}/events")
     def list_events(guard_id: str, user: dict = Depends(require_session)):
@@ -4226,7 +4329,7 @@ def create_app(
                 with connect() as db:
                     incidents = [
                         incident
-                        for incident in group_incidents(db, [guard_id])
+                        for incident in group_incidents(db, [guard_id], start - CLIP_PAD_S, end + CLIP_PAD_S)
                         if incident["footage_ready"]
                         and incident["started_at"] - CLIP_PAD_S < end
                         and incident["ended_at"] + CLIP_PAD_S > start
@@ -4248,7 +4351,7 @@ def create_app(
     def get_event_video(
         guard_id: str,
         event_id: int,
-        to_ts: Optional[float] = Query(default=None, alias="to"),
+        to_ts: Optional[Moment] = Query(default=None, alias="to"),
         download: bool = False,
         user: dict = Depends(require_session),
     ):
@@ -4267,7 +4370,7 @@ def create_app(
     def get_event_subtitles(
         guard_id: str,
         event_id: int,
-        to_ts: Optional[float] = Query(default=None, alias="to"),
+        to_ts: Optional[Moment] = Query(default=None, alias="to"),
         user: dict = Depends(require_session),
     ):
         require_camera_access(user, guard_id)
@@ -4287,8 +4390,8 @@ def create_app(
     @app.get("/guards/{guard_id}/range/video")
     def get_range_video(
         guard_id: str,
-        from_ts: float = Query(..., alias="from"),
-        to_ts: float = Query(..., alias="to"),
+        from_ts: Annotated[Moment, Query(alias="from")],
+        to_ts: Annotated[Moment, Query(alias="to")],
         download: bool = True,
         user: dict = Depends(require_session),
     ):
@@ -4306,8 +4409,8 @@ def create_app(
     @app.post("/guards/{guard_id}/range/prepare")
     def prepare_range_video(
         guard_id: str,
-        from_ts: float = Query(..., alias="from"),
-        to_ts: float = Query(..., alias="to"),
+        from_ts: Annotated[Moment, Query(alias="from")],
+        to_ts: Annotated[Moment, Query(alias="to")],
         user: dict = Depends(require_session),
     ):
         """

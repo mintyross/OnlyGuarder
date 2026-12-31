@@ -12,10 +12,16 @@ import pytest
 
 from app import alerts, main, outside
 
+# The updater runs these tests with settings of its own, which must not reach the programs that the tests start
+for name in ("REPO_URL", "INSTALL_DIR", "DATA_DIR", "SERVICE", "PORT", "RELEASES"):
+    os.environ.pop(f"ONLYGUARDER_{name}", None)
+
 main.PBKDF2_ITERATIONS = 1_000
 # This one was already made with the real strength when the module was loaded
 main.UNUSED_PASSWORD_HASH = main.hash_password("unused")
 alerts.THREADED = False
+# The recordings of the tests are a few bytes long. test_rights.py tries the real one
+REAL_MIN_QUOTA_BYTES, main.MIN_QUOTA_BYTES = main.MIN_QUOTA_BYTES, 1
 
 
 @pytest.fixture(autouse=True)
