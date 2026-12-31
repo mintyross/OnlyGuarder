@@ -32,6 +32,9 @@ data class Palette(
     val muted: Color,
     val accent: Color,
     val onAccent: Color,
+    /** The accent for signs and lines, which stand on a surface and not under white letters. */
+    val accentInk: Color,
+    val wash: Color,
     val live: Color,
     val motion: Color,
     val motionText: Color,
@@ -48,8 +51,10 @@ data class Palette(
             soft = Color(0xFF272C2A),
             text = Color(0xFFF3F5F2),
             muted = Color(0xFFA5ADA8),
-            accent = Color(0xFFF3F5F2),
-            onAccent = Color(0xFF0F1110),
+            accent = Color(0xFF2E6BE6),
+            onAccent = Color(0xFFFFFFFF),
+            accentInk = Color(0xFF7FABFF),
+            wash = Color(0xFF1A2744),
             live = Color(0xFF62D394),
             motion = Color(0xFFFFB02E),
             motionText = Color(0xFFFFB02E),
@@ -65,8 +70,10 @@ data class Palette(
             soft = Color(0xFFDDE2DE),
             text = Color(0xFF161A18),
             muted = Color(0xFF545D58),
-            accent = Color(0xFF161A18),
-            onAccent = Color(0xFFFBFCFB),
+            accent = Color(0xFF1D5FD8),
+            onAccent = Color(0xFFFFFFFF),
+            accentInk = Color(0xFF1D5FD8),
+            wash = Color(0xFFDFE8FA),
             live = Color(0xFF15794A),
             motion = Color(0xFFE07B00),
             motionText = Color(0xFF9A4D00),
@@ -146,9 +153,10 @@ enum class Sign(val path: String) {
 
 /** Decoration for the eye. The thing it stands on carries the name. */
 @Composable
-fun Icon(sign: Sign, color: Color, size: Dp = 20.dp) {
+fun Icon(sign: Sign, color: Color, size: Dp = 20.dp, fill: Color = Color.Transparent) {
     Canvas(Modifier.size(size)) {
         scale(this.size.width / 24f, pivot = Offset.Zero) {
+            drawPath(sign.shape, fill)
             drawPath(sign.shape, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }

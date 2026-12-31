@@ -1,3 +1,17 @@
+## 2026-12-31, colour, movement, gestures and password managers (this commit, after c72c6f5)
+
+Before: CI passed for e7866b1 in all seven jobs. c72c6f5 lets `GET /layout` send the battery and the upload queue, and was pushed together with this commit. The owner asked to go on until the release is ready, but **no tag and no release before the owner has tested it**. Every finished part may go to main.
+Done: everything the owner missed in the new design, except the drawing of people and cameras, which comes later. Blue is the colour of OnlyGuarder in the viewer, both apps, the pairing page and the icons. Pages, windows and bars move softly, and not at all for people who switched that off. Two fingers zoom the timeline, and one moves it. The back gesture goes back inside the app. Only the newest window can be seen, and a phone can pull it down. The settings no longer tear when scrolled, and a press no longer flashes blue. Password managers can fill and save the login, the windows with a password, and the secret fields of the Guard. The rules are in `docs/DESIGN.md`.
+Changed on purpose: deleting footage asks in a window of the page and not in one of the browser. The Viewer app asks the page about the back gesture and needs the new viewer for it. With an older one it works as before.
+Repaired: the back gesture closed the app, because the web view of Android skips pages on which nobody tapped. The sign on the rail was cut on a phone on its side.
+Verified on the Windows computer: 271 viewer tests, 133 of the Viewer app and 71 of the introducer pass. Of the 99 of the Guard, one fails only on Windows, as before. Of the server, the 90 around the change were run.
+Verified on an emulator (Android 17) with a throwaway home: the way back through four pages, and a small service of our own that fills and saves passwords in both apps.
+Not verified before the push: CI, Bitwarden itself on Windows and Android, and a real phone. The movement of the Guard and the Viewer app was not watched.
+Pending, owner: *Update server*, then approve the introducer at Cloudflare, because its page has new colours. Then try the pages, the gestures and the password manager on a phone. **Do not save a storage limit of 0 before that**, because the older settings accept it. The rest is as in the entries below.
+Next step: the server gets versions and updates from released packages instead of main.
+
+---
+
 ## 2026-12-31, the Viewer app in the new look (this commit, after b27fd81)
 
 Before: CI failed for b27fd81 in one test of the viewer. On Linux, whose letters are wider, the title *This computer was not added* of the pairing page took two lines at 320 pixels. It is now *Not added*. The other six jobs passed.

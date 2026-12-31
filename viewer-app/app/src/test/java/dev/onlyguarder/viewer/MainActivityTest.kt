@@ -18,6 +18,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.shadows.ShadowAlertDialog
+import java.time.Duration
 
 /** The window around the viewer page: which page of its own the app shows, and in which theme. */
 @RunWith(RobolectricTestRunner::class)
@@ -124,6 +125,19 @@ class MainActivityTest {
         assertTrue("Scan a code" in activity.words() && "Address of your server" !in activity.words())
         assertEquals(false, activity.isFinishing)
         @Suppress("DEPRECATION") activity.onBackPressed()
+        assertTrue(activity.isFinishing)
+    }
+
+    /** The page decides what going back means. One that does not answer must not hold anybody in the app. */
+    @Test
+    fun backClosesTheAppWhenThePageDoesNotAnswer() {
+        knowAHome()
+        val activity = start()
+        activity.pageShown()
+        @Suppress("DEPRECATION") activity.onBackPressed()
+        idle()
+        assertEquals(false, activity.isFinishing)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
         assertTrue(activity.isFinishing)
     }
 

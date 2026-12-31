@@ -276,7 +276,7 @@ def test_the_look_is_that_of_the_viewer():
     style, viewer = (FOLDER / "style.css").read_text(encoding="utf-8"), VIEWER_PAGE.read_text(encoding="utf-8")
     light = style.split("@media (prefers-color-scheme: light)", 1)[1]
     for own, wanted in ((colors(style, ":root {"), colors(viewer, "\n  :root {")), (colors(light, ":root {"), colors(viewer, "\n  :root.light {"))):
-        assert len(own) == 11
+        assert len(own) == 13
         assert own == {name: wanted[name] for name in own}
     # No other colour stands in the rules
     assert not re.search(r"#[0-9a-f]{3,8}\b(?!.*\{)", re.sub(r":root \{.*?\}", "", style, flags=re.S).replace("#fact", ""))

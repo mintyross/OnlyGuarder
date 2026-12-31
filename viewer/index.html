@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>OnlyGuarder</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%231d5fd8' d='M12 1.5l9.5 3.3v7c0 6-4.3 9.4-9.5 11-5.2-1.6-9.5-5-9.5-11v-7z'/%3E%3Ccircle cx='12' cy='11.3' r='3.6' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
 <script>
 // Runs before anything is drawn, so that the page never flashes in the other theme
 const systemIsLight = matchMedia("(prefers-color-scheme: light)");
@@ -23,7 +24,7 @@ systemIsLight.addEventListener("change", showTheme);
 window.addEventListener("storage", showTheme);
 </script>
 <style>
-  /* Colour has a meaning: green runs, orange is motion or waits, red is an error or deletes. What is chosen has the strongest contrast */
+  /* Colour has a meaning: blue is OnlyGuarder itself and what can be pressed or is chosen, green runs, orange is motion or waits, red is an error or deletes */
   :root {
     color-scheme: dark;
     --bg: #0f1110;
@@ -34,10 +35,12 @@ window.addEventListener("storage", showTheme);
     --field: #0f1110;
     --text: #f3f5f2;
     --muted: #a5ada8;
-    --accent: #f3f5f2;
-    --on-accent: #0f1110;
+    --accent: #2e6be6;
+    --on-accent: #ffffff;
+    --accent-ink: #7fabff;
+    --wash: #1a2744;
     --secondary: #232826;
-    --recorded: #4a534f;
+    --recorded: #3a5da0;
     --live: #62d394;
     --offline: #a5ada8;
     --motion: #ffb02e;
@@ -46,6 +49,7 @@ window.addEventListener("storage", showTheme);
     --danger: #a32d26;
     --radius: 12px;
     --control: max(40px, 2.5rem);
+    --calm: .26s cubic-bezier(.2, .8, .2, 1);
   }
   :root.light {
     color-scheme: light;
@@ -57,10 +61,12 @@ window.addEventListener("storage", showTheme);
     --field: #f3f5f3;
     --text: #161a18;
     --muted: #545d58;
-    --accent: #161a18;
-    --on-accent: #fbfcfb;
+    --accent: #1d5fd8;
+    --on-accent: #ffffff;
+    --accent-ink: #1d5fd8;
+    --wash: #dfe8fa;
     --secondary: #e6eae6;
-    --recorded: #a9b6af;
+    --recorded: #8fb1ea;
     --live: #15794a;
     --offline: #545d58;
     --motion: #e07b00;
@@ -68,7 +74,8 @@ window.addEventListener("storage", showTheme);
     --alert: #b3261e;
     --danger: #b3261e;
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { overscroll-behavior: none; }
   [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; font-size: .9375rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
   a { color: var(--text); }
@@ -130,15 +137,17 @@ window.addEventListener("storage", showTheme);
 
 
   /* Unified button system */
-  button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; border-radius: 7px; font: inherit; font-size: .92rem; font-weight: 500; cursor: pointer; border: 1px solid transparent; transition: background-color 0.2s, border-color 0.2s; }
+  button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; border-radius: 7px; font: inherit; font-size: .92rem; font-weight: 500; cursor: pointer; border: 1px solid transparent; }
   .btn-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-  .btn-primary:hover { opacity: .88; }
+  .btn-primary:hover { filter: brightness(1.1); }
   .btn-secondary { background: var(--secondary); color: var(--text); border-color: var(--line); }
   .btn-secondary:hover { background: var(--line); }
   .btn-danger { background: var(--danger); color: #fff; border-color: var(--danger); }
   .btn-danger:hover { filter: brightness(1.1); }
   .btn-small { padding: 4px 10px; font-size: .84rem; }
   button:disabled, .btn:disabled { opacity: .5; cursor: default; }
+  /* The answer to a finger. The browser would paint a blue square over the button */
+  :is(.btn, .choice button, .nav a, .nav button, .item, .moment, .more-row, .figure, .filter, .wall-tile):active:not(:disabled) { filter: brightness(.88); }
 
   /* Keep existing basic styling for inputs and selects */
   input, select { font: inherit; font-size: .92rem; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 8px 12px; }
@@ -159,13 +168,12 @@ window.addEventListener("storage", showTheme);
   .live-frame .old-picture { filter: grayscale(1) brightness(.42); }
   .live-frame .empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 14px; text-align: center; color: #fff; }
   .live-question { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 14px; background: rgba(0, 0, 0, .75); color: #fff; text-align: center; }
-  .timeline-wrap { position: relative; margin: 12px 16px 10px; user-select: none; touch-action: none; }
-  .timeline-wrap.zoomed { overflow-x: auto; overflow-y: hidden; touch-action: pan-x; }
-  /* Otherwise a finger would move the timeline instead of choosing a part of it */
+  .timeline-wrap { position: relative; margin: 12px 16px 10px; user-select: none; touch-action: pan-y; }
+  .timeline-wrap.zoomed { overflow-x: auto; overflow-y: hidden; }
   .timeline-wrap.selecting, .timeline-wrap.selecting .timeline-track { touch-action: none; cursor: crosshair; }
   .timeline-track { position: relative; height: 44px; border: solid var(--line); border-width: 0 1px 1px; cursor: pointer; }
   .tl-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--soft); pointer-events: none; }
-  .tl-selection { position: absolute; top: -1px; bottom: -1px; background: rgba(128, 140, 134, .35); border: 1px solid var(--accent); pointer-events: none; z-index: 2; }
+  .tl-selection { position: absolute; top: -1px; bottom: -1px; background: rgba(46, 107, 230, .3); border: 1px solid var(--accent-ink); pointer-events: none; z-index: 2; }
   .tl-seg { position: absolute; top: 50%; height: 14px; margin-top: -7px; min-width: 1px; background: var(--recorded); pointer-events: none; }
   .tl-inc { position: absolute; top: 6px; bottom: 6px; min-width: 4px; background: var(--motion); border-radius: 2px; pointer-events: none; }
   .tl-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; z-index: 2; }
@@ -179,6 +187,7 @@ window.addEventListener("storage", showTheme);
   .tl-tip .tl-tip-meta { color: var(--muted); font-size: .74rem; }
   /* The footage player pops up over the page when an event or clip is chosen */
   .modal-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .7); display: grid; place-items: center; padding: 16px; }
+  .has-window .modal-backdrop { visibility: hidden; }
   .modal { width: min(100%, 960px); max-height: 100%; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); outline: none; }
   .modal .caption { display: flex; gap: 8px; min-width: 0; }
   .caption-time { color: var(--motion-text); white-space: nowrap; }
@@ -205,7 +214,7 @@ window.addEventListener("storage", showTheme);
   .page-title { font-size: 1.35rem; margin-bottom: 10px; }
 
   /* The second factor */
-  .watch-only { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); font-size: .92rem; }
+  .watch-only { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent-ink); border-radius: var(--radius); font-size: .92rem; }
   .watch-only[hidden] { display: none; }
   .qr-code { display: block; width: min(100%, 220px); margin: 0 auto; border-radius: 6px; }
   .authenticator-key { display: block; padding: 10px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; font-size: 1rem; text-align: center; user-select: all; }
@@ -251,7 +260,7 @@ window.addEventListener("storage", showTheme);
   .stage-bar option { background: var(--surface); }
 
   .choice { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: var(--control); border-radius: 9px; }
-  .choice button { padding: 0 4px; font-weight: 600; white-space: nowrap; transition: none; }
+  .choice button { padding: 0 4px; font-weight: 600; white-space: nowrap; }
   .choice button:not(.on) { background: var(--surface); }
   .choice button + button { border-left: 1px solid var(--line); }
   .choice button:not(.on, :disabled):hover { background: var(--secondary); }
@@ -272,7 +281,7 @@ window.addEventListener("storage", showTheme);
 
   .cam-side { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   .cam-side .tabs { height: max(48px, 3rem); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
-  .cam-side .tabs button.on { background: none; color: var(--text); box-shadow: inset 0 -3px var(--text); }
+  .cam-side .tabs button.on { background: none; color: var(--text); box-shadow: inset 0 -3px var(--accent-ink); }
   :is(.cam-side, .list-page) .box-head .choice { width: 130px; }
   .cam-body { min-height: 0; overflow: auto; }
   .cam-body p.muted { margin: 0; padding: 16px; }
@@ -303,7 +312,7 @@ window.addEventListener("storage", showTheme);
   .control { display: grid; gap: 7px; padding: 11px 16px 13px; border-top: 1px solid var(--soft); }
 
   /* A short answer to something that was done. It lies over the page, so nothing moves */
-  .toast { position: fixed; z-index: 55; left: 50%; bottom: 92px; transform: translateX(-50%); width: max-content; max-width: min(460px, calc(100vw - 32px)); padding: 12px 16px; background: var(--accent); border: 0; border-radius: var(--radius); color: var(--on-accent); font-weight: 600; text-align: left; box-shadow: 0 8px 26px rgba(0, 0, 0, .3); }
+  .toast { position: fixed; z-index: 55; left: 50%; bottom: 92px; transform: translateX(-50%); width: max-content; max-width: min(460px, calc(100vw - 32px)); padding: 12px 16px; background: var(--text); border: 0; border-radius: var(--radius); color: var(--bg); font-weight: 600; text-align: left; box-shadow: 0 8px 26px rgba(0, 0, 0, .3); }
   .toast.alert { background: var(--danger); color: #fff; }
   .session-prompt:not([hidden]) ~ .toast { bottom: 156px; }
 
@@ -376,8 +385,8 @@ window.addEventListener("storage", showTheme);
   .filters.two { grid-template-columns: minmax(0, 1fr) auto; }
   .filter { position: relative; display: flex; align-items: center; height: var(--control); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; color: var(--text); font-size: .92rem; }
   .filter:hover { background: var(--secondary); }
-  .filter .icon { position: absolute; left: 13px; color: var(--muted); pointer-events: none; }
-  .filter .icon-down { left: auto; right: 11px; }
+  .filter .icon { position: absolute; left: 13px; color: var(--accent-ink); pointer-events: none; }
+  .filter .icon-down { left: auto; right: 11px; color: var(--muted); }
   .filter select { width: 100%; height: 100%; padding: 0 36px 0 42px; border: 0; background: none; appearance: none; font-size: inherit; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; cursor: pointer; }
   .filter option { background: var(--surface); }
   .filter.date { gap: 4px; padding-left: 13px; }
@@ -454,7 +463,8 @@ window.addEventListener("storage", showTheme);
   .item { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-width: 0; min-height: max(56px, 3.4em); padding: 6px 16px; border: 0; border-top: 1px solid var(--soft); border-radius: 0; background: none; color: var(--text); font-size: .9375rem; text-align: left; text-decoration: none; }
   :is(a, button, label).item { cursor: pointer; }
   :is(a, button, label).item:not(:disabled):hover { background: var(--secondary); }
-  .item > .icon { color: var(--muted); }
+  .item > .icon, .item-mark { color: var(--accent-ink); }
+  .item > .icon-right { color: var(--muted); }
   .item-name { flex: 1 1 0; min-width: 0; font-weight: 600; }
   .item-end { flex: none; font-weight: 600; color: var(--muted); white-space: nowrap; }
   .item-end.cut { flex: 0 1 auto; min-width: 0; max-width: 55%; }
@@ -491,7 +501,7 @@ window.addEventListener("storage", showTheme);
   .stepper-value:has(input:placeholder-shown) span { display: none; }
 
   .switch { flex: none; position: relative; width: 48px; height: 28px; padding: 0; border: 1px solid var(--muted); border-radius: 14px; background: var(--secondary); }
-  .switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform .15s; }
+  .switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); }
   .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
   .switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--on-accent); }
 
@@ -507,10 +517,10 @@ window.addEventListener("storage", showTheme);
   .meter-row i.kept { background: var(--recorded); }
   .month { display: flex; align-items: end; gap: 2px; height: 72px; padding: 12px 16px 0; border-top: 1px solid var(--soft); }
   .month i { flex: 1; min-width: 0; border-radius: 1px 1px 0 0; background: var(--recorded); }
-  .month i:last-child { background: var(--accent); }
+  .month i:last-child { background: var(--accent-ink); }
 
   .step-mark { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 2px solid var(--muted); border-radius: 50%; }
-  .step-mark.done { border-color: var(--live); background: var(--live); color: var(--on-accent); }
+  .step-mark.done { border-color: var(--live); background: var(--live); color: var(--surface); }
   .step-mark .icon { width: 14px; height: 14px; stroke-width: 3; }
   #setup-count { font-style: normal; font-weight: 600; color: var(--muted); }
   #setup-count.waits { color: var(--motion-text); }
@@ -518,11 +528,12 @@ window.addEventListener("storage", showTheme);
 
   .theme-choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px; }
   .theme-choice button { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 8px; padding: 7px 7px 9px; background: var(--surface); border-color: var(--line); border-radius: 11px; color: var(--muted); font-weight: 600; text-align: center; }
-  .theme-choice button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); color: var(--text); }
-  .theme-sample { --page: #0f1110; --part: #4a534f; display: grid; grid-template-columns: 2fr 1fr; gap: 5px; width: 100%; aspect-ratio: 120 / 74; padding: 7%; border-radius: 6px; background: var(--page); }
+  .theme-choice button[aria-pressed="true"] { border-color: var(--accent-ink); box-shadow: 0 0 0 1px var(--accent-ink); color: var(--text); }
+  .theme-sample { --page: #0f1110; --part: #353b38; display: grid; grid-template-columns: 2fr 1fr; gap: 5px; width: 100%; aspect-ratio: 120 / 74; padding: 7%; border-radius: 6px; background: var(--page); }
   .theme-sample i { border-radius: 4px; background: var(--part); }
-  .theme-sample i:last-child { grid-column: 1 / -1; opacity: .6; }
-  .theme-sample.light { --page: #ecefec; --part: #a9b6af; }
+  .theme-sample i:last-child { grid-column: 1 / -1; }
+  .theme-sample i:nth-child(2) { background: var(--accent); }
+  .theme-sample.light { --page: #ecefec; --part: #c2cac5; }
   .theme-sample.system { background: linear-gradient(110deg, #ecefec 50%, #0f1110 50.5%); --part: #7d8a84; }
 
   /* Before the login there is no frame, only one box in the middle */
@@ -532,6 +543,8 @@ window.addEventListener("storage", showTheme);
   .door-brand { display: flex; align-items: center; justify-content: center; gap: 12px; }
   .door-brand h1 { font-size: 1.375rem; font-weight: 700; letter-spacing: -.01em; }
   .door-brand .icon { width: 34px; height: 34px; stroke-width: 1.6; }
+  /* The sign of OnlyGuarder is the only filled one */
+  .door-brand .icon, .nav .nav-brand svg { fill: var(--wash); stroke: var(--accent-ink); }
   .login .box-head { flex-wrap: wrap; gap: 0 12px; padding: 8px 16px; margin-bottom: -1px; }
   .login .box-head h2 { font-size: 1.0625rem; }
   .login .door-message { color: var(--text); font-weight: 600; }
@@ -574,6 +587,7 @@ window.addEventListener("storage", showTheme);
   .settings-dialog-more > .item:first-child { border-top: 0; }
 
   .form-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 12px 16px 14px; border-top: 1px solid var(--soft); }
+  .account-name { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
   .settings-label { font-size: .8125rem; color: var(--muted); }
   .form-field :is(input:not([type="checkbox"]), select) { width: 100%; height: var(--control); border-radius: 9px; font-size: .9375rem; text-overflow: ellipsis; }
   .form-field textarea { width: 100%; min-height: 84px; padding: 10px 12px; resize: vertical; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 9px; }
@@ -600,8 +614,8 @@ window.addEventListener("storage", showTheme);
   .health-chart svg.allowance { height: 150px; touch-action: pan-y; }
   .health-chart .axis { stroke: var(--line); stroke-width: 1; }
   .health-chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .health-chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-  .health-chart .wash { fill: var(--accent); opacity: .12; }
+  .health-chart .line { fill: none; stroke: var(--accent-ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .health-chart .wash { fill: var(--accent-ink); opacity: .14; }
   .health-chart .bar { fill: var(--accent); }
   .health-chart .bar.unfinished { opacity: .55; }
   .health-chart .picked { fill: var(--secondary); }
@@ -610,36 +624,64 @@ window.addEventListener("storage", showTheme);
   .health-chart .limit.full { stroke: #e05a55; }
   .health-chart .limit-text { fill: var(--text); paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
   .health-chart .cross { stroke: var(--muted); stroke-width: 1; }
-  .health-chart .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+  .health-chart .dot { fill: var(--accent-ink); stroke: var(--card); stroke-width: 2; }
   .health-tip { position: absolute; top: 8px; right: 12px; font-size: .82rem; color: var(--text); font-variant-numeric: tabular-nums; }
   .health-bar { display: flex; gap: 2px; height: 12px; }
   .health-bar i { border-radius: 3px; min-width: 0; transition: flex-grow .6s ease; }
   .health-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: .84rem; color: var(--muted); }
   .health-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
   .health-legend strong { color: var(--text); font-weight: 600; }
+
+  /* Nothing jumps into its place. Everything that moves stands here, so whoever asked for less movement gets none */
+  @media (prefers-reduced-motion: no-preference) {
+    :is(button, .btn, a, .item, .moment, .figure, .filter, .wall-tile, .nav-pill, .switch::after, input, select) {
+      transition: background-color .18s, border-color .18s, color .18s, box-shadow .18s, filter .12s, transform .18s;
+    }
+    .switch::after { transition: transform .2s, background-color .18s; }
+    :is(.btn, .choice button, .switch):active:not(:disabled) { transform: scale(.96); }
+    .enters > :not(.settings-shell), .enters > .settings-shell > .settings, .enters > .is-list > .settings-nav { animation: enter var(--calm); }
+    .nav a.current .nav-name { animation: appear .3s; }
+    :is(.settings-backdrop, .modal-backdrop) { animation: appear .2s; }
+    :is(.settings-dialog, .modal) { animation: grow var(--calm); }
+    /* A window that takes the place of another one only changes its words */
+    .settings-backdrop.follows { animation: none; }
+    .settings-backdrop.follows .settings-dialog { animation: appear .2s; }
+    .settings-backdrop.leaves { opacity: 0; transition: opacity .16s; pointer-events: none; }
+    :is(.toast, .session-prompt, .save-bar) { animation: enter var(--calm); }
+    .notif-panel { animation: drop var(--calm); }
+    .panel-pulled { transition: translate .2s; }
+    :is(.tl-seg, .tl-inc, .lane-day i) { animation: appear .4s; }
+  }
+  @media (prefers-reduced-motion: no-preference) and (max-width: 899px) {
+    :is(.settings-dialog, .modal) { animation-name: rise; }
+  }
+  @keyframes appear { from { opacity: 0; } }
+  @keyframes enter { from { opacity: 0; translate: 0 10px; } }
+  @keyframes drop { from { opacity: 0; translate: 0 -10px; } }
+  @keyframes grow { from { opacity: 0; scale: .97; } }
+  @keyframes rise { from { translate: 0 60%; } }
   @media (prefers-reduced-motion: reduce) {
-    .health-bar i, .switch::after { transition: none; }
+    .health-bar i, .meter .fill { transition: none; }
     .loading-bar::after { animation: none; width: 100%; }
-    .meter .fill { transition: none; }
   }
 
   /* Laptop and desktop screens: wider content, more columns, larger player */
   @media (min-width: 900px) {
     /* The sections are a column of their own beside the page, over the whole height */
-    main:has(.settings-shell) { padding: 0; }
+    body.signed-in main:has(.settings-shell) { padding: 0; }
     main:has(.settings-shell) > .watch-only:not([hidden]) { margin: 16px 20px 0; }
     main:has(.settings-shell) > .status { margin: 16px 20px 0; }
     .settings-shell { grid-template-columns: 208px minmax(0, 1fr); min-height: calc(100vh - 64px); }
-    .settings-nav { display: block; background: var(--surface); border-right: 1px solid var(--line); }
+    /* As high as the screen and always in view, however long the page beside it is */
+    .settings-nav, .is-list .settings-nav { position: sticky; top: 64px; display: block; align-self: start; height: calc(100vh - 64px); overflow-y: auto; background: var(--surface); border-right: 1px solid var(--line); }
     .settings-nav .box { border: 0; border-radius: 0; background: none; }
-    .settings-nav > .box:first-child { position: sticky; top: 64px; padding-top: 8px; }
+    .settings-nav > .box:first-child { padding-top: 8px; }
     .settings-nav .item { min-height: 46px; border: 0; }
     .settings-nav :is(.icon-right, .log-out) { display: none; }
-    .settings-nav a[aria-current="page"] { background: var(--secondary); box-shadow: inset 3px 0 var(--accent); }
-    .settings-nav a[aria-current="page"] .icon { color: var(--text); }
+    .settings-nav a[aria-current="page"] { background: var(--wash); box-shadow: inset 3px 0 var(--accent-ink); }
     .settings { align-content: start; max-width: 1240px; padding: 16px 20px 20px; }
     .save-bar { left: calc(50% + 148px); bottom: 16px; }
-    body.signed-in.unsaved main { padding-bottom: 84px; }
+    body.unsaved .settings { padding-bottom: 84px; }
     body.unsaved .toast, body.unsaved .session-prompt { bottom: 88px; }
     body.signed-in { padding-left: 88px; }
     .topbar { height: 64px; padding: 0 20px; }
@@ -647,8 +689,8 @@ window.addEventListener("storage", showTheme);
     .notif-panel { top: 72px; right: 20px; }
     .nav { top: 0; right: auto; width: 88px; padding: 0; background: var(--surface); border-right: 1px solid var(--line); pointer-events: auto; }
     .nav-bar { flex-direction: column; gap: 6px; max-width: none; padding: 0 0 12px; background: none; border: 0; border-radius: 0; box-shadow: none; }
-    .nav-brand { display: grid; place-items: center; height: 64px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
-    .nav-brand svg { width: 28px; height: 28px; stroke-width: 2.2; }
+    .nav-brand { display: grid; place-items: center; flex: none; height: 64px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+    .nav .nav-brand svg { width: 28px; height: 28px; stroke-width: 2.2; }
     .nav :is(a, a.current, button, #logout) { display: grid; justify-items: center; gap: 5px; flex: none; width: 100%; height: auto; padding: 7px 0; border-radius: 0; background: none; font-size: .8125rem; }
     .nav a.current { color: var(--text); }
     .nav a:not(.current) .nav-name { position: static; width: auto; height: auto; clip-path: none; }
@@ -688,6 +730,13 @@ window.addEventListener("storage", showTheme);
     .lanes { --names: 120px; padding: 12px 16px 14px; }
     .lane-day { min-height: 44px; }
   }
+  /* A phone on its side is wide but low */
+  @media (min-width: 900px) and (max-height: 520px) {
+    .nav-bar { gap: 0; padding-bottom: 0; }
+    .nav-brand { margin-bottom: 0; }
+    .nav :is(a, a.current, button, #logout) { gap: 2px; padding: 3px 0; }
+    .nav-pill { height: 28px; }
+  }
   @media (min-width: 1100px) {
     .settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .camera-page { grid-template-columns: minmax(0, 1fr) 340px; }
@@ -701,6 +750,10 @@ window.addEventListener("storage", showTheme);
     .settings-nav .item { min-height: max(54px, 3.4em); }
     .settings-nav .box > .item:first-child { border-top: 0; }
     .settings-backdrop { align-items: end; padding: 0; }
+    /* What comes from below can be pulled down again */
+    .pulls .box-head { position: relative; padding-top: 16px; touch-action: none; }
+    .settings-dialog.pulls .box-head { position: sticky; }
+    .pulls .box-head::before { content: ""; position: absolute; top: 7px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--line); }
     .settings-dialog, .settings-dialog.wide { width: 100%; max-height: 92vh; border-width: 1px 0 0; border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom); }
     .moments.tiles.wide { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
     /* The player comes from below, where the thumb is */
@@ -818,6 +871,8 @@ const PRE_ROLL_S = 2;
 const APP_RELEASES = "https://github.com/mintyross/OnlyGuarder/releases?q=%22OnlyGuarder+Viewer%22";
 
 const $ = (id) => document.getElementById(id);
+// Whoever asked the device for less movement gets none
+const STILL = matchMedia("(prefers-reduced-motion: reduce)");
 const view = $("view");
 const statusLine = $("status");
 
@@ -1508,6 +1563,7 @@ function createPlayer() {
   const actions = el("div", "modal-actions");
   const head = el("div", "box-head");
   head.append(caption, iconButton("close", "Close", () => hide(), "outlined"));
+  pullToClose(box, head, () => hide());
   box.append(head, video, note, actions);
   backdrop.append(box);
   document.body.append(backdrop);
@@ -1544,7 +1600,7 @@ function createPlayer() {
     if (event.target === backdrop) hide();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !backdrop.hidden) hide();
+    if (event.key === "Escape" && !backdrop.hidden && !event.defaultPrevented) hide();
   });
   const fail = (error) => {
     note.textContent = error.message;
@@ -1608,20 +1664,22 @@ function createPlayer() {
       });
     }
     if (canControl() && segment) {
-      action("trash", "Delete", "Delete this footage", "secondary outlined delete", async () => {
-        if (!confirm("Delete this footage for good? It cannot be undone.")) return;
-        try {
-          await apiWithCheck("DELETE", `/admin/guards/${encodeURIComponent(guard)}/segments/${segment.id}`);
-          stopVideo();
-          video.hidden = true;
-          note.textContent = "The footage was deleted.";
-          note.className = "modal-note";
-          actions.textContent = "";
-          cameraRefresh?.(true);
-          pageRefresh?.(true);
-        } catch (error) {
-          fail(error);
-        }
+      action("trash", "Delete", "Delete this footage", "secondary outlined delete", () => {
+        video.pause();
+        settingsConfirm({
+          title: "Delete this footage?",
+          message: "It cannot be undone.",
+          onConfirm: async () => {
+            await apiWithCheck("DELETE", `/admin/guards/${encodeURIComponent(guard)}/segments/${segment.id}`);
+            stopVideo();
+            video.hidden = true;
+            note.textContent = "The footage was deleted.";
+            note.className = "modal-note";
+            actions.textContent = "";
+            cameraRefresh?.(true);
+            pageRefresh?.(true);
+          },
+        });
       });
     }
   };
@@ -1661,6 +1719,7 @@ function createPlayer() {
       });
     },
     hide,
+    isOpen: () => !backdrop.hidden,
   };
   return footagePlayer;
 }
@@ -2191,6 +2250,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   let day = { segments: [], incidents: [] };
   let dayState = "Loading…";
   let zoom = 1;
+  let glide = 0;           // the timeline moves by itself: to another zoom, or on after a quick finger
   const isToday = () => activeDay === todayDateText();
   // Where the line stands: at the shown moment, or at now while the picture is live
   const lineAt = () => engine.currentTime() ?? (isToday() ? Date.now() / 1000 : null);
@@ -2211,7 +2271,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
   const todayButton = button("Today", "secondary outlined", () => loadDay(todayDateText()));
   const note = el("span", "tl-note");
   note.setAttribute("role", "status");
-  const zoomChoice = createChoice("Timeline zoom", ZOOM_STEPS, (step) => applyZoom(step));
+  const zoomChoice = createChoice("Timeline zoom", ZOOM_STEPS, (step) => zoomTo(step));
   const rangeButton = button("", "secondary outlined", () => startRange());
   rangeButton.append(icon("range"), "Range");
   rangeButton.setAttribute("aria-label", "Select range");
@@ -2256,20 +2316,42 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
       if (at > 0 && at < DAY_SECONDS) grid.append(mark);
     }
   };
-  // Keeps the moment under anchorX, or the line when there is none, in the same place on the screen
-  const applyZoom = (wanted, anchorX = null) => {
+  // Keeps the moment under anchorX, or the line when there is none, in the same place on the screen.
+  // anchor is that moment as a part of the day, for fingers that take it along
+  const applyZoom = (wanted, anchorX = null, anchor = null) => {
     const wide = wrap.clientWidth;
     const current = lineAt();
     const x = anchorX ?? wide / 2;
-    const ratio = anchorX === null && current !== null
+    const ratio = anchor ?? (anchorX === null && current !== null
       ? percent(current) / 100
-      : (wrap.scrollLeft + x) / Math.max(1, wide * zoom);
+      : (wrap.scrollLeft + x) / Math.max(1, wide * zoom));
     zoom = Math.max(1, Math.min(MAX_TIMELINE_ZOOM, wanted));
     zoomChoice.show(zoom);
     track.style.width = ticks.style.width = `${zoom * 100}%`;
     wrap.classList.toggle("zoomed", zoom > 1);
     wrap.scrollLeft = zoom > 1 ? Math.max(0, ratio * wide * zoom - x) : 0;
     drawTicks();
+  };
+  // Goes there in a quarter of a second, so that the eye can follow
+  const zoomTo = (step) => {
+    cancelAnimationFrame(glide);
+    if (STILL.matches) {
+      applyZoom(step);
+      return;
+    }
+    const middle = () => (wrap.scrollLeft + wrap.clientWidth / 2) / Math.max(1, track.offsetWidth);
+    const [before, from] = [zoom, middle()];
+    applyZoom(step);
+    const to = middle();
+    const began = performance.now();
+    const move = (now) => {
+      const part = Math.min(1, Math.max(0, now - began) / 260);
+      const eased = 1 - (1 - part) ** 3;
+      applyZoom(part < 1 ? before * (step / before) ** eased : step, wrap.clientWidth / 2, from + (to - from) * eased);
+      zoomChoice.show(step);
+      if (part < 1) glide = requestAnimationFrame(move);
+    };
+    move(began);
   };
   wrap.addEventListener("scroll", drawTicks);
   wrap.addEventListener("wheel", (event) => {
@@ -2553,7 +2635,11 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
 
   // ------ The finger and the mouse on the timeline ------
 
-  let pressed = null;      // where a press began, and the moment under it
+  const TAP_PX = 6;
+  let pressed = null;      // where a press began, the moment under it, and the part that was chosen before it
+  let pan = null;          // one finger moves a zoomed timeline
+  let pinch = null;        // two fingers zoom it
+  const fingers = new Map();
   const momentAt = (clientX) => {
     const { left, width } = track.getBoundingClientRect();
     return dayStart + Math.max(0, Math.min(1, (clientX - left) / Math.max(1, width))) * DAY_SECONDS;
@@ -2570,18 +2656,78 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
       showDay();
     }
   };
-  const release = () => { pressed = dragged = null; showLine(lineAt()); showDay(); };
-  track.addEventListener("pointerdown", (event) => {
-    if (rangeBusy || event.button !== 0) return;
-    pressed = { x: event.clientX, moment: momentAt(event.clientX) };
+  const release = () => { pressed = dragged = pan = null; showLine(lineAt()); showDay(); };
+  // The distance between two fingers, and the middle between them inside the timeline
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return { wide: Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2 - wrap.getBoundingClientRect().left };
+  };
+  const startPinch = () => {
+    // The first finger did not mean a place or a part
+    if (range !== null && pressed) range = pressed.range;
+    release();
+    showRange();
+    const { wide, x } = spread();
+    pinch = { wide, zoom, anchor: (wrap.scrollLeft + x) / Math.max(1, track.offsetWidth) };
+  };
+  const runOn = (speed) => {
+    if (Math.abs(speed) < 0.05 || STILL.matches) return;
+    let last = performance.now();
+    const move = (now) => {
+      wrap.scrollLeft -= speed * (now - last);
+      speed *= 0.995 ** (now - last);
+      last = now;
+      glide = Math.abs(speed) > 0.02 ? requestAnimationFrame(move) : 0;
+    };
+    glide = requestAnimationFrame(move);
+  };
+  wrap.addEventListener("pointerdown", (event) => {
+    // The timeline itself is hit only through its scroll bar
+    if (rangeBusy || event.button !== 0 || event.target === wrap) return;
+    cancelAnimationFrame(glide);
+    const isFinger = event.pointerType === "touch";
     track.setPointerCapture(event.pointerId);
-    dragTo(event.clientX);
+    if (isFinger) fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (fingers.size === 2) startPinch();
+    if (fingers.size > 1) return;
+    pressed = { x: event.clientX, moment: momentAt(event.clientX), range };
+    if (isFinger && zoom > 1 && range === null) pan = { from: wrap.scrollLeft, x: event.clientX, at: event.timeStamp, speed: 0, isMoving: false };
+    else dragTo(event.clientX);
   });
-  track.addEventListener("pointermove", (event) => { if (pressed) dragTo(event.clientX); });
+  wrap.addEventListener("pointermove", (event) => {
+    if (fingers.has(event.pointerId)) fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinch) {
+      if (fingers.size < 2) return;
+      const { wide, x } = spread();
+      applyZoom(pinch.zoom * (wide / pinch.wide), x, pinch.anchor);
+    } else if (pan) {
+      pan.isMoving ||= Math.abs(event.clientX - pressed.x) > TAP_PX;
+      if (!pan.isMoving) return;
+      wrap.scrollLeft = pan.from + pressed.x - event.clientX;
+      const passed = Math.max(1, event.timeStamp - pan.at);
+      pan.speed = pan.speed * 0.6 + ((event.clientX - pan.x) / passed) * 0.4;
+      pan.x = event.clientX;
+      pan.at = event.timeStamp;
+    } else if (pressed) dragTo(event.clientX);
+  });
+  const lift = (event) => {
+    fingers.delete(event.pointerId);
+    // The finger that stays after a pinch means nothing any more
+    const wasPinch = pinch !== null;
+    if (fingers.size === 0) pinch = null;
+    return wasPinch;
+  };
   // The footage is loaded once, when the drag ends, instead of for every step on the way
-  track.addEventListener("pointerup", (event) => {
-    if (!pressed) return;
-    let target = dragged;
+  wrap.addEventListener("pointerup", (event) => {
+    if (lift(event) || !pressed) return;
+    if (pan?.isMoving) {
+      // A finger that rested before it left does not throw the timeline
+      const speed = event.timeStamp - pan.at < 60 ? pan.speed : 0;
+      release();
+      runOn(speed);
+      return;
+    }
+    let target = pan ? pressed.moment : dragged;
     if (target !== null && Math.abs(event.clientX - pressed.x) < 4) {
       // A mark can be four pixels wide, so a click near it means the mark
       const near = (8 / Math.max(1, track.offsetWidth)) * DAY_SECONDS;
@@ -2593,13 +2739,15 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
     if (target !== null) engine.seek(target, true);
     release();
   });
-  // The browser takes a touch over to scroll a zoomed timeline, so nothing is sought then
-  track.addEventListener("pointercancel", release);
+  // The browser takes a finger over that scrolls the page, so nothing is sought then
+  wrap.addEventListener("pointercancel", (event) => { lift(event); release(); });
+  // Two fingers belong to the timeline and never scroll the page
+  wrap.addEventListener("touchstart", (event) => { if (event.touches.length > 1) event.preventDefault(); }, { passive: false });
 
   const onKeyDown = (event) => {
     const tag = document.activeElement ? document.activeElement.tagName : "";
     if (["INPUT", "SELECT", "TEXTAREA"].includes(tag) || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (document.querySelector(".modal-backdrop:not([hidden])")) return;
+    if (settingsHasDialog() || document.querySelector(".modal-backdrop:not([hidden])")) return;
     const actions = {
       " ": togglePlay, k: togglePlay, j: () => jump(-10), l: () => jump(10), arrowleft: () => jump(-5), arrowright: () => jump(5),
       f: () => engine.toggleFullscreen(), m: () => engine.toggleMute(),
@@ -3471,7 +3619,7 @@ function qrPicture(text, label = "QR code for the authenticator app") {
 // The second factor: setup, recovery codes and the direct check of password and code
 
 function proofFields(needsCode) {
-  const password = passwordField("proof-password", "Your password", "current-password");
+  const password = passwordField("proof-password", "Your password", "current-password", me.username);
   const code = needsCode ? textField("proof-code", "Code from your app, or a recovery code", "", 64) : null;
   if (code) code.input.autocomplete = "one-time-code";
   return {
@@ -3851,7 +3999,7 @@ function offerToRemovePaired(paired, reload) {
 }
 
 function ownPasswordDialog(onDone) {
-  const first = passwordField("own-password", "New password, at least 8 characters");
+  const first = passwordField("own-password", "New password, at least 8 characters", "new-password", me.username);
   const second = passwordField("own-password-again", "Again");
   const dialog = settingsDialog({
     title: "Change password",
@@ -4139,7 +4287,46 @@ function settingsWithBusy(btn, action) {
   });
 }
 
+// A finger pulls a window down that came from below
+function pullToClose(panel, head, close) {
+  let from = null;
+  let pulled = 0;
+  panel.classList.add("pulls");
+  head.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch" || window.innerWidth >= 900) return;
+    from = event.clientY;
+    pulled = 0;
+    panel.classList.remove("panel-pulled");
+  });
+  head.addEventListener("pointermove", (event) => {
+    if (from === null) return;
+    pulled = Math.max(0, event.clientY - from);
+    // Before that it is a press on the button
+    if (pulled > 8) head.setPointerCapture(event.pointerId);
+    panel.style.translate = pulled > 8 ? `0 ${pulled}px` : "";
+  });
+  const letGo = (event) => {
+    if (from === null) return;
+    from = null;
+    if (event.type === "pointerup" && pulled > 90) close();
+    // The place is given back for the next time, because the player is only hidden
+    panel.classList.add("panel-pulled");
+    if (!panel.closest(".leaves")) panel.style.translate = "";
+  };
+  head.addEventListener("pointerup", letGo);
+  head.addEventListener("pointercancel", letGo);
+}
+
 const openWindows = [];
+
+// Only the newest window is visible. The others wait below it, and the player waits below all of them
+function showNewestWindow() {
+  openWindows.forEach((each, index) => {
+    each.node.hidden = index < openWindows.length - 1;
+    if (openWindows.length > 1) each.node.classList.add("follows");
+  });
+  document.body.classList.toggle("has-window", openWindows.length > 0);
+}
 
 // Another page takes the windows along. The recovery codes stay, because they are shown only once
 function closeWindows(isForced = false) {
@@ -4163,7 +4350,10 @@ function settingsDialog({ title, body = [], actions = [], more = [], onClose, is
   const closeButton = iconButton("close", "Close", () => handle.close(), "outlined");
   const head = el("div", "box-head");
   head.append(heading, closeButton);
-  const bodyBox = el("div", "settings-dialog-body stack");
+  // Password managers look for a form. The buttons of the window send it, never the form itself
+  const bodyBox = el("form", "settings-dialog-body stack");
+  bodyBox.noValidate = true;
+  bodyBox.addEventListener("submit", (event) => event.preventDefault());
   const errorLine = el("p", "settings-error", "");
   errorLine.setAttribute("role", "alert");
   errorLine.hidden = true;
@@ -4175,13 +4365,15 @@ function settingsDialog({ title, body = [], actions = [], more = [], onClose, is
     if (event.target === backdrop && !handle.keepOpen) handle.close();
   });
 
-  const focusables = () => [...panel.querySelectorAll("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [href], [tabindex='0']")]
+  pullToClose(panel, head, () => { if (!handle.keepOpen) handle.close(); });
+  const focusables = () => [...panel.querySelectorAll("button:not([disabled]), input:not([disabled], .account-name), select:not([disabled]), textarea:not([disabled]), summary, [href], [tabindex='0']")]
     .filter((node) => node.getClientRects().length > 0);
   const run = (btn, action) => {
     handle.error("");
     return settingsWithBusy(btn, () => action(handle)).catch((error) => handle.error(error.message));
   };
   const handle = {
+    node: backdrop,
     panel,
     get keepOpen() { return closeButton.hidden; },
     set keepOpen(value) { closeButton.hidden = value; },
@@ -4192,7 +4384,14 @@ function settingsDialog({ title, body = [], actions = [], more = [], onClose, is
       if (!openWindows.includes(handle)) return;
       openWindows.splice(openWindows.indexOf(handle), 1);
       document.removeEventListener("keydown", onKey, true);
-      backdrop.remove();
+      if (openWindows.length || STILL.matches) backdrop.remove();
+      else {
+        // It fades away, but it is already closed
+        backdrop.inert = true;
+        backdrop.classList.add("leaves");
+        setTimeout(() => backdrop.remove(), 180);
+      }
+      showNewestWindow();
       if (previous && previous.isConnected) previous.focus();
       if (onClose) onClose();
     },
@@ -4257,8 +4456,9 @@ function settingsDialog({ title, body = [], actions = [], more = [], onClose, is
   handle.setMore(more);
   document.body.append(backdrop);
   openWindows.push(handle);
+  showNewestWindow();
   // The button that closes the window comes last, although it stands first
-  (bodyBox.querySelector("input, select, textarea, button") || actionsBox.querySelector("button") || moreBox.querySelector("button") || closeButton).focus();
+  (bodyBox.querySelector("input:not(.account-name), select, textarea, button") || actionsBox.querySelector("button") || moreBox.querySelector("button") || closeButton).focus();
   return handle;
 }
 
@@ -4366,10 +4566,24 @@ function textField(id, label, value = "", maxLength = 40, placeholder = "") {
   return { row: formField(label, input), input };
 }
 
-function passwordField(id, label, autocomplete = "new-password") {
+// Some password managers know a field only by its name
+const FIELD_NAMES = { "current-password": "password", "one-time-code": "code" };
+
+// account is whose password it is. Nobody sees that field, but a password manager needs it to choose the right entry
+function passwordField(id, label, autocomplete = "new-password", account = "") {
   const { row, input } = textField(id, label, "", 200);
   input.type = "password";
   input.autocomplete = autocomplete;
+  input.name = FIELD_NAMES[autocomplete] || autocomplete;
+  if (account) {
+    const name = textInput("text", account);
+    name.className = "account-name";
+    name.autocomplete = name.name = "username";
+    name.readOnly = true;
+    name.tabIndex = -1;
+    name.setAttribute("aria-hidden", "true");
+    row.prepend(name);
+  }
   return { row, input };
 }
 
@@ -4840,7 +5054,7 @@ function serverHealthPanel() {
   bar.setAttribute("aria-hidden", "true");
   const legend = el("div", "health-legend");
   storage.append(el("h3", "", "Disk"), bar, legend);
-  const parts = [["Footage", "var(--accent)"], ["Other files", "var(--recorded)"], ["Free", "var(--secondary)"]].map(([name, color]) => {
+  const parts = [["Footage", "var(--accent)"], ["Other files", "var(--muted)"], ["Free", "var(--secondary)"]].map(([name, color]) => {
     const block = el("i");
     block.style.background = color;
     bar.append(block);
@@ -6675,6 +6889,7 @@ function renderPage(rebuild = false) {
   pageRefresh = null;
   hideNotifPanel();
   renderToken++;
+  view.classList.toggle("enters", !rebuild);
   view.textContent = "";
   const current = route();
   const titleEl = $("topbar-title");
@@ -6814,6 +7029,7 @@ function doorField(type, id, label, autocomplete, { value = "", maxLength = 200,
   const field = textField(id, label, value, maxLength, placeholder);
   field.input.type = type;
   field.input.autocomplete = autocomplete;
+  if (autocomplete !== "off") field.input.name = FIELD_NAMES[autocomplete] || autocomplete;
   field.input.required = true;
   return field;
 }
@@ -6871,9 +7087,7 @@ function showSetup() {
 
 function showLogin(message) {
   const name = doorField("text", "login-name", "Username", "username", { value: "admin", maxLength: 40 });
-  name.input.name = "username";
   const pass = doorField("password", "login-password", "Password", "current-password");
-  pass.input.name = "password";
   const form = doorForm([name, pass], "Log in", async () => {
     const reply = await api("POST", "/login", { username: name.input.value.trim(), password: pass.input.value });
     if (reply.code_required) showCodeStep(reply.login_token);
@@ -7042,11 +7256,47 @@ async function extendSession() {
 
 $("extend").addEventListener("click", extendSession);
 
+// The pages on the way to the open one, for the back gesture of the Viewer app
+let trail = [location.hash || "#/dashboard"];
+
 window.addEventListener("hashchange", () => {
+  const hash = location.hash;
+  if (hash === trail.at(-2)) trail.pop();
+  else if (route().name === "dashboard") trail = [hash];
+  else trail.push(hash);
   if (footagePlayer) footagePlayer.hide();
   closeWindows();
   renderPage();
 });
+
+// The app asks this when somebody goes back. False means that nothing is left to go back to
+window.onlyGuarderBack = () => {
+  const top = openWindows.at(-1);
+  if (top) {
+    if (!top.keepOpen) top.close();
+    return true;
+  }
+  if (footagePlayer?.isOpen()) {
+    footagePlayer.hide();
+    return true;
+  }
+  if (!$("notif-panel").hidden) {
+    hideNotifPanel();
+    return true;
+  }
+  const { name } = route();
+  if (!me || name === "dashboard") return false;
+  settingsAskLeave(() => {
+    if (trail.length > 1) {
+      location.hash = trail.at(-2);
+      return;
+    }
+    // The app opened deep inside, for example after an alert
+    trail = ["#/dashboard"];
+    location.hash = name === "camera" ? "#/cameras" : name === "settings" && !$("settings-back").hidden ? "#/settings" : "#/dashboard";
+  });
+  return true;
+};
 
 async function start() {
   try {

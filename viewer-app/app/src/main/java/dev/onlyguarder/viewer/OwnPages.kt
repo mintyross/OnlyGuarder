@@ -82,6 +82,14 @@ class OwnPageView(private val parts: Parts, page: OwnPage, private val actions: 
         }
     }
 
+    /** The content comes in softly. The colour below it stays, so nothing of the viewer shines through. */
+    fun enter() {
+        for (index in 0 until childCount) getChildAt(index).run {
+            alpha = 0f
+            animate().alpha(1f).setDuration(200)
+        }
+    }
+
     // What changes while a page is open
 
     fun showSearchOutside() {
@@ -112,7 +120,7 @@ class OwnPageView(private val parts: Parts, page: OwnPage, private val actions: 
     private fun door(fill: LinearLayout.() -> Unit) {
         val brand = LinearLayout(parts.look).apply {
             gravity = Gravity.CENTER
-            addView(parts.sign(R.drawable.ic_shield, 34))
+            addView(parts.sign(R.drawable.ic_shield, 34, null))
             val name = parts.words("OnlyGuarder", Parts.HEADLINE, isStrong = true).apply { setPadding(parts.dp(12), 0, 0, 0) }
             addView(name, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }

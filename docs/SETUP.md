@@ -139,6 +139,15 @@ From here on, **Settings**, **Setup** shows what is done and what comes next, up
 
 ---
 
+### Password managers
+
+A password manager such as Bitwarden can fill in and save the login, on Windows and on Android. On a computer, save the login when the browser extension offers it.
+
+The Viewer app does not use the address of your server, so a password manager may not recognise it the first time. Search for the entry of OnlyGuarder there once, and let the manager remember it for the app. If it asks for an address, add `https://viewer.onlyguarder.invalid` to the entry as a second one. On Android the manager must be chosen in the settings of the phone, under **Passwords, passkeys and accounts** or **Autofill service**.
+
+> [!TIP]
+> The recovery codes can be kept in the password manager too. Then a lost phone does not lock you out.
+
 ### 1.7 Remote access (development only)
 
 > [!WARNING]

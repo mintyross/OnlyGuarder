@@ -5,6 +5,9 @@ from datetime import date, timedelta
 import pytest
 from playwright.sync_api import expect
 
+from conftest import PHONE
+from home import ADMIN, ADMIN_PASSWORD
+
 DAY_S = 86_400
 SHOWN = "[...document.querySelectorAll('.live-frame video')].find((video) => !video.hidden)"
 
@@ -234,6 +237,95 @@ def test_the_wheel_zooms_between_the_steps(admin):
     expect(page.get_by_role("group", name="Timeline zoom").locator("[aria-pressed=true]")).to_have_count(0)
 
 
+class Fingers:
+    """Real touches on the timeline. Places are parts of its width."""
+
+    def __init__(self, page):
+        self.page = page
+        self.line = page.context.new_cdp_session(page)
+        self.box = page.locator(".timeline-wrap").bounding_box()
+
+    def send(self, kind, *places, lower=0):
+        points = [
+            {"x": self.box["x"] + part * self.box["width"], "y": self.box["y"] + 20 + lower, "id": number}
+            for number, part in enumerate(places)
+        ]
+        self.line.send("Input.dispatchTouchEvent", {"type": f"touch{kind}", "touchPoints": points})
+
+    def move(self, before, after, steps=8, lower=0):
+        self.send("Start", *before)
+        for step in range(1, steps + 1):
+            self.send("Move", *[a + (b - a) * step / steps for a, b in zip(before, after)], lower=lower * step / steps)
+
+
+ZOOM = "document.querySelector('.timeline-track').offsetWidth / document.querySelector('.timeline-wrap').clientWidth"
+CENTRE = """(() => { const wrap = document.querySelector(".timeline-wrap");
+  return (wrap.scrollLeft + wrap.clientWidth / 2) / document.querySelector(".timeline-track").offsetWidth; })()"""
+
+
+@pytest.fixture
+def touched(visit, home):
+    page = open_at(visit(home, size=PHONE, has_touch=True).log_in(ADMIN, ADMIN_PASSWORD), 5)
+    pause(page)
+    page.locator(".timeline-wrap").scroll_into_view_if_needed()
+    page.wait_for_timeout(200)
+    return page
+
+
+def test_two_fingers_zoom_the_timeline(touched):
+    before = moment(touched)
+    fingers = Fingers(touched)
+    fingers.move((0.4, 0.6), (0.1, 0.9))
+    # Four times as far apart is four times as large, and the moment between the fingers stays there
+    assert touched.evaluate(ZOOM) == pytest.approx(4, abs=0.2)
+    assert touched.evaluate(CENTRE) == pytest.approx(0.5, abs=0.01)
+    fingers.send("End", 0.1)
+    fingers.send("End")
+    fingers.move((0.1, 0.9), (0.45, 0.55))
+    assert touched.evaluate(ZOOM) == 1
+    fingers.send("End")
+    # Nothing was sought
+    assert moment(touched) == before
+
+
+def test_a_finger_moves_a_zoomed_timeline_and_a_tap_seeks(touched):
+    touched.get_by_role("button", name="10 min", exact=True).click()
+    before, place = moment(touched), touched.evaluate(CENTRE)
+    fingers = Fingers(touched)
+    for start, end in ((0.2, 0.4), (0.4, 0.2)):
+        fingers.move((start,), (end,))
+        fingers.send("End")
+        assert touched.evaluate(CENTRE) == pytest.approx(place - (0.2 / 144 if end > start else 0), abs=0.02 / 144)
+        assert moment(touched) == before
+    footage = touched.locator(".tl-seg").last.bounding_box()
+    fingers.send("Start", (footage["x"] + footage["width"] * 0.8 - fingers.box["x"]) / fingers.box["width"])
+    fingers.send("End")
+    touched.wait_for_function(f"{SHOWN}?.dataset.segId !== '{before[0]}'")
+
+
+def test_a_second_finger_ends_the_choice_of_a_part(touched):
+    touched.get_by_role("button", name="Select range").click()
+    fingers = Fingers(touched)
+    fingers.send("Start", 0.4)
+    fingers.send("Move", 0.45)
+    expect(touched.locator(".tl-selection")).to_be_visible()
+    fingers.send("Start", 0.45, 0.6)
+    expect(touched.locator(".tl-selection")).to_be_hidden()
+    fingers.send("Move", 0.3, 0.8)
+    touched.wait_for_function(f"{ZOOM} > 2")
+    fingers.send("End")
+
+
+def test_a_finger_scrolls_the_page_over_the_timeline(touched):
+    before = moment(touched)
+    top = touched.evaluate("scrollY")
+    fingers = Fingers(touched)
+    fingers.move((0.5,), (0.5,), lower=-200)
+    fingers.send("End")
+    touched.wait_for_function(f"scrollY > {top + 50}")
+    assert moment(touched) == before
+
+
 def test_a_click_near_a_mark_opens_its_beginning(admin):
     page = open_live(admin)
     mark = page.locator(".tl-inc").last.bounding_box()
@@ -417,9 +509,9 @@ def test_the_footage_is_listed_and_plays(admin):
 def test_deleted_footage_leaves_the_day(admin):
     page = open_live(admin)
     tab(page, "Footage")
-    page.on("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Open the recording").nth(1).click()
     page.get_by_role("button", name="Delete this footage").click()
+    page.get_by_role("dialog", name="Delete this footage?").get_by_role("button", name="Delete").click()
     expect(page.locator(".moment-row")).to_have_count(2)
     # A hole of a minute remains
     expect(page.locator(".tl-seg")).to_have_count(2)

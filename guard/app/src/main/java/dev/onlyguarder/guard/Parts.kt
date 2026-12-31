@@ -1,5 +1,8 @@
 package dev.onlyguarder.guard
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,19 +38,31 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillNode
+import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalAutofill
+import androidx.compose.ui.platform.LocalAutofillTree
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
@@ -97,6 +112,21 @@ fun Label(
 fun Words(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.QUIET) {
     Text(text, modifier, color = tone.color(), fontSize = Sizes.body, letterSpacing = 0.sp, lineHeight = Sizes.title * 1.25f)
 }
+
+/** Nothing jumps into its place. Android skips this for people who switched animations off. */
+@Composable
+fun Modifier.enters(from: Dp = 10.dp): Modifier {
+    val there = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { there.animateTo(1f, tween(260)) }
+    return graphicsLayer {
+        alpha = there.value
+        translationY = (1 - there.value) * from.toPx()
+    }
+}
+
+/** A colour that changes in a moment instead of at once. */
+@Composable
+private fun softly(color: Color): Color = animateColorAsState(color, tween(180), label = "colour").value
 
 /** A box with a title, at most one state beside it, and rows. */
 @Composable
@@ -156,7 +186,7 @@ fun Item(name: String, onClick: () -> Unit, tone: Tone = Tone.PLAIN, sign: Sign?
             .padding(horizontal = Sizes.inset, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (sign != null) Icon(sign, LocalPalette.current.muted)
+        if (sign != null) Icon(sign, LocalPalette.current.accentInk)
         Text(name, Modifier.weight(1f), color = tone.color(), fontSize = Sizes.body, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
         if (arrow) Icon(Sign.RIGHT, LocalPalette.current.muted, 18.dp)
     }
@@ -171,7 +201,7 @@ fun Pick(name: String, chosen: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Label(name, Modifier.weight(1f), color = if (chosen) LocalPalette.current.text else LocalPalette.current.muted, name = true)
-        if (chosen) Icon(Sign.TICK, LocalPalette.current.text)
+        if (chosen) Icon(Sign.TICK, LocalPalette.current.accentInk)
     }
 }
 
@@ -186,7 +216,7 @@ fun Toggle(name: String, on: Boolean, enabled: Boolean, onChange: (Boolean) -> U
     ) {
         Label(name, Modifier.weight(1f))
         Box(
-            Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(if (on) colors.accent else colors.field)
+            Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(softly(if (on) colors.accent else colors.field))
                 .border(1.dp, if (on) colors.accent else colors.line, RoundedCornerShape(6.dp)),
             contentAlignment = Alignment.Center,
         ) { if (on) Icon(Sign.TICK, colors.onAccent, 18.dp) }
@@ -211,7 +241,7 @@ fun Warning(text: String, tone: Tone) {
     ) { Words(text, tone = Tone.PLAIN) }
 }
 
-/** A button. The main one of a screen has the strongest contrast. */
+/** A button. The main one of a screen has the colour of OnlyGuarder. */
 @Composable
 fun Action(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, main: Boolean = true, enabled: Boolean = true, busy: Boolean = false, danger: Boolean = false) {
     val colors = LocalPalette.current
@@ -243,7 +273,7 @@ fun <T> Choice(name: String?, options: List<Pair<T, String>>, chosen: T, onChoos
                 options.forEach { (value, label) ->
                     val on = value == chosen
                     Box(
-                        Modifier.background(if (on) colors.accent else colors.surface)
+                        Modifier.background(softly(if (on) colors.accent else colors.surface))
                             .selectable(on, role = Role.RadioButton) { onChoose(value) }
                             .heightIn(min = Sizes.control).padding(horizontal = 6.dp),
                         contentAlignment = Alignment.Center,
@@ -311,7 +341,7 @@ fun Field(
         Label(name, color = colors.muted, size = Sizes.small, weight = FontWeight.Normal)
         BasicTextField(
             value, onChange,
-            modifier.fillMaxWidth().semantics {
+            modifier.fillMaxWidth().then(if (secret) Modifier.fillable(onChange) else Modifier).semantics {
                 contentDescription = name
                 if (wrong) error("Wrong")
             },
@@ -334,6 +364,24 @@ fun Field(
                 }
             },
         )
+    }
+}
+
+/** Lets the password manager of the phone fill the field in. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Modifier.fillable(onFill: (String) -> Unit): Modifier {
+    val fill by rememberUpdatedState(onFill)
+    val node = remember { AutofillNode(listOf(AutofillType.Password)) { fill(it) } }
+    val fields = LocalAutofillTree.current
+    val manager = LocalAutofill.current
+    DisposableEffect(node) {
+        fields += node
+        onDispose { fields.children.remove(node.id) }
+    }
+    return onGloballyPositioned { node.boundingBox = it.boundsInWindow() }.onFocusChanged {
+        // Before the first layout, the manager would not know where the field is
+        if (node.boundingBox != null) manager?.run { if (it.isFocused) requestAutofillForNode(node) else cancelAutofillForNode(node) }
     }
 }
 
@@ -361,11 +409,11 @@ fun Toast(text: String, isAlert: Boolean, onClose: () -> Unit, modifier: Modifie
     val colors = LocalPalette.current
     Text(
         text,
-        modifier.padding(horizontal = 16.dp).widthIn(max = 460.dp).clip(RoundedCornerShape(Sizes.corner))
-            .background(if (isAlert) colors.danger else colors.accent).clickable(onClickLabel = "Close", onClick = onClose)
+        modifier.enters().padding(horizontal = 16.dp).widthIn(max = 460.dp).clip(RoundedCornerShape(Sizes.corner))
+            .background(if (isAlert) colors.danger else colors.text).clickable(onClickLabel = "Close", onClick = onClose)
             .semantics { liveRegion = if (isAlert) LiveRegionMode.Assertive else LiveRegionMode.Polite }
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        color = if (isAlert) Color.White else colors.onAccent, fontSize = Sizes.body, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp,
+        color = if (isAlert) Color.White else colors.bg, fontSize = Sizes.body, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp,
     )
 }
 
@@ -381,7 +429,7 @@ fun Sheet(title: String, wide: Boolean, onClose: () -> Unit, content: @Composabl
         ) {
             val shape = RoundedCornerShape(if (wide) Sizes.corner else 20.dp)
             Column(
-                Modifier.padding(horizontal = Sizes.gap, vertical = if (wide) 24.dp else Sizes.gap).widthIn(max = 460.dp).fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.line, shape)
+                Modifier.enters(40.dp).padding(horizontal = Sizes.gap, vertical = if (wide) 24.dp else Sizes.gap).widthIn(max = 460.dp).fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.line, shape)
                     // A press inside is not one beside it
                     .pointerInput(Unit) { detectTapGestures {} },
             ) {
@@ -425,7 +473,7 @@ fun Menu(wide: Boolean, places: List<Place>, modifier: Modifier = Modifier) {
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                     ) {
                         Box(
-                            Modifier.clip(CircleShape).background(if (place.chosen) colors.accent else Color.Transparent).padding(horizontal = 16.dp, vertical = 5.dp),
+                            Modifier.clip(CircleShape).background(softly(if (place.chosen) colors.accent else colors.accent.copy(alpha = 0f))).padding(horizontal = 16.dp, vertical = 5.dp),
                         ) { PlaceSign(place) }
                         Label(place.name, size = Sizes.small, color = if (place.chosen) colors.text else colors.muted)
                     }
@@ -448,7 +496,7 @@ data class Place(val name: String, val sign: Sign, val chosen: Boolean, val wait
 private fun RowScope.MenuPlace(place: Place) {
     val colors = LocalPalette.current
     Row(
-        (if (place.chosen) Modifier else Modifier.weight(1f)).clip(CircleShape).background(if (place.chosen) colors.accent else Color.Transparent)
+        (if (place.chosen) Modifier else Modifier.weight(1f)).clip(CircleShape).background(softly(if (place.chosen) colors.accent else colors.accent.copy(alpha = 0f)))
             .selectable(place.chosen, role = Role.Tab, onClick = place.onClick).semantics { contentDescription = place.name }
             .heightIn(min = 46.dp).padding(horizontal = if (place.chosen) 20.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

@@ -159,8 +159,7 @@ class MainActivity : Activity(), PageHost, OwnPageActions {
             own is OwnPage.Settings -> closeOwnPage()
             own is OwnPage.Address -> show(OwnPage.Welcome)
             own != null -> finish()
-            page.canGoBack() && page.openPart != "/dashboard" -> page.goBack()
-            else -> finish()
+            else -> page.back { finish() }
         }
     }
 
@@ -568,9 +567,12 @@ class MainActivity : Activity(), PageHost, OwnPageActions {
     // The app's own pages
 
     private fun show(next: OwnPage) {
+        val isNew = own?.javaClass != next.javaClass
         ownView?.let(above::removeView)
         own = next
         ownView = OwnPageView(parts, next, this).also { above.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        // The news of an open page do not make it blink
+        if (isNew) ownView?.enter()
         // The page below cannot be seen, so a screen reader must not find it either
         page.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         paintBars()

@@ -14,7 +14,7 @@ class LookTest {
             .associate { it.groupValues[1].replace('-', '_') to it.groupValues[2] }
         val own = Regex("<color name=\"([a-z_]+)\">(#[0-9A-F]{6})<").findAll(res("$folder/colors"))
             .associate { it.groupValues[1] to it.groupValues[2].lowercase() } - "icon"
-        assertEquals(13, own.size)
+        assertEquals(15, own.size)
         assertEquals(own.mapValues { wanted[it.key] }, own)
     }
 
@@ -39,7 +39,7 @@ class LookTest {
         assertTrue(signOf("drawable/ic_launcher_sign").startsWith(shield))
         assertEquals(signOf("drawable/ic_launcher_sign"), signOf("drawable/ic_alert"))
         val guard = File("../../guard/app/src/main/res/values/colors.xml").readText()
-        assertTrue("<color name=\"icon\">#171A19</color>" in guard && "<color name=\"icon\">#171A19</color>" in res("values/colors"))
+        assertTrue("<color name=\"icon\">#1D5FD8</color>" in guard && "<color name=\"icon\">#1D5FD8</color>" in res("values/colors"))
     }
 
     @Test

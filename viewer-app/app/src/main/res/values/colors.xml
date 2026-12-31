@@ -9,11 +9,13 @@
     <color name="soft">#DDE2DE</color>
     <color name="text">#161A18</color>
     <color name="muted">#545D58</color>
-    <color name="accent">#161A18</color>
-    <color name="on_accent">#FBFCFB</color>
+    <color name="accent">#1D5FD8</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="accent_ink">#1D5FD8</color>
+    <color name="wash">#DFE8FA</color>
     <color name="live">#15794A</color>
     <color name="motion_text">#9A4D00</color>
     <color name="alert">#B3261E</color>
     <!-- The launcher icon is the same in both themes -->
-    <color name="icon">#171A19</color>
+    <color name="icon">#1D5FD8</color>
 </resources>

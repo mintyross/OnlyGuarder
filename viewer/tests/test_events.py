@@ -178,11 +178,16 @@ def test_an_incident_opens_in_the_timeline(admin):
 
 def test_footage_is_deleted_only_after_a_question(admin):
     page = open_incident(admin)
-    page.once("dialog", lambda dialog: dialog.dismiss())
+    question = page.get_by_role("dialog", name="Delete this footage?")
     in_player(page, "Delete this footage").click()
+    # The question stands alone
+    expect(page.locator(".modal")).to_be_hidden()
+    page.keyboard.press("Escape")
+    expect(question).to_have_count(0)
+    expect(page.locator(".modal")).to_be_visible()
     assert len(admin.home.ask("GET", "/guards/cam-kitchen/segments")) == 3
-    page.once("dialog", lambda dialog: dialog.accept())
     in_player(page, "Delete this footage").click()
+    question.get_by_role("button", name="Delete").click()
     expect(page.locator(".modal-note")).to_have_text("The footage was deleted.")
     expect(page.locator(".modal-actions .btn")).to_have_count(0)
     assert len(admin.home.ask("GET", "/guards/cam-kitchen/segments")) == 2

@@ -4,7 +4,7 @@ Written on 2026-12-31. The viewer page follows it in the frame, the menu, the th
 
 ## Colours
 
-A colour has a meaning, so it is never decoration. The names stand at the top of `viewer/index.html`, and no part of the page writes a colour directly, except on pictures and video, which are black in both themes.
+A colour has a meaning. Blue is OnlyGuarder itself: its sign, what is chosen, and the button that matters. Green runs, orange moves or waits, red is an error or deletes. Blue therefore never tells a state, and a state is never blue. The names stand at the top of `viewer/index.html`, and no part of the page writes a colour directly, except on pictures and video, which are black in both themes.
 
 | Name | Dark | Light | Used for |
 | --- | --- | --- | --- |
@@ -16,10 +16,11 @@ A colour has a meaning, so it is never decoration. The names stand at the top of
 | `--soft` | `#272c2a` | `#dde2de` | The lines inside it |
 | `--text` | `#f3f5f2` | `#161a18` | Text |
 | `--muted` | `#a5ada8` | `#545d58` | Text beside it that matters less |
-| `--accent`, `--on-accent` | `#f3f5f2`, `#0f1110` | `#161a18`, `#fbfcfb` | What is chosen, and the main button |
+| `--accent`, `--on-accent` | `#2e6be6`, `#ffffff` | `#1d5fd8`, `#ffffff` | What is chosen, the main button and progress, with the letters on it |
+| `--accent-ink`, `--wash` | `#7fabff`, `#1a2744` | `#1d5fd8`, `#dfe8fa` | Signs and lines in blue on a surface, and the soft blue behind them |
 | `--live` | `#62d394` | `#15794a` | Runs, is done |
 | `--motion`, `--motion-text` | `#ffb02e` | `#e07b00`, `#9a4d00` | Motion, and what waits |
-| `--recorded` | `#4a534f` | `#a9b6af` | Footage in a timeline |
+| `--recorded` | `#3a5da0` | `#8fb1ea` | Footage in a timeline |
 | `--alert`, `--danger` | `#ff8276`, `#a32d26` | `#b3261e` | An error, and buttons that delete |
 
 Every text has a contrast of at least 4.5 to 1. A test measures this in both themes.
@@ -38,6 +39,24 @@ Every text has a contrast of at least 4.5 to 1. A test measures this in both the
 | Corners | 12 for cards, 9 for controls, and round for the menu |
 | Controls in the bar | `--control`, 40 high, and higher with large text |
 | Space between cards | 12 |
+
+## Movement
+
+Nothing snaps into place. A page comes in softly, a window rises and leaves the same way, and bars grow to their value. It takes a quarter of a second at most, and nobody has to wait for it: a window that leaves is closed at once. What refreshes by itself does not move. People who switched animations off in their system see none, in the viewer and in both apps.
+
+A press shows itself by the brightness of what is pressed, never by the blue box of the browser.
+
+## Windows, gestures and the way back
+
+**Only the newest window can be seen.** The ones below it, and the player, wait unseen and come back when it closes. On a phone a window and the player can be pulled down by their title.
+
+On the timeline, two fingers zoom around the place between them, one finger moves a zoomed day, and a tap plays from there.
+
+The back gesture asks the page first, through `onlyGuarderBack`. It closes the newest window, then the player, then the open notifications, and then leads to the page before. Only on the Dashboard and the login does it leave the app.
+
+## Password managers
+
+Every field for a password has the `autocomplete` that its purpose needs, and a hidden field with the name of the account beside it, so a password manager knows what to fill and what to save. Such a field stands in a real form. The secret fields of the Guard tell Android the same.
 
 ## The page of a camera
 
@@ -83,7 +102,7 @@ It has three pages, *Camera*, *Setup* and *Device*, and the title of the first i
 
 The lock is the door of the Guard, in the form of the login. Behind it nothing of the app exists on the screen, not even for a screen reader, and no window can stand over it. It says that recording goes on only while that is true.
 
-The icon is the sign on the dark surface. The one of the Viewer app has a play sign in the place of the lens, so the two can be told apart on one phone.
+The icon is the white sign on the blue of the light theme. The one of the Viewer app has a play sign in the place of the lens, so the two can be told apart on one phone.
 
 ## The Viewer app
 

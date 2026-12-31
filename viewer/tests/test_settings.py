@@ -390,14 +390,19 @@ def test_the_windows_hold_the_keyboard(settings):
     expect(row(page, "Add room")).to_be_focused()
 
 
-def test_only_the_upper_window_closes(settings):
+def test_only_the_newest_window_is_visible_and_closes(settings):
     page = settings("cameras")
     row(page, "Hallway").focus()
     page.keyboard.press("Enter")
     expect(dialog(page).get_by_role("button", name="Remove room")).to_be_focused()
     page.keyboard.press("Enter")
-    expect(page.get_by_role("dialog")).to_have_count(2)
+    windows = page.locator(".settings-dialog")
+    expect(windows).to_have_count(2)
+    expect(windows.first).to_be_hidden()
+    expect(windows.last).to_be_visible()
     page.keyboard.press("Escape")
-    expect(page.get_by_role("dialog")).to_have_count(1)
+    expect(windows).to_have_count(1)
+    expect(windows).to_be_visible()
+    expect(dialog(page).get_by_role("button", name="Remove room")).to_be_focused()
     page.keyboard.press("Escape")
     expect(row(page, "Hallway")).to_be_focused()

@@ -263,3 +263,27 @@ def test_a_session_is_extended_shortly_before_its_end(admin):
     prompt.get_by_role("button", name="Extend").click()
     expect(prompt).to_be_hidden()
     expect(page.locator(".toast")).to_have_text("Session extended.")
+
+
+FIELDS = "[...document.querySelectorAll('form input')].map((each) => [each.autocomplete, each.name, each.value])"
+
+
+def test_a_password_manager_knows_the_fields_of_the_login(visit, home):
+    page = visit(home).open()
+    expect(page.get_by_role("heading", name="Log in")).to_be_visible()
+    assert page.evaluate(FIELDS) == [["username", "username", "admin"], ["current-password", "password", ""]]
+
+
+def test_a_password_manager_knows_whose_password_a_window_asks_for(admin):
+    page = admin.open("#/settings/security")
+    page.locator(".settings .item", has_text="Password").first.click()
+    window = page.get_by_role("dialog")
+    expect(window).to_be_visible()
+    assert page.evaluate(FIELDS) == [["username", "username", ADMIN], ["new-password", "new-password", ""], ["new-password", "new-password", ""]]
+    # The name is only for the manager: nobody sees it, and the keyboard does not stop there
+    expect(window.get_by_label("New password, at least 8 characters")).to_be_focused()
+    assert page.evaluate("getComputedStyle(document.querySelector('.account-name')).opacity") == "0"
+    # Enter presses the button of the window and does not send the form to the server
+    page.keyboard.press("Enter")
+    expect(window).to_contain_text("The password must be at least 8 characters.")
+    assert "?" not in page.url

@@ -17,6 +17,7 @@ class GuardColorsTest {
         val own = mapOf(
             "bg" to colors.bg, "surface" to colors.surface, "secondary" to colors.secondary, "field" to colors.field, "line" to colors.line,
             "soft" to colors.soft, "text" to colors.text, "muted" to colors.muted, "accent" to colors.accent, "on-accent" to colors.onAccent,
+            "accent-ink" to colors.accentInk, "wash" to colors.wash,
             "live" to colors.live, "motion" to colors.motion, "motion-text" to colors.motionText, "alert" to colors.alert, "danger" to colors.danger,
         )
         assertEquals(own.mapValues { wanted[it.key] }, own.mapValues { hex(it.value) })

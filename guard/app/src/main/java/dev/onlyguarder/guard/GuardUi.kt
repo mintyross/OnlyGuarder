@@ -303,7 +303,7 @@ private fun warningOf(state: GuardUiState): Pair<String, Tone>? = when {
 private fun Page(end: Dp, content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
         Column(
-            Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(start = Sizes.gap, end = Sizes.gap, top = Sizes.gap, bottom = end),
+            Modifier.enters().widthIn(max = 560.dp).fillMaxWidth().padding(start = Sizes.gap, end = Sizes.gap, top = Sizes.gap, bottom = end),
             verticalArrangement = Arrangement.spacedBy(Sizes.gap),
         ) { content() }
     }
@@ -318,7 +318,7 @@ private fun CameraScreen(state: GuardUiState, callbacks: GuardUiCallbacks, previ
         content = {
             Column { warningOf(state)?.let { (text, tone) -> Warning(text, tone); Spacer(Modifier.height(Sizes.gap)) } }
             Picture(state, previewView)
-            Column(verticalArrangement = Arrangement.spacedBy(Sizes.gap)) {
+            Column(Modifier.enters(), verticalArrangement = Arrangement.spacedBy(Sizes.gap)) {
                 MainAction(state, callbacks)
                 MotionPanel(state, callbacks)
                 CameraPanel(state, callbacks)
@@ -600,14 +600,14 @@ private fun Lock(state: GuardUiState, callbacks: GuardUiCallbacks) {
         val room = maxHeight
         Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.heightIn(min = room).widthIn(max = 424.dp).fillMaxWidth().padding(Sizes.gap),
+                Modifier.enters().heightIn(min = room).widthIn(max = 424.dp).fillMaxWidth().padding(Sizes.gap),
                 verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
             ) {
                 Row(
                     Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 ) {
-                    Icon(Sign.SHIELD, colors.text, 34.dp)
+                    Icon(Sign.SHIELD, colors.accentInk, 34.dp, colors.wash)
                     Label("OnlyGuarder", Modifier.semantics { heading() }, size = Sizes.headline, weight = FontWeight.Bold)
                 }
                 Panel(if (isNew) "Protect this app" else "Locked") {

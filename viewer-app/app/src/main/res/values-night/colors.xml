@@ -9,8 +9,10 @@
     <color name="soft">#272C2A</color>
     <color name="text">#F3F5F2</color>
     <color name="muted">#A5ADA8</color>
-    <color name="accent">#F3F5F2</color>
-    <color name="on_accent">#0F1110</color>
+    <color name="accent">#2E6BE6</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="accent_ink">#7FABFF</color>
+    <color name="wash">#1A2744</color>
     <color name="live">#62D394</color>
     <color name="motion_text">#FFB02E</color>
     <color name="alert">#FF8276</color>

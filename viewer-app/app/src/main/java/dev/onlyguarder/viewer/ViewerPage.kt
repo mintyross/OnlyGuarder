@@ -46,6 +46,7 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
     init {
         setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         setBackgroundColor(Color.TRANSPARENT)
+        overScrollMode = OVER_SCROLL_NEVER
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
@@ -77,6 +78,28 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
     fun beginAgain() {
         leavesWithoutAsking = true
         reload()
+    }
+
+    /**
+     * The page knows best what is open above it and where somebody came from. leave is called when nothing is left to go
+     * back to, and also when the page does not answer, because the gesture must never do nothing.
+     */
+    fun back(leave: () -> Unit) {
+        var isAnswered = false
+        val answer = { stays: Boolean ->
+            if (!isAnswered) {
+                isAnswered = true
+                if (!stays) leave()
+            }
+        }
+        postDelayed({ answer(false) }, BACK_MS)
+        // A viewer of an earlier version does not have this function
+        evaluateJavascript("window.onlyGuarderBack ? onlyGuarderBack() : null") { said ->
+            if (said == "null" && !isAnswered && canGoBack() && openPart != "/dashboard") {
+                goBack()
+                answer(true)
+            } else answer(said == "true")
+        }
     }
 
     /** The web view can keep the screen on after a video was paused, so the app decides this itself. */
@@ -229,6 +252,7 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
         // Never looked up on the network, because the app answers every request to it
         const val HOST = "viewer.onlyguarder.invalid"
         const val SITE = "https://$HOST"
+        const val BACK_MS = 1_000L
         val THROUGH_THE_APP = """
             (() => {
               const waiting = new Map();

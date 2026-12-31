@@ -90,7 +90,7 @@ The tests of the viewer do not belong in `server/tests`. The Update button runs 
 
 ### After the first try of the new design
 
-The owner tried the new design on 2026-12-31 and named what is missing. These can wait for the hunt for bugs in step 3, where more will turn up. Colour and animations change the design itself, so a draft of the colours is shown first.
+The owner tried the new design on 2026-12-31 and named what is missing. **All of it was built on the same day, except the drawing of people and cameras.** The rules are in `DESIGN.md`.
 
 | What the owner saw | What to do |
 | --- | --- |

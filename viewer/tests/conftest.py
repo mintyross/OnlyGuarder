@@ -53,9 +53,9 @@ class Visit:
         self.home = home
         self.expected = set()
         self.faults = []
-        self.context = browser.new_context(
-            base_url=home.url, viewport=size, timezone_id=noon_zone(), locale="en-GB", reduced_motion="reduce", **options,
-        )
+        # Without movement the tests need not wait. One test looks at the movement itself
+        options = {"reduced_motion": "reduce", **options}
+        self.context = browser.new_context(base_url=home.url, viewport=size, timezone_id=noon_zone(), locale="en-GB", **options)
         self.context.set_default_timeout(8000)
         if app:
             self.context.add_init_script(APP)

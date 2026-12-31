@@ -44,9 +44,10 @@ class Parts(val look: Context) {
     private fun touched(under: Drawable?, shape: Drawable, color: Int): Drawable =
         RippleDrawable(ColorStateList.valueOf(look.getColor(color) and 0xFFFFFF or 0x30000000), under, shape)
 
-    fun sign(id: Int, size: Int, color: Int = R.color.text) = ImageView(look).apply {
+    /** Without a color, the sign has colours of its own. */
+    fun sign(id: Int, size: Int, color: Int?) = ImageView(look).apply {
         setImageDrawable(look.getDrawable(id))
-        imageTintList = look.getColorStateList(color)
+        imageTintList = color?.let(look::getColorStateList)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
     }
