@@ -21,7 +21,7 @@ export function newKey() {
   return { privateKey, publicKey: point.toString("base64url") };
 }
 
-export async function startIntroducer(t, publicKey, { entry = "src/index.js", folder, port, limits, google, bindings = {} } = {}) {
+export async function startIntroducer(t, publicKey, { entry = "src/index.js", folder, port, limits, google, bindings = {}, onError } = {}) {
   const introducer = new Miniflare(convertV4MiniflareOptions({
     name: "introducer",
     modulesRoot: ROOT,
@@ -38,6 +38,8 @@ export async function startIntroducer(t, publicKey, { entry = "src/index.js", fo
     // Otherwise it asks Cloudflare for an example of a visitor's details
     cf: false,
     telemetry: { enabled: false },
+    // What the introducer writes with console.error, see test/telltale.js
+    handleStructuredLogs: ({ level, message }) => { if (level === "error") onError?.(message); },
   }));
   t.after(() => introducer.dispose().catch(() => {}));
   introducer.host = (await introducer.ready).host;

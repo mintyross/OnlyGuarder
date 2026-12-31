@@ -1,6 +1,6 @@
 # The look of OnlyGuarder
 
-Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes, the Dashboard, the page of a camera, Cameras, Events, the player, the settings and the login. The Guard, the Viewer app and the pairing page of the introducer come later. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
+Written on 2026-12-31. The viewer page follows it in the frame, the menu, the themes, the Dashboard, the page of a camera, Cameras, Events, the player, the settings and the login. The Guard and the pairing page of the introducer follow it too, and the Viewer app comes next. The reasons are in step 1 of `RELEASE_1_PLAN.md`.
 
 ## Colours
 
@@ -60,6 +60,8 @@ The player is one window for the whole page. It comes from below on a phone. The
 ## Before the login
 
 There is no bar and no menu, only the sign of OnlyGuarder and one box in the middle, built by `showDoor`. The first account, the login, the code, the way back for a lost login, a server that does not answer and the page for the browser of a phone all have this form. A box has one main button. Other ways are rows below it. What went wrong stands between the fields and the button, and the field to correct is chosen again.
+
+The pairing page at Cloudflare, `introducer/page`, has the same form in three small files of its own, because it may load nothing else. It follows the theme of the computer. `test_pairing_page.py` compares its colours and its sign with the viewer. The name OnlyGuarder appears only with a code or on a paired computer, so a stranger who finds the address reads only *This device is not paired*.
 
 ## The settings
 

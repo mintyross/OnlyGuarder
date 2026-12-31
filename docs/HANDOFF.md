@@ -1,3 +1,17 @@
+## 2026-12-31, the pairing page in the new look (this commit, after e487947)
+
+Before: CI passed for e487947 in all seven jobs. The owner asked for the pairing page at Cloudflare next.
+Done: `introducer/page` has the form of the login, with the colours and the sign of the viewer, and follows the theme of the computer. The rules of pairing in `pairing.js` did not change.
+Changed on purpose: while it waits, the page shows the name of this computer, so it can be compared with the one in the viewer. Without a connection, *Try now* spares the wait of up to five minutes. A second window offers *Use it here*. The name OnlyGuarder appears only with a code or on a paired computer.
+Repaired: the page still sent people to *My security*, which is now *Settings*, *Security*. In `introducer/src/index.js`, the end of the home server's connection caused an error that nobody saw. It came after everything important was done, so no alarm was affected. A new test with `test/telltale.js` notices it.
+Verified on the Windows computer: 22 new tests open the page in a real browser, with its real security headers and the home's own code for the pairing: 14 states on ten sizes, with doubled letters and in both themes. Six faults put into copies are noticed. 71 tests of the introducer and 64 of the server around it pass.
+Verified with Cloudflare's own engine on this computer: a code from the real viewer, the pairing, a second window, and *Silent* after three minutes.
+Not verified before the push: CI, and the page at the real Cloudflare.
+Pending, owner: *Update server*, and right after it the introducer, which needs the approval of one code at Cloudflare. Until then, the old page and the old introducer keep working. Computers and phones stay paired. The rest is as in the entries below.
+Next step: the colours, bars and icon of the Viewer app, which end the design. After it, `GET /layout` sends the battery and the upload queue.
+
+---
+
 ## 2026-12-31, the Guard in the new look (this commit, after 5275691)
 
 Before: CI passed for 5275691 in all seven jobs. The owner asked for the Guard next.

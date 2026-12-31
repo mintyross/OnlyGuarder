@@ -255,6 +255,26 @@ test("pairing passes on messages between home and one new device", async (t) => 
   assert.deepEqual(await refusal(await join(introducer, number)), { error: "code unknown" });
 });
 
+test("the end of a connection causes no error, with and without a pairing", async (t) => {
+  const errors = [];
+  const introducer = await startIntroducer(t, home.publicKey, { entry: "test/telltale.js", onError: (text) => errors.push(text) });
+  const time = Date.now();
+  for (const [round, hasPairing] of [false, true].entries()) {
+    const atHome = await server(introducer, time + round);
+    if (hasPairing) {
+      const number = newNumber();
+      await atHome.openPairing(number);
+      const device = await join(introducer, number);
+      assert.deepEqual(await atHome.next(), { type: "pairing_joined" });
+      device.close();
+      assert.deepEqual(await atHome.next(), { type: "pairing_left" });
+    }
+    atHome.close();
+    await wait(300);
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("a pairing ends with its time, with a new code and with the server's connection", async (t) => {
   const introducer = await startIntroducer(t, home.publicKey);
   const time = Date.now();

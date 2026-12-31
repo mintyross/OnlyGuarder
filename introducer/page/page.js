@@ -1,5 +1,5 @@
 // The page for computers. It pairs this browser with the home and then shows whether the home is there.
-// It is public, but without a code or a key it shows nothing.
+// It is public, but without a code or a key it says only that this device is not paired.
 
 import { derive, devicePath, newKey, readAnswer, readCode, request } from "./pairing.js";
 
@@ -11,14 +11,23 @@ const CLOSED_REMOVED = 4004;
 
 const $ = (id) => document.getElementById(id);
 
-function show(title, text = "", { dot = null, again = null } = {}) {
-  $("title").textContent = title;
-  $("text").textContent = text;
-  $("dot").hidden = dot === null;
-  $("dot").className = dot ?? "";
-  $("again").hidden = !again;
-  $("again").onclick = again;
+// One box. state is a word beside the title, fact a name with its value, and button a word with what it does
+function show(title, text = "", { state = "", look = "", fact = null, button = null } = {}) {
+  // Screen readers say what is put there, also when it was there before
+  const put = (id, words) => { if ($(id).textContent !== words) $(id).textContent = words; };
+  put("title", title);
+  put("state", state);
+  put("text", text);
+  put("name", fact?.[0] ?? "");
+  put("value", fact?.[1] ?? "");
+  put("again", button?.[0] ?? "");
+  $("state").className = look;
+  $("again").onclick = button && button[1];
+  for (const [id, isUsed] of [["state", state], ["text", text], ["fact", fact], ["foot", button]]) $(id).hidden = !isUsed;
 }
+
+// A stranger who finds this address does not learn what it belongs to
+const showName = () => { $("brand").hidden = false; };
 
 // The browser's own database keeps the key, because it can store one that cannot be read out
 
@@ -80,9 +89,10 @@ const isPhone = () => navigator.userAgentData?.mobile || /Android|iPhone|iPad|Mo
 
 // Pairing
 
-const PAIRING_ENDED = "Make a new code in the viewer, under My security.";
+const PAIRING_ENDED = "Make a new code in the viewer: Settings, Security, Pair a device.";
 
 async function pair({ secret, fingerprint }) {
+  showName();
   show("Connecting…");
   const [shared, key] = await Promise.all([derive(secret, location.host), newKey()]);
   const line = connect(`/device?pairing=${shared.number}`);
@@ -108,7 +118,7 @@ async function pair({ secret, fingerprint }) {
       if (message.type !== "pairing") continue;
       if (!serverKey) {
         ({ key: serverKey } = await readAnswer(shared, "waiting", message.data, key.publicKey, { fingerprint }));
-        show("Waiting for your home", "Press Add this device in the viewer.");
+        show("Waiting for your home", "Press Add this device in the viewer.", { fact: ["This computer", browserName()] });
         continue;
       }
       const result = await readAnswer(shared, "result", message.data, key.publicKey, { fingerprint, serverKey });
@@ -157,8 +167,12 @@ async function talk(pairing, connected) {
       if (message.type === "pong") pongUntil = Infinity;
       if (message.type === "home") {
         connected();
-        if (message.silent) show(message.since ? `Your home has been silent since ${clock(message.since)}` : "Your home is silent", "The power, the internet or the server at home is off.", { dot: "" });
-        else show("Paired and connected to your home", "", { dot: "good" });
+        if (message.silent) {
+          const fact = message.since ? ["Since", clock(message.since)] : null;
+          show("Your home", "The power, the internet or the server at home is off.", { state: "Silent", look: "alert", fact });
+        } else {
+          show("Your home", "", { state: "Connected", look: "good", fact: ["This computer", "Paired"] });
+        }
       }
       if (message.type === "refused") {
         if (message.error === "time" && !clockDifference) { clockDifference = message.now - Date.now(); return "again"; }
@@ -173,7 +187,7 @@ async function talk(pairing, connected) {
   }
   if (line.closedWith() === CLOSED_REMOVED) { removed(); return "ended"; }
   if (line.closedWith() === CLOSED_REPLACED) {
-    show("Open in another window", "This page is connected in another window of this browser.", { again: () => location.reload() });
+    show("Open in another window", "Only one window at a time is connected to your home.", { button: ["Use it here", () => location.reload()] });
     return "ended";
   }
   return "later";
@@ -181,7 +195,7 @@ async function talk(pairing, connected) {
 
 // The key is kept, because this answer comes from the introducer and not from the home itself
 function removed() {
-  show("This device was removed", "To use it again, pair it again at home.", { again: () => location.reload() });
+  show("This device was removed", "To use it again, pair it again at home.", { button: ["Try again", () => location.reload()] });
 }
 
 async function stayConnected() {
@@ -190,14 +204,19 @@ async function stayConnected() {
     show("This device is not paired");
     return;
   }
+  showName();
   show("Connecting…");
   let failures = 0;
   for (;;) {
     const result = await talk(pairing, () => { failures = 0; });
     if (result === "ended") return;
     if (result === "again") continue;
-    show("No connection", "This page tries again by itself.", { dot: "" });
-    await wait(PAUSES_S[Math.min(failures++, PAUSES_S.length - 1)] * 1000 * (0.8 + Math.random() * 0.4));
+    const pause = wait(PAUSES_S[Math.min(failures++, PAUSES_S.length - 1)] * 1000 * (0.8 + Math.random() * 0.4));
+    await Promise.race([pause, new Promise((resolve) => {
+      show("No connection", "This page tries again by itself.", {
+        button: ["Try now", () => { show("Connecting…"); resolve(); }],
+      });
+    })]);
   }
 }
 
@@ -206,7 +225,10 @@ async function start() {
   // The secret must not stay in the address bar or in the history
   if (location.hash) history.replaceState(null, "", location.pathname);
   if (!code) return stayConnected();
-  if (isPhone()) return show("Use the app on this phone", "Install the OnlyGuarder Viewer app and scan the code there.");
+  if (isPhone()) {
+    showName();
+    return show("Use the app on this phone", "Install the OnlyGuarder Viewer app and scan the code there.");
+  }
   return pair(code);
 }
 

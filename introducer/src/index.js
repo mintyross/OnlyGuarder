@@ -400,7 +400,7 @@ export class Introducer extends DurableObject {
     const [mark, number] = this.ctx.getTags(socket);
     if (mark === SERVER && !this.open(SERVER).length) this.endPairing();
     const current = mark === PAIRING ? this.currentPairing() : null;
-    if (current?.pairing.number === number) send(current.server, { type: "pairing_left" });
+    if (current && current.pairing.number === number) send(current.server, { type: "pairing_left" });
   }
 
   async alarm() {
