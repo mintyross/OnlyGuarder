@@ -1,4 +1,17 @@
-## 2026-12-31, colour, movement, gestures and password managers (this commit, after c72c6f5)
+## 2026-12-31, the server updates from released packages (this commit, after b9f55e7)
+
+Before: CI passed for b9f55e7 in all eight jobs. The owner asked that updates come from packages at GitHub and not from main.
+Done: a tag `server-vX.Y.Z` builds a package with its checksum, tests what is inside and publishes it (`server/release.py`, `server-release.yml`). *Update server* installs the newest released version. `install.sh` works from an unpacked package too, and the viewer shows the version. Under *Install*, an admin can choose the newest changes instead.
+Decided: **as long as no version of the server was released, the button installs the newest commit of main as before**, so the owner can try everything first. A home that had a released version never falls back to main, and a server never goes back to something older than what it runs.
+Repaired: a test of the live video gave up too early on a slow computer. At home that would have stopped an update.
+Verified on Linux, in a temporary folder at the home server: the updater against a stand-in for GitHub, with damaged packages, wrong facts and no answer, and all 785 tests that run there from inside the package.
+Not verified before the push: CI, with a new job that installs the package on a fresh Debian, presses the button and lets a broken version be taken back. The workflow of the release itself has never run.
+Pending, owner: nothing new. The rest is as in the entry below.
+Next step: tidy up, with a list of what should be deleted for the owner.
+
+---
+
+## 2026-12-31, colour, movement, gestures and password managers (b9f55e7)
 
 Before: CI passed for e7866b1 in all seven jobs. c72c6f5 lets `GET /layout` send the battery and the upload queue, and was pushed together with this commit. The owner asked to go on until the release is ready, but **no tag and no release before the owner has tested it**. Every finished part may go to main.
 Done: everything the owner missed in the new design, except the drawing of people and cameras, which comes later. Blue is the colour of OnlyGuarder in the viewer, both apps, the pairing page and the icons. Pages, windows and bars move softly, and not at all for people who switched that off. Two fingers zoom the timeline, and one moves it. The back gesture goes back inside the app. Only the newest window can be seen, and a phone can pull it down. The settings no longer tear when scrolled, and a press no longer flashes blue. Password managers can fill and save the login, the windows with a password, and the secret fields of the Guard. The rules are in `docs/DESIGN.md`.

@@ -79,8 +79,8 @@ def parts_of(phone, id, after=0):
     return [(number, kind, base64.b64decode(data)) for number, kind, data in reply.json()["parts"]]
 
 
-def collect(phone, id, count, seconds=15):
-    parts, ends = [], time.monotonic() + seconds
+def collect(phone, id, count, seconds=15, before=()):
+    parts, ends = list(before), time.monotonic() + seconds
     while len(parts) < count and time.monotonic() < ends:
         parts += parts_of(phone, id, parts[-1][0] if parts else 0)
     assert [number for number, _, _ in parts] == list(range(1, len(parts) + 1))
@@ -256,10 +256,9 @@ def test_ffmpeg_makes_pictures_that_can_be_read_again(app, admin, outside, tmp_p
     # The only picture arrives although no other follows
     parts = collect(outside, id, 2)
     for shade in (20, 120, 220):
+        # A slow computer may take its time for each
         camera_sends(admin, jpeg(size, shade))
-        time.sleep(0.15)
-    while not (more := parts_of(outside, id, parts[-1][0])) == []:
-        parts += more
+        parts = collect(outside, id, len(parts) + 1, before=parts)
     kinds = [kind for _, kind, _ in parts]
     assert kinds[:2] == [live.SETTINGS, live.FULL] and set(kinds[2:]) == {live.CHANGE}
     assert parts[0][2][0] == 1, "not the settings of H.264"

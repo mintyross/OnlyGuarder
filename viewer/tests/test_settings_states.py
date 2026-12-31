@@ -263,6 +263,23 @@ def test_an_update_goes_on_with_the_introducer(admin):
     assert drawn.sent == [("POST", "/admin/outside/setup", None)]
 
 
+def test_updates_come_from_released_versions_or_from_the_newest_changes(admin):
+    drawn = draw(admin, "/admin/update")
+    drawn.answers[("PUT", "/admin/update/source")] = {"source": "main"}
+    page = admin.open("#/settings/server")
+    expect(box(page, "Version")).to_contain_text("1.0.0")
+    expect(row(page, "Install")).to_contain_text("Released versions")
+    row(page, "Install").click()
+    press(page, "Newest changes")
+    press(page, "Save")
+    expect(row(page, "Install")).to_contain_text("Newest changes")
+    assert drawn.sent == [("PUT", "/admin/update/source", {"source": "main"})]
+    # A server that runs a commit has no version to show
+    drawn.change("/admin/update", installed_version=None, source="main")
+    page.reload()
+    expect(box(page, "Version")).to_contain_text("0123456")
+
+
 def test_a_failed_update_is_red(admin):
     draw(admin, "/admin/update", update={"state": "error", "message": "The tests failed, so the old version stays."})
     page = admin.open("#/settings/server")

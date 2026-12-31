@@ -317,6 +317,10 @@ class TelegramToken(BaseModel):
     token: str = Field(max_length=150, pattern=telegram.TOKEN_PATTERN)
 
 
+class UpdateSource(BaseModel):
+    source: Literal["releases", "main"]
+
+
 class SensitivityRequest(BaseModel):
     motion_sensitivity: MotionSensitivityLevel
 
@@ -1786,6 +1790,13 @@ def create_app(
                 continue
         return max(found, key=lambda each: each[0])[1] if found else {"state": "idle", "message": "No update has run yet."}
 
+    def update_source() -> str:
+        """Where the next update comes from. The updater reads the same file and knows the same word."""
+        try:
+            return "main" if (start_dir / "source").read_text(encoding="utf-8").strip() == "main" else "releases"
+        except (OSError, ValueError):
+            return "releases"
+
     def is_updating() -> bool:
         current = read_update_status()
         return current.get("state") == "running" and time.time() - current.get("updated_at", 0) < UPDATE_STALE_S
@@ -3099,13 +3110,35 @@ def create_app(
     @app.get("/admin/update", dependencies=[Depends(require_admin_account)])
     def get_update(logs: bool = False):
         status = read_update_status()
-        commit_file, log_file = from_updater("installed_commit"), from_updater("update.log")
-        installed = commit_file.read_text(encoding="utf-8").strip() if commit_file.exists() else None
-        result = {**status, "installed_commit": installed}
+        log_file = from_updater("update.log")
+
+        def installed(name: str) -> str | None:
+            file = from_updater(name)
+            return (file.read_text(encoding="utf-8").strip() or None) if file.exists() else None
+
+        result = {
+            **status, "installed_commit": installed("installed_commit"), "installed_version": installed("installed_version"),
+            "source": update_source(),
+        }
         if logs:
             text = log_file.read_text(encoding="utf-8", errors="replace") if log_file.exists() else ""
             result["log"] = "\n".join(text.splitlines()[-300:])
         return result
+
+    @app.put("/admin/update/source")
+    def choose_update_source(body: UpdateSource, admin: dict = Depends(require_admin)):
+        with maintenance_lock:
+            if is_updating():
+                raise HTTPException(status_code=409, detail="an update is already running")
+            before = update_source()
+            start_dir.mkdir(parents=True, exist_ok=True)
+            partial = start_dir / "source.part"
+            partial.write_text(body.source, encoding="utf-8")
+            partial.replace(start_dir / "source")
+        if before != body.source:
+            chosen = "the newest changes, which are not released yet" if body.source == "main" else "released versions"
+            record_change(admin, "Source of updates changed", f"The server now updates to {chosen}.")
+        return {"source": body.source}
 
     @app.post("/admin/update", status_code=202, dependencies=[Depends(require_admin)])
     def start_update():

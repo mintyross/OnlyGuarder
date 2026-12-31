@@ -83,6 +83,7 @@ ONLY_AT_HOME = {
     ("PUT", "/admin/groups/{group_id}"),
     ("DELETE", "/admin/groups/{group_id}"),
     ("POST", "/admin/update"),
+    ("PUT", "/admin/update/source"),
     # What the cameras send
     ("POST", "/guards/{guard_id}/segments"),
     ("POST", "/guards/{guard_id}/events"),

@@ -128,6 +128,8 @@ def test_missing_package_skips_at_home_and_fails_in_ci(tmp_path, required, packa
 
 def test_ci_requires_the_packages():
     workflow = SERVER_DIR.parent / ".github" / "workflows" / "ci.yml"
+    if (SERVER_DIR.parent / "release.json").exists():
+        pytest.skip("the package of a release has no workflows")
     text = workflow.read_text(encoding="utf-8")
     server_job, introducer_job = text.split("\n  introducer:\n")
     assert 'ONLYGUARDER_REQUIRE_PACKAGES: "1"' in server_job

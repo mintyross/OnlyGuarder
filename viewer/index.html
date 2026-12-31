@@ -6730,16 +6730,25 @@ function renderSettings(section) {
     const message = el("p", "box-note", "");
     message.setAttribute("role", "status");
     const update = settingsAction("Update server", () => openUpdate(), { hasArrow: true });
-    version.add(facts, loading, message, update, settingsItem("Log", { worksOutside: true, onOpen: () => openLog() }));
+    const origin = el("div");
+    version.add(facts, loading, message, update, origin, settingsItem("Log", { worksOutside: true, onOpen: () => openLog() }));
     let state = "";
+    let source = null;
 
+    const showSource = (now) => {
+      if (now === source) return;
+      source = now;
+      const end = source === "main" ? "Newest changes" : "Released versions";
+      origin.replaceChildren(settingsItem("Install", { end, onOpen: canChange() ? openSource : null }));
+    };
     const load = async () => {
       const status = await api("GET", "/admin/update");
       if (isGone()) return;
       const wasRunning = state === "running";
       state = status.state;
       const commit = status.installed_commit ? status.installed_commit.slice(0, 7) : "Unknown";
-      facts.replaceChildren(settingsFact(commit, status.updated_at ? whenLongText(status.updated_at) : "No update yet"));
+      showSource(status.source);
+      facts.replaceChildren(settingsFact(status.installed_version || commit, status.updated_at ? whenLongText(status.updated_at) : "No update yet"));
       loading.hidden = state !== "running";
       if (update) update.disabled = state === "running";
       // Before the first update there is nothing to say
@@ -6758,6 +6767,22 @@ function renderSettings(section) {
         message.textContent = "The server restarts…";
         message.classList.remove("alert");
       }), 3000);
+    };
+    const openSource = () => {
+      const from = choiceField("Install", [["releases", "Released versions"], ["main", "Newest changes"]], source);
+      settingsDialog({
+        title: "Updates",
+        body: [from.row, helpText("Released versions are tried out first. The newest changes are not, and are meant for people who help to test.")],
+        actions: [{
+          label: "Save",
+          className: "primary",
+          action: async (dialog) => {
+            const saved = await api("PUT", "/admin/update/source", { source: from.value() });
+            dialog.close();
+            showSource(saved.source);
+          },
+        }],
+      });
     };
     const openUpdate = () => settingsDialog({
       title: "Update server",

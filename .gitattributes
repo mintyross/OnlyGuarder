@@ -1,0 +1,2 @@
+# Scripts for Linux keep their line endings on every computer
+*.sh text eol=lf

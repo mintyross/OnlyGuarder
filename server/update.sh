@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Updates the installed OnlyGuarder server to the newest commit of main.
+# Updates the installed OnlyGuarder server to the newest released version, from its package at GitHub (release.py).
+# An admin can choose the newest commit of main instead, which is meant for trying what is not released yet.
 # The admin panel starts it through onlyguarder-update.service, which runs this script as root.
 # Every step is written to the status file and the log, so the admin panel can show them.
 # Nothing in the running server changes until the new version has passed the tests.
@@ -22,7 +23,14 @@ UPDATE_DIR="${DATA_DIR%/}-update"
 SOURCE_DIR="$UPDATE_DIR/source"
 STATUS_FILE="$UPDATE_DIR/status.json"
 LOG_FILE="$UPDATE_DIR/update.log"
+PACKAGE_DIR="$UPDATE_DIR/package"
 COMMIT_FILE="$UPDATE_DIR/installed_commit"
+# Both are missing in a home that was updated only by older versions of this script
+VERSION_FILE="$UPDATE_DIR/installed_version"
+TIME_FILE="$UPDATE_DIR/installed_time"
+# The only thing that is read from the folder of the server. Nothing but one known word counts there
+CHOICE_FILE="$DATA_DIR/update/source"
+RELEASES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/release.py"
 PREVIOUS_DIR="$INSTALL_DIR/previous"
 FOLDERS=(server viewer introducer)
 INTRODUCER_SETUP="$INSTALL_DIR/server/introducer-service.sh"
@@ -104,27 +112,75 @@ if ! flock -n 9; then
     exit 1
 fi
 
-step "Fetching the newest version from the repository"
-if [ ! -d "$SOURCE_DIR/.git" ]; then
-    rm -rf "$SOURCE_DIR"
-    git clone --quiet --branch "$BRANCH" "$REPO_URL" "$SOURCE_DIR"
-else
-    git -C "$SOURCE_DIR" remote set-url origin "$REPO_URL"
-    git -C "$SOURCE_DIR" fetch --quiet origin "$BRANCH"
-    git -C "$SOURCE_DIR" reset --quiet --hard "origin/$BRANCH"
-fi
-NEW_COMMIT="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
 OLD_COMMIT="$(cat "$COMMIT_FILE" 2> /dev/null || echo none)"
-echo "Installed: ${OLD_COMMIT:0:7}   Newest: ${NEW_COMMIT:0:7}"
+OLD_VERSION="$(cat "$VERSION_FILE" 2> /dev/null || true)"
 
-if [ "$OLD_COMMIT" = "$NEW_COMMIT" ]; then
-    write_status success "Already up to date at ${NEW_COMMIT:0:7}. Nothing was changed."
-    echo "Already up to date"
+up_to_date() {
+    write_status success "$1 Nothing was changed."
+    echo "$1"
     exit 0
+}
+
+FROM=release
+if [ -f "$CHOICE_FILE" ] && [ "$(head -c 5 "$CHOICE_FILE" | tr -d '\0')" = main ]; then
+    FROM=main
+else
+    step "Looking for the newest released version"
+    rm -rf "$PACKAGE_DIR"
+    mkdir -p "$PACKAGE_DIR"
+    CODE=0
+    FOUND="$("$PYTHON" "$RELEASES" newest "$REPO_URL" "$PACKAGE_DIR")" || CODE=$?
+    if [ "$CODE" = 3 ] && [ -z "$OLD_VERSION" ]; then
+        # A home that never had a released version goes on as before
+        echo "There is no released version yet, so the newest commit is used"
+        FROM=main
+    elif [ "$CODE" != 0 ]; then
+        false
+    fi
+fi
+
+if [ "$FROM" = release ]; then
+    read -r NEW_VERSION NEW_COMMIT NEW_TIME <<< "$FOUND"
+    NEW_NAME="$NEW_VERSION"
+    NEW_DIR="$PACKAGE_DIR/new"
+    # Homes from before released versions know only their commit, whose time is in the clone
+    OLD_TIME="$(cat "$TIME_FILE" 2> /dev/null || git -C "$SOURCE_DIR" log -1 --format=%ct "$OLD_COMMIT" 2> /dev/null || echo 0)"
+    echo "Installed: ${OLD_VERSION:-${OLD_COMMIT:0:7}}   Newest released: $NEW_VERSION"
+    if [ "$OLD_COMMIT" = "$NEW_COMMIT" ]; then
+        printf '%s\n' "$NEW_VERSION" > "$VERSION_FILE"
+        up_to_date "Already up to date at $NEW_VERSION."
+    fi
+    # An older server may not understand the data of a newer one
+    if [ "$OLD_TIME" -gt "$NEW_TIME" ]; then
+        up_to_date "This server is already newer than $NEW_VERSION, the newest released version."
+    fi
+    step "Downloading version $NEW_VERSION"
+    "$PYTHON" "$RELEASES" load "$REPO_URL" "$PACKAGE_DIR"
+    mkdir "$NEW_DIR"
+    tar -C "$NEW_DIR" --strip-components=1 --no-same-owner --no-same-permissions -xzf "$PACKAGE_DIR/OnlyGuarder-Server.tar.gz"
+else
+    step "Fetching the newest commit from the repository"
+    if [ ! -d "$SOURCE_DIR/.git" ]; then
+        rm -rf "$SOURCE_DIR"
+        git clone --quiet --branch "$BRANCH" "$REPO_URL" "$SOURCE_DIR"
+    else
+        git -C "$SOURCE_DIR" remote set-url origin "$REPO_URL"
+        git -C "$SOURCE_DIR" fetch --quiet origin "$BRANCH"
+        git -C "$SOURCE_DIR" reset --quiet --hard "origin/$BRANCH"
+    fi
+    NEW_VERSION=""
+    NEW_COMMIT="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    NEW_TIME="$(git -C "$SOURCE_DIR" log -1 --format=%ct)"
+    NEW_NAME="${NEW_COMMIT:0:7}"
+    NEW_DIR="$SOURCE_DIR"
+    echo "Installed: ${OLD_COMMIT:0:7}   Newest: $NEW_NAME"
+    if [ "$OLD_COMMIT" = "$NEW_COMMIT" ]; then
+        up_to_date "Already up to date at $NEW_NAME."
+    fi
 fi
 
 step "Running the server tests on the new version"
-(cd "$SOURCE_DIR/server" && "$PYTHON" -m pytest -q -p no:cacheprovider)
+(cd "$NEW_DIR/server" && "$PYTHON" -m pytest -q -p no:cacheprovider)
 
 step "Copying the new version into $INSTALL_DIR"
 rm -rf "$PREVIOUS_DIR"
@@ -136,7 +192,7 @@ for folder in "${FOLDERS[@]}"; do
     fi
 done
 STAGE=replacing
-tar -C "$SOURCE_DIR" \
+tar -C "$NEW_DIR" \
     --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' --exclude='tests' --exclude='data' \
     --exclude='node_modules' --exclude='.wrangler' --exclude='introducer/test' \
     -cf - "${FOLDERS[@]}" | tar -C "$INSTALL_DIR" -xf -
@@ -153,6 +209,13 @@ fi
 STAGE=installed
 rm -rf "$PREVIOUS_DIR"
 printf '%s\n' "$NEW_COMMIT" > "$COMMIT_FILE"
+printf '%s\n' "$NEW_TIME" > "$TIME_FILE"
+if [ -n "$NEW_VERSION" ]; then
+    printf '%s\n' "$NEW_VERSION" > "$VERSION_FILE"
+else
+    rm -f "$VERSION_FILE"
+fi
+rm -rf "$PACKAGE_DIR"
 
 # Prepares the setup of the introducer from the viewer. The server works without it, so a failure stops nothing
 if [ -f "$INTRODUCER_SETUP" ]; then
@@ -163,5 +226,5 @@ if [ -f "$INTRODUCER_SETUP" ]; then
     fi
 fi
 
-write_status success "Updated to ${NEW_COMMIT:0:7}. The server is running the new version."
+write_status success "Updated to $NEW_NAME. The server is running the new version."
 echo "Update finished"

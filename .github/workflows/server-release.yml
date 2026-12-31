@@ -1,0 +1,47 @@
+name: Server release
+
+on:
+  push:
+    tags:
+      - "server-v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+      - name: Validate the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^server-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
+          echo "SERVER_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+      - name: Build the package
+        run: python server/release.py build "$SERVER_VERSION" "$RUNNER_TEMP/release"
+      # Homes run these tests before they install the version, so a package that fails them would reach nobody
+      - name: Test what is in the package
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install -r server/requirements.txt
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -C "$RUNNER_TEMP/unpacked" --strip-components=1 -xzf "$RUNNER_TEMP/release/OnlyGuarder-Server.tar.gz"
+          cd "$RUNNER_TEMP/unpacked/server" && python -m pytest -q -p no:cacheprovider
+      # Older Guards look only at the latest release, so it must stay a Guard
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/OnlyGuarder-Server.tar.gz" "$RUNNER_TEMP/release/release.json"
+          --title "OnlyGuarder Server $SERVER_VERSION" --generate-notes --latest=false
+      - name: Check that the latest release is still a Guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '[[ "$(gh release view --json tagName --jq .tagName)" =~ ^v[0-9] ]]'

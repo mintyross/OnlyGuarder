@@ -86,6 +86,27 @@ def test_update_logs_are_returned_on_request(tmp_path, admin):
     assert admin.get("/admin/update?logs=true").json()["log"].endswith("last line")
 
 
+def test_the_source_of_updates_is_chosen_and_told_to_the_admins(tmp_path, admin):
+    shown = admin.get("/admin/update").json()
+    assert (shown["source"], shown["installed_version"]) == ("releases", None)
+    for source in ("main", "main", "releases"):
+        assert admin.put("/admin/update/source", json={"source": source}).json() == {"source": source}
+        assert admin.get("/admin/update").json()["source"] == source
+        # The updater reads this file
+        assert (tmp_path / "update" / "source").read_text() == source
+    assert admin.put("/admin/update/source", json={"source": "main; reboot"}).status_code == 422
+    told = [each["message"] for each in admin.get("/notifications").json()["items"] if each["title"] == "Source of updates changed"]
+    assert len(told) == 2 and "not released yet" in told[1]
+    admin.post("/admin/update")
+    assert admin.put("/admin/update/source", json={"source": "main"}).status_code == 409
+
+
+def test_a_damaged_source_means_released_versions(tmp_path, admin):
+    (tmp_path / "update").mkdir()
+    (tmp_path / "update" / "source").write_bytes(b"\xff\xfe")
+    assert admin.get("/admin/update").json()["source"] == "releases"
+
+
 def test_installed_commit_is_shown(tmp_path, admin):
     update_dir = tmp_path / "update"
     update_dir.mkdir(parents=True, exist_ok=True)
@@ -250,7 +271,33 @@ def health(tmp_path):
     process.wait(timeout=5)
 
 
-def run_updater(repo, tmp_path, health_url, tries="2", pip="true"):
+class Releases:
+    """The part of GitHub that the updater asks."""
+
+    def __init__(self, folder):
+        self.folder, self.list = folder, []
+        (folder / "download").mkdir()
+        self.show()
+
+    def show(self):
+        (self.folder / "releases").write_text(json.dumps(self.list))
+
+    def add(self, repo, version, change=lambda folder: None):
+        folder = self.folder / "download" / f"server-v{version}"
+        script = repo["origin"] / "server" / "release.py"
+        shutil.copy(SCRIPT.with_name("release.py"), script)
+        subprocess.run([sys.executable, str(script), "build", version, str(folder)], check=True)
+        change(folder)
+        self.list.append({"tag_name": f"server-v{version}", "draft": False, "prerelease": False})
+        self.show()
+
+
+@pytest.fixture
+def releases(health, tmp_path):
+    return Releases(tmp_path / "health-root")
+
+
+def run_updater(repo, tmp_path, health_url, tries="2", pip="true", releases=False):
     stub, calls = stub_systemctl(tmp_path)
     env = {
         **os.environ,
@@ -262,6 +309,7 @@ def run_updater(repo, tmp_path, health_url, tries="2", pip="true"):
         "ONLYGUARDER_SYSTEMCTL": str(stub),
         "ONLYGUARDER_HEALTH_URL": health_url,
         "ONLYGUARDER_HEALTH_TRIES": tries,
+        **({"ONLYGUARDER_RELEASES": health_url.removesuffix("/health")} if releases else {}),
     }
     result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=300)
     status = json.loads((repo["update"] / "status.json").read_text())
@@ -393,3 +441,123 @@ def test_log_keeps_the_last_run_only(repo, health):
     log = (repo["update"] / "update.log").read_text()
     assert "old run line" not in log
     assert "Running the server tests" in log
+
+
+# Released versions, which are packages at GitHub
+
+def installed(repo):
+    def read(name):
+        file = repo["update"] / name
+        return file.read_text().strip() if file.exists() else None
+    return (repo["install"] / "server" / "app" / "main.py").read_text(), read("installed_version"), read("installed_commit")
+
+
+@pytest.fixture
+def released(repo, releases):
+    """The origin has the package tool and an address, like the real one."""
+    run_git(repo["origin"], "remote", "add", "origin", "https://name:secret@github.com/someone/OnlyGuarder.git")
+    (repo["origin"] / "LICENSE").write_text("free")
+    (repo["origin"] / "viewer" / "tests").mkdir()
+    (repo["origin"] / "viewer" / "tests" / "test_page.py").write_text("")
+    return releases
+
+
+def test_the_newest_released_version_is_installed_and_not_the_newest_commit(repo, released, health):
+    commits = {}
+    # 0.10.0 is newer than 0.9.0, although it is older in the alphabet
+    for version in ("0.9.0", "0.10.0"):
+        commits[version] = push_version(repo, version)
+        released.add(repo, version)
+    released.list += [
+        {"tag_name": "v7.0.0"}, {"tag_name": "app-v8.0.0"}, {"tag_name": "server-v9.0.0", "prerelease": True}, {"tag_name": "server-v9"},
+    ]
+    released.show()
+    push_version(repo, "NOT RELEASED")
+    result, status, restarts = run_updater(repo, repo["tmp"], health, releases=True)
+    assert result.returncode == 0, (repo["update"] / "update.log").read_text()
+    assert status["message"] == "Updated to 0.10.0. The server is running the new version."
+    assert installed(repo) == ("0.10.0", "0.10.0", commits["0.10.0"])
+    assert restarts == ["restart onlyguarder"]
+    assert not (repo["install"] / "server" / "tests").exists() and not (repo["update"] / "package").exists()
+    _, status, restarts = run_updater(repo, repo["tmp"], health, releases=True)
+    assert status["message"] == "Already up to date at 0.10.0. Nothing was changed." and len(restarts) == 1
+
+
+def test_the_newest_commit_is_used_only_when_it_was_chosen_or_nothing_was_released(repo, released, health):
+    first = push_version(repo, "ONE")
+    run_updater(repo, repo["tmp"], health, releases=True)
+    assert installed(repo) == ("ONE", None, first)
+    released.add(repo, "1.0.0")
+    # The same commit gets its number without a new installation
+    _, status, restarts = run_updater(repo, repo["tmp"], health, releases=True)
+    assert installed(repo) == ("ONE", "1.0.0", first) and len(restarts) == 1
+    time.sleep(1.1)
+    second = push_version(repo, "TWO")
+    (repo["data"] / "update").mkdir()
+    (repo["data"] / "update" / "source").write_text("main")
+    run_updater(repo, repo["tmp"], health, releases=True)
+    assert installed(repo) == ("TWO", None, second)
+    # Back at released versions, the server never becomes older than its data
+    (repo["data"] / "update" / "source").write_text("releases")
+    _, status, _ = run_updater(repo, repo["tmp"], health, releases=True)
+    assert "already newer than 1.0.0" in status["message"] and status["state"] == "success"
+    assert installed(repo) == ("TWO", None, second)
+
+
+def test_a_home_from_before_released_versions_does_not_become_older(repo, released, health):
+    push_version(repo, "RELEASED")
+    released.add(repo, "1.0.0")
+    time.sleep(1.1)
+    newer = push_version(repo, "NEWER")
+    run_updater(repo, repo["tmp"], health)
+    (repo["update"] / "installed_time").unlink()
+    _, status, _ = run_updater(repo, repo["tmp"], health, releases=True)
+    assert "already newer than 1.0.0" in status["message"] and installed(repo) == ("NEWER", None, newer)
+
+
+def damage(folder):
+    package = folder / "OnlyGuarder-Server.tar.gz"
+    package.write_bytes(package.read_bytes() + b"x")
+
+
+def lie(folder):
+    facts = json.loads((folder / "release.json").read_text())
+    (folder / "release.json").write_text(json.dumps({**facts, "commit": "$(touch /tmp/caught)"}))
+
+
+@pytest.mark.parametrize("change", [damage, lie, shutil.rmtree])
+def test_a_damaged_release_changes_nothing(repo, released, health, change):
+    push_version(repo, "NEW")
+    released.add(repo, "1.0.0", change)
+    result, status, restarts = run_updater(repo, repo["tmp"], health, releases=True)
+    assert result.returncode != 0 and "Nothing on the running server was changed" in status["message"]
+    assert installed(repo) == ("OLD", None, repo["first"]) and restarts == []
+
+
+def test_when_github_does_not_answer_the_newest_commit_is_not_taken_instead(repo, released, health):
+    push_version(repo, "NEW")
+    (released.folder / "releases").unlink()
+    result, status, _ = run_updater(repo, repo["tmp"], health, releases=True)
+    assert result.returncode != 0 and "Looking for the newest released version" in status["message"]
+    assert installed(repo) == ("OLD", None, repo["first"])
+
+
+def test_a_home_with_a_released_version_never_falls_back_to_commits(repo, released, health):
+    (repo["update"] / "installed_version").write_text("1.0.0\n")
+    push_version(repo, "NEW")
+    result, status, _ = run_updater(repo, repo["tmp"], health, releases=True)
+    assert result.returncode != 0 and installed(repo)[0] == "OLD"
+
+
+def test_a_package_holds_what_a_home_needs_and_no_login(repo, released, tmp_path):
+    import tarfile
+
+    push_version(repo, "NEW")
+    (repo["origin"] / "server" / "note.txt").write_text("not committed")
+    released.add(repo, "1.0.0")
+    with tarfile.open(released.folder / "download" / "server-v1.0.0" / "OnlyGuarder-Server.tar.gz") as package:
+        names = {name.removeprefix("OnlyGuarder-Server/") for name in package.getnames()}
+        about = json.load(package.extractfile("OnlyGuarder-Server/release.json"))
+    assert {"LICENSE", "release.json", "server/app/main.py", "server/tests/test_version.py", "viewer/index.html", "introducer/src/index.js"} <= names
+    assert not {name for name in names if name.startswith(("viewer/tests", "introducer/test")) or name == "server/note.txt"}
+    assert about["version"] == "1.0.0" and about["repository"] == "https://github.com/someone/OnlyGuarder.git"

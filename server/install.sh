@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs or updates the OnlyGuarder server on Debian as a systemd service.
-# Run it from a clone of the repository:  sudo ./server/install.sh [--port 8000]
+# Run it from the unpacked package of a release, or from a clone:  sudo ./server/install.sh [--port 8000]
 # Settings are changed later in the admin panel, not in files.
 set -euo pipefail
 
@@ -42,10 +42,10 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ ! -f "$REPO_ROOT/server/app/main.py" ] || [ ! -d "$REPO_ROOT/viewer" ] || [ ! -d "$REPO_ROOT/introducer" ]; then
-    echo "Run this script from a clone of the OnlyGuarder repository." >&2
+    echo "This folder is not complete. Unpack the package of the release again, and run the script from there." >&2
     exit 1
 fi
-echo "Debian detected, repository found at $REPO_ROOT"
+echo "Debian detected, OnlyGuarder found at $REPO_ROOT"
 
 INSTALL_DIR=/opt/onlyguarder
 DATA_DIR=/var/lib/onlyguarder
@@ -116,14 +116,24 @@ systemctl enable "$SERVICE"
 echo "The service starts at every boot"
 
 step 7 "Setting up the Update button in the admin panel"
-# The commit this copy was made from, so the admin panel can show the installed version
-if git -C "$REPO_ROOT" rev-parse --verify HEAD >/dev/null 2>&1; then
-    git -C "$REPO_ROOT" rev-parse HEAD > "$UPDATE_DIR/installed_commit"
+# What this copy was made from, so the viewer can show it and the updater never goes back to something older
+rm -f "$UPDATE_DIR/installed_version" "$UPDATE_DIR/installed_time"
+if [ -f "$REPO_ROOT/release.json" ]; then
+    about() { "$INSTALL_DIR/venv/bin/python" -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$REPO_ROOT/release.json" "$1"; }
+    about version > "$UPDATE_DIR/installed_version"
+    about commit > "$UPDATE_DIR/installed_commit"
+    about time > "$UPDATE_DIR/installed_time"
+    REPO_URL="$(about repository)"
+else
+    if git -C "$REPO_ROOT" rev-parse --verify HEAD >/dev/null 2>&1; then
+        git -C "$REPO_ROOT" rev-parse HEAD > "$UPDATE_DIR/installed_commit"
+        git -C "$REPO_ROOT" log -1 --format=%ct > "$UPDATE_DIR/installed_time"
+    fi
+    REPO_URL="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)"
 fi
-REPO_URL="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)"
 if [ -z "$REPO_URL" ]; then
-    echo "This copy is not a git clone with a remote, so the Update button stays off."
-    echo "Install from a clone of the repository to turn it on."
+    echo "It is not known where this copy came from, so the Update button stays off."
+    echo "Install from the package of a release to turn it on."
 else
     # The updater runs as root and is started only by one exact command, written here
     cat > "/etc/systemd/system/$UPDATE_SERVICE.service" <<EOF
@@ -151,7 +161,7 @@ EOF
     chmod 440 "$SUDO_RULE.tmp"
     mv "$SUDO_RULE.tmp" "$SUDO_RULE"
     systemctl daemon-reload
-    echo "The Update button is set up. It only starts the updater, which runs from the repository."
+    echo "The Update button is set up. It installs released versions from GitHub."
 fi
 
 if ! ONLYGUARDER_INSTALL_DIR="$INSTALL_DIR" ONLYGUARDER_DATA_DIR="$DATA_DIR" ONLYGUARDER_SERVICE="$SERVICE" \

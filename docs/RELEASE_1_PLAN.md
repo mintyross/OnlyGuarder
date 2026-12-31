@@ -179,7 +179,7 @@ Found while trying the Viewer app: on a phone on its side, the sign at the top o
 
 ## 7. Step 5: version 1.0
 
-**The server gets versions.** Today only the apps have numbers. A home then updates to the newest *release* and no longer to the newest commit. Your own home can stay on the newest commit with a switch, so that you try everything first.
+**The server has versions.** Built on 2026-12-31. A home updates to the newest *release*, from a package at GitHub, and no longer to the newest commit. Until the first release of the server exists, the newest commit is still used. A switch under *Server*, *Install*, keeps a home on the newest changes, so that you try everything first.
 
 | Decision | Proposal |
 | --- | --- |

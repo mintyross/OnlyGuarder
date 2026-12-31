@@ -434,7 +434,9 @@ Everything you watch uses your mobile data, about 20 MB for each minute of video
 
 ## 🔁 Updating later
 
-The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It fetches the newest version from GitHub, runs the tests, installs the new version and restarts the service. If the new version does not start, the old one is restored automatically. A folder of its own, `/var/lib/onlyguarder-update`, holds the downloaded version and the log. If the introducer must change too, the same page goes on with it and asks you for one approval at Cloudflare (part 1.8). The page shows the installed version, the result of the last update and, under **Log**, the update log.
+The easiest way is the **Update server** button in the viewer, under **Settings**, then **Server**. It loads the newest **released** version from GitHub, checks it, runs its tests, installs it and restarts the service. If the new version does not start, the old one is restored automatically. A folder of its own, `/var/lib/onlyguarder-update`, holds the log and what was loaded. If the introducer must change too, the same page goes on with it and asks you for one approval at Cloudflare (part 1.8). The page shows the installed version, the result of the last update and, under **Log**, the update log.
+
+Under **Install**, on the same page, you can choose *Newest changes* instead of *Released versions*. They are not tried out yet, so choose them only if you want to help with testing. Back at *Released versions*, the server waits until a release is newer than what it runs.
 
 The button works after the install script has been run once with this version. It is a one-time step, because the script sets up the permission the button needs:
 

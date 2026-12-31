@@ -129,6 +129,7 @@ ADMIN_CHANGES = [
     ("POST", "/admin/users", {"username": "x", "password": VIEWER}),
     ("PUT", "/admin/users/1", {"password": "another-password"}),
     ("POST", "/admin/update", None),
+    ("PUT", "/admin/update/source", {"source": "main"}),
 ]
 
 

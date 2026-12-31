@@ -48,7 +48,10 @@ STATES = {
     },
     "/admin/telegram": {"is_on": True, "bot": "my_home_bot", "chat": "Anna", "setup": None},
     "/admin/guide": steps(),
-    "/admin/update": {"state": "idle", "message": "No update has run yet.", "installed_commit": "0123456789abcdef", "updated_at": NOW - 90_000},
+    "/admin/update": {
+        "state": "idle", "message": "No update has run yet.", "installed_commit": "0123456789abcdef", "installed_version": "1.0.0", "source": "releases",
+        "updated_at": NOW - 90_000,
+    },
     "/admin/system": {
         "cpu_percent": 23, "cpu_cores": 4, "load_average": 0.6, "memory_total_bytes": 8e9, "memory_used_bytes": 7.6e9,
         "disk_total_bytes": 2.4e11, "disk_free_bytes": 9e10, "footage_bytes": 3e10, "temperature_c": 54, "uptime_s": 900_000, "app_uptime_s": 80_000,
