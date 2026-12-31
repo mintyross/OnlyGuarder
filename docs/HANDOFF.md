@@ -15,10 +15,11 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
-## 2026-12-31, the trial version 0.9.0 (this commit, after f2bd992)
+## 2026-12-31, the trial version 0.9.0 (this commit, after b20941c)
 
 Before: the four old releases and their tags are deleted. v0.1.12 and app-v0.7.0 remain.
 Done: the owner asked to publish 0.9.0. `CHANGELOG.md` holds its notes, and `docs/SETUP.md` installs the server from its package, without the detour through `git clone`. The tags `server-v0.9.0`, `v0.9.0` and `app-v0.9.0` follow on this commit, once CI has passed.
+Found: CI for b20941c passed in seven of eight jobs. In `separation (ubuntu)` the installer did not end within 400 seconds, before the proof began. The 13 runs before took at most 197 seconds for everything, so a stuck download is likely, but the output was thrown away. `prove.py` now shows where a program stood when its time runs out.
 Not verified before the push: CI and the three release workflows. `server-release.yml` has never run.
 Pending, owner: install 0.9.0 on the server, the Guards and the Viewer app, and try them. The question about a full disk without a limit is still open.
 Next step: repair what the trial finds, then 1.0.0 as in section 7 of `docs/RELEASE_1_PLAN.md`.

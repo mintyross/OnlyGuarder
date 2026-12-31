@@ -72,7 +72,13 @@ def run(*words, **options):
 
 
 def must(*words, **options):
-    done = run(*words, **options)
+    try:
+        done = run(*words, **options)
+    except subprocess.TimeoutExpired as late:
+        # The last lines tell where it stood, for example at a download. They are bytes here, also with text=True
+        said = b"".join(part if isinstance(part, bytes) else part.encode() for part in (late.stdout, late.stderr) if part)
+        check(f"{' '.join(str(word) for word in words)[:80]} ends within {late.timeout:.0f} seconds", False, said.decode(errors="replace"))
+        finish()
     if done.returncode != 0:
         check(f"could run {' '.join(str(word) for word in words)[:80]}", False, done.stdout + done.stderr)
         finish()
