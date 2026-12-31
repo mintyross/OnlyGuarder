@@ -1,3 +1,13 @@
+## 2026-12-31, the selected time fits on the smallest phones (this commit, after 460a063)
+
+Before: CI failed for 460a063 in the job `viewer`, in `test_the_page_of_a_camera_fits_every_size[large]`. The other six jobs passed. With large text and the wider letters of Linux, the times of a selected range left their box at 320 and 360 pixels.
+Done: the length of the range goes below its times when there is no room beside them, and the hint before it is shorter. The layout test now also measures the hint and a range of a few minutes, which has the longest text.
+Verified on the Windows computer: 131 viewer tests pass, and the known fault fails as marked. The layout tests also pass with Verdana and Arial. With Verdana and the old line, the test fails at the same two sizes as in CI.
+Not verified before the push: CI.
+Pending, owner, and next step: as in the entry below.
+
+---
+
 ## 2026-12-31, the page of a camera in the new look (this commit, after 2095c2c)
 
 Before: CI passed for 2095c2c in all seven jobs. The owner asked for the page of a camera next.

@@ -120,19 +120,23 @@ def test_the_page_of_a_camera_fits_every_size(admin, content):
     if content == "large":
         page.add_style_tag(content="html { font-size: 125%; }")
     found = {}
-    for name in ("Footage", "Camera", "Motion", "Grid", "List", "Select range"):
+    for name in ("Footage", "Camera", "Motion", "Grid", "List", "1 h", "Select range"):
         page.get_by_role("button", name=name, exact=True).click()
         if name == "Select range":
-            box = page.locator(".timeline-track").bounding_box()
+            # Before and after a part is chosen
+            found["hint"] = faults_on_every_size(page, content != "short")
+            page.set_viewport_size(LAPTOP)
+            box = page.locator(".timeline-wrap").bounding_box()
             page.mouse.move(box["x"] + 20, box["y"] + 10)
             page.mouse.down()
             page.mouse.move(box["x"] + 200, box["y"] + 10, steps=2)
             page.mouse.up()
+            expect(page.locator(".tl-note span")).to_have_count(2)
         faults = faults_on_every_size(page, content != "short")
         page.set_viewport_size(LAPTOP)
         if faults:
             found[name] = faults
-    assert found == {}
+    assert {name: faults for name, faults in found.items() if faults} == {}
 
 
 def test_the_page_of_a_camera_fills_the_screen_without_scrolling(admin):

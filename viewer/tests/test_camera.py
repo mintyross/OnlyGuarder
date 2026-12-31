@@ -273,7 +273,7 @@ def test_a_range_is_downloaded_as_one_video(admin):
     before = moment(page)
     drag(page, 0.1, 0.6)
     page.mouse.up()
-    expect(page.locator(".tl-note")).to_have_text(re.compile(r"^\d\d:\d\d:\d\d – \d\d:\d\d:\d\d · 1 min \d+ s$"))
+    expect(page.locator(".tl-note")).to_have_text(re.compile(r"^\d\d:\d\d:\d\d – \d\d:\d\d:\d\d 1 min \d+ s$"))
     # The video stays where it was
     assert moment(page) == before
     with page.expect_download() as started:

@@ -287,7 +287,7 @@ window.addEventListener("storage", showTheme);
   .tl-bar { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
   .tl-bar .choice { width: 280px; }
   .tl-bar .gap { flex: 1; }
-  .tl-note { font-weight: 600; white-space: nowrap; }
+  .tl-note { display: flex; flex-wrap: wrap; gap: 0 10px; font-weight: 600; white-space: nowrap; }
   .tl-note:not(.alert) { color: var(--muted); }
   .tl-note.alert { color: var(--alert); white-space: normal; }
   .day-choice { display: grid; grid-template-columns: var(--control) minmax(0, 1fr) var(--control); width: 270px; height: var(--control); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
@@ -726,7 +726,8 @@ window.addEventListener("storage", showTheme);
     .tl-bar .day-choice { flex: 1 1 60%; width: auto; }
     .tl-bar .choice { flex: 1 0 auto; grid-auto-columns: auto; width: auto; }
     .tl-bar .gap { display: none; }
-    .tl-note { flex: 1 1 100%; }
+    .tl-note { flex: 1 1 100%; white-space: normal; }
+    .tl-note span { white-space: nowrap; }
     .tl-bar .tall { flex: 1; }
     .timeline-wrap { margin: 12px 14px 10px; }
   }
@@ -2547,8 +2548,12 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
     note.classList.toggle("alert", Boolean(range?.isFailed));
     if (range === null) note.textContent = !dayState && day.segments.length === 0 ? "No footage" : "";
     else if (rangeText) note.textContent = rangeText;
-    else if (range.from === null) note.textContent = "Drag over the part you want";
-    else note.textContent = `${clockText(range.from)} – ${clockText(range.to)} · ${durationText(range.to - range.from)}`;
+    else if (range.from === null) note.textContent = "Drag over a part";
+    else {
+      // The length goes below the times when a small phone has no room beside them
+      note.replaceChildren(el("span", "", `${clockText(range.from)} – ${clockText(range.to)}`), " ",
+        el("span", "", durationText(range.to - range.from)));
+    }
   };
   const showRange = () => {
     const isOn = range !== null;
