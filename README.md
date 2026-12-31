@@ -53,7 +53,7 @@ Three problems were the most interesting to solve:
 
 You need a computer with [Debian](https://www.debian.org/) that stays on, one old phone with Android 7 or newer for each camera, and chargers. An old laptop is enough. To watch on your own phone, it needs Android 8 or newer.
 
-1. **Install the server** on the computer, with three commands.
+1. **Install the server** on the computer, with four commands.
 2. **Open its address** in a browser and make your account.
 3. **Install the Guard** on an old phone and type the six digits that the viewer shows.
 4. **Install the Viewer app** on your own phone and scan a code.
