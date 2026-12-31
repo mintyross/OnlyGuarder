@@ -206,3 +206,11 @@ def test_phone_sends_at_the_full_rate_only_while_the_live_view_is_open(client):
     client.get("/guards/guard-1/snapshot?live=1")
     assert post_snapshot(client, jpeg()).json()["preview_fps"] == 15
     assert client.put("/admin/guards/guard-1/control", json={**control, "preview_fps": 16}).status_code == 422
+
+
+def test_layout_tells_battery_and_upload_queue(client):
+    answer = client.post("/guards/guard-1/heartbeat", json={"battery": 41, "queue_size": 7}, headers={"X-Guard-Token": TOKEN})
+    assert answer.status_code == 200
+    told = {c["guard_id"]: (c["battery"], c["queue_size"]) for c in client.get("/layout").json()["cameras"]}
+    # A phone that never reported has neither
+    assert told == {"guard-1": (41, 7), "guard-2": (None, None)}

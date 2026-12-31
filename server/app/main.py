@@ -3585,7 +3585,8 @@ def create_app(
                 "(SELECT MAX(m.started_at) FROM movements m WHERE m.guard_id = d.guard_id) AS last_motion, "
                 "(SELECT MAX(e.started_at) FROM events e WHERE e.guard_id = d.guard_id) AS last_event, "
                 "(SELECT MAX(e.ended_at) FROM events e WHERE e.guard_id = d.guard_id) AS last_event_end, "
-                "(SELECT MAX(s.ended_at) FROM segments s WHERE s.guard_id = d.guard_id) AS last_footage_end "
+                "(SELECT MAX(s.ended_at) FROM segments s WHERE s.guard_id = d.guard_id) AS last_footage_end, "
+                "h.battery, h.queue_size "
                 "FROM devices d LEFT JOIN heartbeats h ON h.guard_id = d.guard_id ORDER BY d.guard_id"
             ).fetchall()
             recorded = [] if rooms_filter is not None else [
@@ -3630,6 +3631,8 @@ def create_app(
                 "last_event_at": c[12],
                 # Changes when the footage of the latest event arrives, so an open page can show it at once
                 "last_event_ready": c[13] is not None and c[14] is not None and c[14] >= c[13],
+                "battery": c[15],
+                "queue_size": c[16],
             }
             for c in visible_cameras
         ]
@@ -3653,6 +3656,8 @@ def create_app(
                     "last_motion_at": None,
                     "last_event_at": last_event_at,
                     "last_event_ready": True,
+                    "battery": None,
+                    "queue_size": None,
                 }
             )
         with connect() as db:

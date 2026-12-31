@@ -343,7 +343,7 @@ def test_the_state_of_the_camera_is_told(admin):
     page = open_live(admin)
     tab(page, "Camera")
     assert facts(page) == {
-        "Connection": "Online", "Last seen": "Now", "Recording": "On", "Room": "Kitchen", "Phone": "Still", "Last moved": "Never",
+        "Connection": "Online", "Last seen": "Now", "Battery": "80%", "Upload queue": "Empty", "Recording": "On", "Room": "Kitchen", "Phone": "Still", "Last moved": "Never",
     }
     page.get_by_role("link", name="Name and room").click()
     expect(page.get_by_role("region", name="Cameras")).to_be_visible()
@@ -354,20 +354,24 @@ def test_the_state_of_the_camera_is_told(admin):
     ({"battery": 0, "queue_size": 0}, ("0%", "Empty")),
     ({"battery": None, "queue_size": None}, ("Unknown", "Unknown")),
 ])
-def test_battery_and_queue_appear_once_the_server_sends_them(admin, sent, shown):
-    def add(route):
+def test_battery_and_queue_follow_the_phone(admin, sent, shown):
+    def change(route):
         reply = route.fetch()
         layout = reply.json()
         for camera in layout["cameras"]:
-            camera.update(sent)
+            del camera["battery"], camera["queue_size"]
+            camera.update(now)
         route.fulfill(response=reply, json=layout)
 
+    # A server of an earlier version says nothing about them
+    now = {}
+    admin.page.route("**/layout", change)
     page = open_live(admin)
     tab(page, "Camera")
     battery = page.locator(".facts div", has_text="Battery")
     expect(battery).to_be_hidden()
     # The next answer brings them, without a new page
-    page.route("**/layout", add)
+    now.update(sent)
     expect(battery).to_be_visible()
     seen = facts(page)
     assert (seen["Battery"], seen["Upload queue"]) == shown

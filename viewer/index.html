@@ -2059,7 +2059,7 @@ function createCameraFacts(guard) {
     node,
     show() {
       const cam = camera(guard);
-      // GET /layout does not send battery and queue_size yet. Both rows appear as soon as it does
+      // A server of an earlier version does not send them
       const hasPhoneData = cam.battery !== undefined && cam.queue_size !== undefined;
       for (const id of ["battery", "queue"]) if (values[id]) values[id].parentElement.hidden = !hasPhoneData;
       const texts = {
