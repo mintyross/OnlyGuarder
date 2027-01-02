@@ -1,13 +1,17 @@
 package dev.onlyguarder.viewer
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.widget.EditText
 import android.widget.TextView
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +31,11 @@ import java.time.Duration
 @Config(sdk = [34], qualifiers = "notnight")
 class MainActivityTest {
     private val app: Context get() = RuntimeEnvironment.getApplication()
+
+    @After
+    fun forgetTheUpdate() {
+        Updates.step = null
+    }
 
     private fun start(): MainActivity = Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
 
@@ -179,5 +188,45 @@ class MainActivityTest {
         question.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick()
         idle()
         assertEquals("a key", HomeStore(app).key)
+    }
+
+    private fun androidAnswers(status: Int, reason: String = "", question: Intent? = null) {
+        val answer = Intent().putExtra(Updates.ASKED, true).putExtra(PackageInstaller.EXTRA_STATUS, status)
+            .putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, reason)
+        InstallResult().onReceive(app, if (question == null) answer else answer.putExtra(Intent.EXTRA_INTENT, question))
+        idle()
+    }
+
+    /** The questions of Android and Google can cover the app, or the person leaves it. It must never wait without a button. */
+    @Test
+    fun theAnswerToAnUpdateIsNotLostWhileTheAppIsCovered() {
+        val window = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = window.get()
+        idle()
+        androidAnswers(PackageInstaller.STATUS_PENDING_USER_ACTION, question = Intent("the question"))
+        assertEquals("the question", shadowOf(activity).nextStartedActivity.action)
+        window.pause().resume()
+        idle()
+        assertTrue("Android has not finished the update yet. It closes the app when it is done." in activity.words())
+        assertTrue("Try again" in activity.words())
+
+        window.pause().stop()
+        androidAnswers(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: not allowed")
+        window.restart().start().resume()
+        idle()
+        assertTrue("Google Play Protect stopped the update. This can happen once with a new version. Try again." in activity.words())
+        assertTrue("Try again" in activity.words())
+    }
+
+    @Test
+    fun aQuestionThatComesTooLateOpensWhenTheAppIsSeenAgain() {
+        val window = Robolectric.buildActivity(MainActivity::class.java).setup()
+        window.pause().stop()
+        androidAnswers(PackageInstaller.STATUS_PENDING_USER_ACTION, question = Intent("the question"))
+        assertNull(shadowOf(window.get()).nextStartedActivity)
+        window.restart().start().resume()
+        idle()
+        assertEquals("the question", shadowOf(window.get()).nextStartedActivity.action)
+        assertNull(shadowOf(window.get()).nextStartedActivity)
     }
 }

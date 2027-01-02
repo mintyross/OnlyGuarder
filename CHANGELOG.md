@@ -2,6 +2,16 @@
 
 What is new for people who use OnlyGuarder. The server, the Guard and the Viewer app each have their own numbers. The text of a version is also shown with its [release](https://github.com/mintyross/OnlyGuarder/releases).
 
+## Viewer app 1.1.1, not released yet
+
+### Repaired
+
+- **An update that does not work at once** no longer leaves the app waiting. Google Play Protect can stop a new version the first time. The app now says so and offers **Try again**, also when you left it in between.
+
+### What you need to do
+
+Install the update. It is still installed by the old version, so the fault can happen one last time. If the app stays at **Preparing the update**, close it, open it again and install once more.
+
 ## Server 1.1.0, 2027-01-02
 
 ### New

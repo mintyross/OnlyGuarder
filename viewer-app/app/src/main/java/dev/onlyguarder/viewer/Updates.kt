@@ -33,14 +33,40 @@ object Updates {
     // Google Play Protect sometimes refuses a new file at first and accepts it later
     private const val QUIET_TRIES = 3
     private const val NO_SESSION = -1
+    private const val ALL_ENDED = -2
     const val ASKED = "asked"
 
     @Volatile
     var appIsOpen = false
 
-    /** Told on any thread when an installation did not work */
+    /**
+     * How far an update is that somebody tapped. The questions of Android and of Google Play Protect can cover the whole app,
+     * and the person can leave during them. So the answer waits here until the app is seen again.
+     */
+    sealed class Step {
+        /** Android wants to ask, and the app has to open its question */
+        class Asks(val question: Intent) : Step()
+
+        /** The question was opened, and no answer has come */
+        object WithAndroid : Step()
+
+        class Failed(val words: String) : Step()
+    }
+
     @Volatile
-    var onProblem: ((String) -> Unit)? = null
+    var step: Step? = null
+
+    /** Told on any thread when [step] is a new one */
+    @Volatile
+    var onStep: (() -> Unit)? = null
+
+    fun moveTo(next: Step) {
+        step = next
+        onStep?.invoke()
+    }
+
+    /** The question of Android, for whoever opens it now, and only once */
+    fun takeQuestion(): Intent? = (step as? Step.Asks)?.question?.also { step = Step.WithAndroid }
 
     /** The installation that runs now. A new one ends an older one, whose late answer means nothing any more */
     @Volatile
@@ -101,8 +127,9 @@ object Updates {
     private fun canInstallQuietly(context: Context): Boolean = Build.VERSION.SDK_INT >= 31 &&
         context.packageManager.canRequestPackageInstalls() && failures(context) < QUIET_TRIES
 
-    /** Says whether the person should be offered the update, because it will not or did not work by itself. */
-    fun needsTap(context: Context): Boolean = !canInstallQuietly(context) || failures(context) > 0
+    /** Says whether the person should be offered the update, because it will not or did not work by itself, or was tapped before. */
+    fun needsTap(context: Context): Boolean = !canInstallQuietly(context) || failures(context) > 0 ||
+        values(context).getString("tapped_version", null) == readyVersion(context)
 
     /** How often the loaded version was refused */
     private fun failures(context: Context): Int =
@@ -123,7 +150,11 @@ object Updates {
     @Synchronized
     fun install(context: Context, asked: Boolean) {
         val version = readyVersion(context) ?: throw IOException("the new version must be loaded again")
+        step = null
+        if (asked) values(context).edit().putString("tapped_version", version).apply()
         val installer = context.packageManager.packageInstaller
+        // Android reports the end of each of them too, and that must not count as the answer to the new one
+        session = ALL_ENDED
         installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
         val wishes = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         wishes.setAppPackageName(context.packageName)
@@ -204,13 +235,14 @@ class UpdateJob : JobService() {
 class InstallResult : BroadcastReceiver() {
     override fun onReceive(context: Context, result: Intent) {
         if (Updates.isOutdated(result)) return
+        val asked = result.getBooleanExtra(Updates.ASKED, false)
         when (val status = result.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_SUCCESS -> Log.i("ViewerUpdate", "installed")
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val question = result.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                // A closed app may not open Android's question, so the app offers the update when it is opened
-                if (Updates.appIsOpen && question != null) context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                // A closed app may not open Android's question. After a tap, it opens as soon as the app is seen again
+                if (asked && question != null) Updates.moveTo(Updates.Step.Asks(question))
                 else {
                     Log.i("ViewerUpdate", "Android asks for a tap")
                     Updates.failed(context)
@@ -221,9 +253,16 @@ class InstallResult : BroadcastReceiver() {
                 Log.w("ViewerUpdate", "not installed: $status $reason")
                 val isCancelled = status == PackageInstaller.STATUS_FAILURE_ABORTED
                 // Cancel in Android's question says nothing about whether the update would work
-                if (!isCancelled || !result.getBooleanExtra(Updates.ASKED, false)) Updates.failed(context)
-                Updates.onProblem?.invoke("The update was not installed." + if (isCancelled) "" else " ${reason.orEmpty()}")
+                if (!isCancelled || !asked) Updates.failed(context)
+                if (asked) Updates.moveTo(Updates.Step.Failed(wordsFor(isCancelled, reason.orEmpty())))
             }
         }
+    }
+
+    private fun wordsFor(isCancelled: Boolean, reason: String): String = when {
+        // It refuses a file that it has never seen, and accepts the same file soon after
+        "VERIFICATION_FAILURE" in reason -> "Google Play Protect stopped the update. This can happen once with a new version. Try again."
+        isCancelled -> "The update was not installed."
+        else -> "The update was not installed. $reason"
     }
 }

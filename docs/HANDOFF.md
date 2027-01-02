@@ -15,7 +15,20 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
-## 2027-01-02, one question for the finger (this commit, after bb39393)
+## 2027-01-02, the update of the Viewer app does not hang (this commit, after 78e18dd)
+
+Before: CI passed for 78e18dd in all nine jobs, and version 1.1.0 of all three parts is published from it. **The owner tried it at home.** All works, except that the update of the Viewer app needed a restart of the app and a second try.
+Found, on an emulator with the real 1.0.0 and 1.1.0: Google Play Protect refuses a file that it has never seen, and accepts the same file seconds later. When its page covered the app, or the person left the app, the answer of Android was lost. The app then stayed at *Preparing the update* without a button.
+Repaired: `Updates.step` keeps the answer until the app is seen again. The app names Play Protect and offers *Try again*. An update that was tapped once is offered again at the next start.
+Verified: 137 tests of the app, two of them new. On the emulator, the case that hung works with one tap on *Try again*.
+Not verified before the push: CI, a real phone, and the new check in `run.mjs`, which was only read by Node.js.
+Decided: the owner wants no release yet. The notes of 1.1.1 in `CHANGELOG.md` are marked *not released yet*.
+Know: the step to 1.1.1 is still installed by the old version, so it can hang one last time.
+Next step: when the owner asks for it, set the date in the notes, and then the tag `app-v1.1.1`. The server and the Guard have not changed.
+
+---
+
+## 2027-01-02, one question for the finger (78e18dd)
 
 Before: CI passed for bb39393 in eight of nine jobs. In `viewer`, `test_it_is_turned_on_used_and_turned_off` failed, because its page was still loading when the test ended the login. So nothing was tagged.
 Found while reading it: two real faults in the page. When a login ended on an open page, every refused request asked for the finger again. And a request that was refused during a logout asked for it too, although somebody had just logged out.

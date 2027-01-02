@@ -267,6 +267,9 @@ const parts = {
       report("a tap leads straight to Android's question", await shows("Cancel"), `${Date.now() - tapped} ms`);
       await press("Cancel");
       report("the app says that nothing was installed", await shows("The update was not installed.") && version() === "0.0.1");
+      await press("Try again"); await shows("Cancel");
+      adb("shell", "input", "keyevent", "3"); await wait(2000); start();
+      report("whoever leaves Android's question can try again", await shows("Android has not finished the update yet.") && await shows("Try again"));
       shell("input keyevent 4"); adb("logcat", "-c"); // The next check reads only its own answer
     }
     adb("shell", "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME"); await wait(2500);

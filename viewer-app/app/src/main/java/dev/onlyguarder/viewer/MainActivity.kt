@@ -118,15 +118,20 @@ class MainActivity : Activity(), PageHost, OwnPageActions {
         pairedHome.start()
         checkAlerts()
         Updates.appIsOpen = true
-        Updates.onProblem = { text -> runOnUiThread { say(text, stays = true, action = "Try again") { install() } } }
+        Updates.onStep = { runOnUiThread { showUpdate() } }
         val installNow = installAfterPermission && packageManager.canRequestPackageInstalls()
         installAfterPermission = false
         if (installNow) install() else checkForUpdate(asked = false)
     }
 
+    override fun onResume() {
+        super.onResume()
+        showUpdate()
+    }
+
     override fun onStop() {
         Updates.appIsOpen = false
-        Updates.onProblem = null
+        Updates.onStep = null
         page.onPause()
         pairedHome.stop()
         leftAt = SystemClock.elapsedRealtime()
@@ -421,11 +426,26 @@ class MainActivity : Activity(), PageHost, OwnPageActions {
                 val version = result.getOrNull()
                 when {
                     isDestroyed -> Unit
+                    // The update that somebody tapped has its own words
+                    !asked && Updates.step != null -> Unit
                     version != null && (asked || needsTap) -> say("Version $version is ready.", stays = true, action = "Install") { install() }
                     asked && result.isFailure -> say("The check did not work: ${result.exceptionOrNull()?.message}")
                     asked -> say("This is the newest version.")
                 }
             }
+        }
+    }
+
+    /** Goes on with an update that was tapped, also after the app was covered or left. */
+    private fun showUpdate() {
+        if (isDestroyed) return
+        val question = Updates.takeQuestion()
+        val step = Updates.step
+        when {
+            question != null -> startActivity(question)
+            step is Updates.Step.Failed -> say(step.words, stays = true, action = "Try again") { install() }
+            step is Updates.Step.WithAndroid ->
+                say("Android has not finished the update yet. It closes the app when it is done.", stays = true, action = "Try again") { install() }
         }
     }
 
