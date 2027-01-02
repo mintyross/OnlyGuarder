@@ -61,6 +61,8 @@ class Visit:
     def __init__(self, browser, home, size=LAPTOP, app=False, **options):
         self.home = home
         self.expected = set()
+        # Set when a test ends the login of an open page. What the page has just asked for is then refused
+        self.login_ended = False
         self.faults = []
         # Without movement the tests need not wait. One test looks at the movement itself
         options = {"reduced_motion": "reduce", **options}
@@ -77,6 +79,8 @@ class Visit:
 
     def check_answer(self, response):
         path = response.url.removeprefix(self.home.url).partition("?")[0]
+        if response.status == 401 and response.request.method == "GET" and self.login_ended:
+            return
         if response.status >= 400 and (response.status, path) not in self.expected:
             self.faults.append(f"{response.request.method} {path} answered {response.status}")
 

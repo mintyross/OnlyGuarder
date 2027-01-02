@@ -15,7 +15,19 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
-## 2027-01-02, fingerprint login and repairs, for 1.1.0 (this commit, after ff0cefb)
+## 2027-01-02, one question for the finger (this commit, after bb39393)
+
+Before: CI passed for bb39393 in eight of nine jobs. In `viewer`, `test_it_is_turned_on_used_and_turned_off` failed, because its page was still loading when the test ended the login. So nothing was tagged.
+Found while reading it: two real faults in the page. When a login ended on an open page, every refused request asked for the finger again. And a request that was refused during a logout asked for it too, although somebody had just logged out.
+Repaired: `sessionEnded` in `viewer/index.html` opens the login once, and never during a logout. Each has a test that fails without the repair.
+Verified: 16 runs of the fingerprint tests under heavy load, and the whole page suite with 291 passing. The apps and the server have not changed since bb39393.
+Not verified before the push: CI and the releases.
+Pending, owner: as in the entry below.
+Next step: the tags `server-v1.1.0`, `v1.1.0` and `app-v1.1.0`, once CI has passed.
+
+---
+
+## 2027-01-02, fingerprint login and repairs, for 1.1.0 (bb39393)
 
 Before: CI passed for ff0cefb, and version 1.0.0 of all three parts is published. The owner named six faults and wishes, and then asked for a login with a fingerprint in both apps and to ship everything.
 Done, fingerprint: the Viewer app logs in with a key in Android's key store that works only with the finger. `server/app/fingerprint.py` describes it. It replaces the password and the code for the login only, at home and from outside. The Guard opens its lock with a key of its own. In both, the password stays, and a finger that is added to the phone ends it.

@@ -1245,7 +1245,7 @@ async function refreshNotifications(markSeen = false) {
       if (!$("notif-panel").hidden) renderNotifPanel();
     }
   } catch (error) {
-    if (error.status === 401) showLogin("Your session ended. Log in again.", true);
+    if (error.status === 401) sessionEnded();
   }
 }
 
@@ -7025,8 +7025,12 @@ function renderPage(rebuild = false) {
   else renderCameras(current.query);
 }
 
+let isLoggingOut = false;
+
 async function logOut() {
+  isLoggingOut = true;
   try { await api("POST", "/logout"); } catch (error) { /* the cookie is cleared either way */ }
+  isLoggingOut = false;
   showLogin("You have logged out.");
 }
 
@@ -7279,6 +7283,12 @@ function showLogin(message, asks = false) {
   else if (!hasFinger) setTimeout(() => pass.input.focus(), 0);
 }
 
+// Several requests notice it at the same time. Only the first one may open the login and ask for the finger, and a late
+// answer must not clear a login that somebody types in already. Whoever logs out is not asked for the finger either
+function sessionEnded() {
+  if (me && !isLoggingOut) showLogin("Your session ended. Log in again.", true);
+}
+
 function showCodeStep(loginToken, usesRecovery = false) {
   const code = usesRecovery
     ? doorField("text", "login-code", "Recovery code", "off", { maxLength: 64, placeholder: "XXXX-XXXX-XXXX-XXXX" })
@@ -7405,8 +7415,7 @@ async function loadLayout(force = false) {
     if (force || first || changed || motionChanged) renderPage(!first);
   } catch (error) {
     if (error.status === 401) {
-      // A late answer must not clear a login that somebody types in already
-      if (me) showLogin("Your session ended. Log in again.", true);
+      sessionEnded();
     } else {
       setStatus(error.message, true);
     }
@@ -7423,7 +7432,7 @@ async function extendSession() {
     updateSessionText();
     say("Session extended.");
   } catch (error) {
-    if (error.status === 401) showLogin("Your session ended. Log in again.", true);
+    if (error.status === 401) sessionEnded();
     else say(error.message, true);
   }
 }

@@ -54,7 +54,12 @@ class Finger:
         expect(switch).to_have_attribute("aria-checked", "true")
         return switch
 
+    def end_login(self):
+        self.visit.login_ended = True
+        self.visit.context.request.post("/logout")
+
     def log_out(self):
+        self.visit.login_ended = True
         self.page.evaluate("logOut()")
         expect(self.page.get_by_text("You have logged out.")).to_be_visible()
 
@@ -71,9 +76,10 @@ def test_it_is_turned_on_used_and_turned_off(visit, home):
     assert finger.asked == ["add"]
     finger.page.get_by_role("button", name="Use your fingerprint").click()
     signed_in(finger.page)
-    # A login that has ended asks at once
-    finger.visit.context.request.post("/logout")
-    finger.page.reload()
+    # A login that has ended asks at once when the app starts again
+    finger.page.goto("about:blank")
+    finger.end_login()
+    finger.visit.open()
     signed_in(finger.page)
     assert finger.asked == ["add", "login", "login"]
     # A new admin is asked to set up the second factor after each login
@@ -85,6 +91,33 @@ def test_it_is_turned_on_used_and_turned_off(visit, home):
     assert finger.state() == "none"
     finger.log_out()
     expect(finger.page.get_by_text("Use your fingerprint")).to_have_count(0)
+
+
+def test_an_open_page_asks_only_once_when_its_login_ends(visit, home):
+    finger = Finger(visit, home)
+    finger.turn_on()
+    finger.page.goto("/#/dashboard")
+    expect(finger.page.get_by_text("Kitchen").first).to_be_visible()
+    finger.page.wait_for_load_state("networkidle")
+    # Nobody touches the sensor, so a second question would show
+    finger.answer = {}
+    finger.end_login()
+    finger.page.evaluate("Promise.all([refreshNotifications(), refreshNotifications(), loadLayout(true)])")
+    expect(finger.page.get_by_text("Your session ended. Log in again.")).to_be_visible()
+    finger.page.wait_for_timeout(500)
+    assert finger.asked == ["add", "login"]
+
+
+def test_logging_out_does_not_ask_for_the_finger(visit, home):
+    finger = Finger(visit, home)
+    finger.turn_on()
+    # The answer to the logout is slow, and a refused request comes first
+    finger.page.route("**/logout", lambda route: (finger.page.wait_for_timeout(700), route.continue_()))
+    finger.visit.context.request.post("/logout")
+    finger.visit.login_ended = True
+    finger.page.evaluate("void logOut(), refreshNotifications()")
+    expect(finger.page.get_by_text("You have logged out.")).to_be_visible()
+    assert finger.asked == ["add"]
 
 
 def test_the_password_stays_when_the_finger_does_not_work(visit, home):
