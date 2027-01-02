@@ -15,6 +15,21 @@ Open question: anything the owner must decide, or "none".
 
 ---
 
+## 2027-01-02, fingerprint login and repairs, for 1.1.0 (this commit, after ff0cefb)
+
+Before: CI passed for ff0cefb, and version 1.0.0 of all three parts is published. The owner named six faults and wishes, and then asked for a login with a fingerprint in both apps and to ship everything.
+Done, fingerprint: the Viewer app logs in with a key in Android's key store that works only with the finger. `server/app/fingerprint.py` describes it. It replaces the password and the code for the login only, at home and from outside. The Guard opens its lock with a key of its own. In both, the password stays, and a finger that is added to the phone ends it.
+Done, motion: a search for the focus cannot begin a motion event any more (`FocusPause.kt`). The cause was read from the code: the recorder uses the continuous autofocus, and each recording of one minute starts the camera again. A fixed focus was not chosen, because one that is set in the dark could leave the footage blurred for good.
+Done, repairs: the choice of the source of updates gave an error 500 where the old updater had left a folder named `source`. The captions of the player no longer stack up. The log of an update goes on in its window. Events without footage are hidden, and a button on *Events* shows them. The Viewer app shows its pages under `viewer.onlyguarder.home.arpa`, because Bitwarden never finds an entry under `.invalid`.
+Found while trying it: the Guard did not ask for the finger after an absence of less than a second, because Android had only paused it. Repaired.
+Verified: `viewer-app/device-test/finger.py` passes in both apps on an emulator with Android 17, with the real question of Android. After that run, only the label of the switch in the Guard became shorter, because it did not fit on a small phone.
+Verified: the page 289 passing, the Viewer app 135, the Guard 106 of 107 and the server 810, with the known failures on Windows only (1 in the Guard, 18 in `test_update.py`) and 27 skipped.
+Not verified before the push: a real sensor, the focus on a real phone, Bitwarden on a real phone, the fingerprint login through the real line from outside, CI and the releases.
+Pending, owner: update the server first and then both apps, and try the four things above. The question whether a full disk should delete the oldest footage is still open.
+Next step: the tags `server-v1.1.0`, `v1.1.0` and `app-v1.1.0`, once CI has passed.
+
+---
+
 ## 2027-01-01, version 1.0.0 (this commit, after 24bc961)
 
 Before: CI passed for 24bc961 in all nine jobs. Server, Guard and Viewer app 0.9.0 are published from it, and the *latest* release is the Guard. **The owner tried 0.9.0 at home** and named two faults, both in the viewer. After their repair, the release of 1.0.0 is approved.

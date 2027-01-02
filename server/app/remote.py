@@ -37,7 +37,7 @@ connection, so the introducer cannot put itself in the middle. The reasons are:
 
 Inside the HTTPS the server shows a certificate with its own key, which the phone knows from the pairing. For a login the
 phone gets a challenge at /remote/challenge and signs "onlyguarder-remote-v1\\nlogin\\nDEVICE ID\\nCHALLENGE". POST /login
-needs both in the headers X-OnlyGuarder-Challenge and X-OnlyGuarder-Signature.
+and POST /login/fingerprint need both in the headers X-OnlyGuarder-Challenge and X-OnlyGuarder-Signature.
 """
 
 import asyncio
@@ -94,6 +94,8 @@ ALLOWED = {
     ("GET", "/admin/status"),
     ("POST", "/login"),
     ("POST", "/login/code"),
+    ("GET", "/login/fingerprint"),
+    ("POST", "/login/fingerprint"),
     ("POST", "/logout"),
     ("POST", "/session/extend"),
     ("POST", "/me/check"),

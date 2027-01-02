@@ -235,6 +235,7 @@ window.addEventListener("storage", showTheme);
   .icon text { font: 700 7.5px sans-serif; fill: currentColor; stroke: none; text-anchor: middle; }
   .btn.square { flex: none; width: var(--control); height: var(--control); padding: 0; border-radius: 9px; }
   .btn.outlined { height: var(--control); background: var(--surface); border-color: var(--line); border-radius: 9px; color: var(--text); font-weight: 600; white-space: nowrap; text-decoration: none; }
+  .btn.square[aria-pressed="true"] { border-color: var(--accent-ink); box-shadow: 0 0 0 1px var(--accent-ink); color: var(--accent-ink); }
   .btn.tall { height: var(--control); border-radius: 9px; }
   .btn.plain { background: none; border-color: transparent; color: var(--text); }
   .btn:is(.outlined, .plain):not(:disabled):hover { background: var(--secondary); }
@@ -277,6 +278,10 @@ window.addEventListener("storage", showTheme);
   .cam-side .tabs { height: max(48px, 3rem); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
   .cam-side .tabs button.on { background: none; color: var(--text); box-shadow: inset 0 -3px var(--accent-ink); }
   :is(.cam-side, .list-page) .box-head .choice { width: 130px; }
+  /* The switches go below the number when large letters leave no room beside it */
+  .list-page .box-head { flex-wrap: wrap; gap: 0 12px; padding: 7px 16px; }
+  .list-page .box-head h2 { white-space: nowrap; }
+  .event-looks { display: flex; align-items: center; gap: 8px; }
   .cam-body { min-height: 0; overflow: auto; }
   .cam-body p.muted { margin: 0; padding: 16px; }
   .moment-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-top: 1px solid var(--soft); }
@@ -423,6 +428,10 @@ window.addEventListener("storage", showTheme);
   .moment-when { display: grid; justify-items: end; gap: 6px; font-weight: 600; color: var(--motion-text); }
   .score { width: 44px; height: 5px; border-radius: 3px; background: var(--secondary); overflow: hidden; }
   .score i { display: block; height: 100%; background: var(--motion); }
+  .moment.missing :is(.moment-what, .moment-when) { color: var(--muted); }
+  .moment.missing .score i { background: var(--muted); }
+  .moment.missing .moment-picture { background: var(--secondary); }
+  .moment.missing .moment-picture img { filter: grayscale(1) brightness(.42); }
   .meter { position: relative; height: 14px; border-radius: 7px; background: var(--field); border: 1px solid var(--line); overflow: hidden; }
   .meter .fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); border-radius: 6px; transition: width .6s ease; }
   .meter .fill.warn { background: var(--motion); }
@@ -924,6 +933,8 @@ const ICONS = {
   shield: "M12 3l8 2.8v6c0 5-3.6 8-8 9.4-4.4-1.4-8-4.4-8-9.4v-6zM8.8 11.3a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0",
   left: "M14 6l-6 6 6 6",
   right: "M10 6l6 6-6 6",
+  finger: "M4.6 8.6a8.4 8.4 0 0 1 14.8 0M5.6 16.4c.8-1.5 1.1-3 1.1-4.9a5.3 5.3 0 0 1 10.6 0c0 1.6-.1 3-.4 4.4M9 19.8c1.3-2.5 1.8-5 1.8-8.3a1.2 1.2 0 0 1 2.4 0c0 3.6-.5 6.4-1.7 9.2M16 19.2l-.7 1.7",
+  eye: "M2.5 12c2-4 5.4-6 9.5-6s7.5 2 9.5 6c-2 4-5.4 6-9.5 6s-7.5-2-9.5-6zM9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   down: "M7 10l5 5 5-5",
   home: "M4 11l8-7 8 7v9h-6v-6h-4v6H4z",
@@ -1234,7 +1245,7 @@ async function refreshNotifications(markSeen = false) {
       if (!$("notif-panel").hidden) renderNotifPanel();
     }
   } catch (error) {
-    if (error.status === 401) showLogin("Your session ended. Log in again.");
+    if (error.status === 401) showLogin("Your session ended. Log in again.", true);
   }
 }
 
@@ -1619,7 +1630,11 @@ function createPlayer() {
 
   // The label and time are drawn by the browser, so the server does not encode a clip to show them
   const setCaptions = (address) => {
-    for (const old of video.querySelectorAll("track")) old.remove();
+    for (const old of video.querySelectorAll("track")) {
+      // Chromium goes on drawing the last line of a track that is taken away while it shows
+      old.track.mode = "disabled";
+      old.remove();
+    }
     if (!address) return;
     const captions = el("track");
     captions.kind = "subtitles";
@@ -1687,7 +1702,8 @@ function createPlayer() {
             note.className = "modal-note";
             actions.textContent = "";
             cameraRefresh?.(true);
-            pageRefresh?.(true);
+            pageRefresh?.(true, segment);
+            dashboardRefresh?.(true)?.catch(() => {});
           },
         });
       });
@@ -1766,6 +1782,7 @@ async function loadIncidents(filters) {
   if (filters.to) params.set("to", String(localDayEnd(filters.to)));
   if (filters.min_score) params.set("min_score", String(filters.min_score));
   if (filters.before) params.set("before", String(filters.before));
+  if (filters.with_footage) params.set("with_footage", "true");
   return incidentItems(await api("GET", `/incidents?${params}`));
 }
 
@@ -1777,7 +1794,12 @@ function incidentItems(incidents) {
 }
 
 async function recentIncidentItems(limit) {
-  return incidentItems(await api("GET", `/incidents?limit=${limit}`));
+  return incidentItems(await api("GET", `/incidents?limit=${limit}&with_footage=true`));
+}
+
+// Only Events can show what has no footage any more
+function withFootage(incidents) {
+  return incidents.filter((incident) => !incident.footage_missing);
 }
 
 // The footage follows the event by a few seconds, so its absence does not mean that it was removed
@@ -1836,6 +1858,8 @@ function createTimelinePlayer(guard, frameEl, liveNode, onTime, onState) {
     video.dataset.segId = String(seg.id);
     video.src = segUrl(seg);
     const captions = video.querySelector("track");
+    // Chromium goes on drawing the line that shows while the address changes, so it is taken away first
+    captions.track.mode = "disabled";
     captions.src = subtitleUrl(seg);
     captions.track.mode = "showing";
   };
@@ -2539,7 +2563,7 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
     try {
       const data = await askForDay(dayStart);
       if (token !== renderToken || request !== dayRequest) return;
-      day = { segments: data.segments, incidents: data.incidents };
+      day = { segments: data.segments, incidents: withFootage(data.incidents) };
     } catch (error) {
       if (token !== renderToken || request !== dayRequest) return;
       failure = error.message || "The day could not be loaded.";
@@ -2562,11 +2586,14 @@ function renderCamera(guard, query = new URLSearchParams(), kept = null) {
       const data = await askForDay(from);
       // A day requested meanwhile, or a closed page, makes this answer stale
       if (request !== dayRequest || !page.isConnected) return;
-      if (from === dayStart) day = { segments: data.segments, incidents: data.incidents };
+      if (from === dayStart) day = { segments: data.segments, incidents: withFootage(data.incidents) };
       else {
         const incidents = new Map(day.incidents.map((incident) => [incident.id, incident]));
         for (const segment of data.segments) known.set(segment.id, segment);
-        for (const incident of data.incidents) incidents.set(incident.id, incident);
+        for (const incident of data.incidents) {
+          if (incident.footage_missing) incidents.delete(incident.id);
+          else incidents.set(incident.id, incident);
+        }
         const inOrder = (map) => [...map.values()].sort((a, b) => a.started_at - b.started_at);
         day = { segments: inOrder(known), incidents: inOrder(incidents) };
       }
@@ -2839,6 +2866,7 @@ function renderEvents(query) {
     from: query.get("from") || "",
     to: query.get("to") || "",
     min_score: query.get("min_score") || "",
+    missing: query.get("missing") === "1" ? "1" : "",
   };
   if (chosen.from || chosen.to) chosen.days = "other";
   else if (!DAY_RANGES[chosen.days]) chosen.days = "";
@@ -2900,7 +2928,17 @@ function renderEvents(query) {
     try { localStorage.setItem("eventMode", mode); } catch (error) { /* storage is optional */ }
     draw();
   });
-  head.append(count, modes.node);
+  const missingName = "Events without footage";
+  const missing = iconButton("eye", missingName, () => {
+    filterInUse = missingName;
+    change({ missing: chosen.missing ? "" : "1" });
+  }, "outlined");
+  if (filterInUse === missingName) requestAnimationFrame(() => { missing.focus(); filterInUse = ""; });
+  missing.setAttribute("aria-pressed", String(Boolean(chosen.missing)));
+  missing.title = chosen.missing ? "Hide events without footage" : "Show events without footage";
+  const looks = el("div", "event-looks");
+  looks.append(missing, modes.node);
+  head.append(count, looks);
   const list = el("div", "event-days");
   const more = el("button", "more-row", "Show earlier events");
   more.type = "button";
@@ -2949,9 +2987,15 @@ function renderEvents(query) {
 
   const ask = (before = "") => {
     const { from, to } = rangeOfDays();
-    return loadIncidents({ camera: chosen.camera, room: chosen.room, from, to, min_score: chosen.min_score, limit: EVENT_ROWS, before });
+    return loadIncidents({ camera: chosen.camera, room: chosen.room, from, to, min_score: chosen.min_score, limit: EVENT_ROWS, before, with_footage: !chosen.missing });
   };
-  const load = async () => {
+  // What was loaded further back is not asked for again, so a deletion is noted there
+  const afterDeletion = (deleted) => (item) => {
+    const { incident } = item;
+    const isGone = deleted && incident.segment?.id === deleted.id && incident.ended_at <= deleted.ended_at;
+    return isGone ? { ...item, incident: { ...incident, segment: null, footage_missing: true } } : item;
+  };
+  const load = async (deleted = null) => {
     const day = todayDateText();
     const newest = await ask();
     if (token !== renderToken) return;
@@ -2960,7 +3004,8 @@ function renderEvents(query) {
     // What was loaded further back stays below the newest events
     const known = new Set(newest.map((item) => item.incident.id));
     const earlier = isFull && loadedOn === day
-      ? items.filter(({ incident }) => incident.started_at <= oldest && !known.has(incident.id)) : [];
+      ? items.map(afterDeletion(deleted)).filter(({ incident }) => incident.started_at <= oldest && !known.has(incident.id)
+        && (chosen.missing || !incident.footage_missing)) : [];
     if (earlier.length === 0) hasMore = isFull;
     items = [...newest, ...earlier];
     loadedOn = day;
@@ -2990,9 +3035,9 @@ function renderEvents(query) {
   }
   list.append(el("p", "muted", "Loading…"));
   draw();
-  pageRefresh = (isNews) => {
+  pageRefresh = (isNews, deleted = null) => {
     drawFilters();
-    if (isNews || loadedOn !== todayDateText()) load().catch(() => {});
+    if (isNews || loadedOn !== todayDateText()) load(deleted).catch(() => {});
   };
   load().catch((error) => {
     if (token === renderToken) list.replaceChildren(el("p", "status alert", error.message));
@@ -3137,7 +3182,7 @@ function createWall(className) {
 // its own name says nothing new either
 function momentRow(item, place = "dashboard") {
   const { cam, incident } = item;
-  const row = el("button", "moment");
+  const row = el("button", `moment${incident.footage_missing ? " missing" : ""}`);
   row.type = "button";
   const picture = el("span", "moment-picture");
   const img = el("img");
@@ -3147,7 +3192,7 @@ function momentRow(item, place = "dashboard") {
   img.addEventListener("error", () => img.remove());
   picture.append(img);
   const what = el("span", "moment-what");
-  const length = footageArrives(incident) ? "Arriving" : durationText(incident.clip_seconds);
+  const length = incident.footage_missing ? "No footage" : footageArrives(incident) ? "Arriving" : durationText(incident.clip_seconds);
   const parts = incident.event_count > 1 ? `${incident.event_count} motions` : "";
   if (place === "camera") what.append(el("span", "", length), ...(parts ? [el("span", "muted", parts)] : []));
   else what.append(el("span", "cut", nameOf(cam)), el("span", "muted cut", place === "events" && parts ? `${length} · ${parts}` : length));
@@ -3226,6 +3271,7 @@ function createDayLanes() {
   };
   return {
     node,
+    forget() { start = 0; },
     // Asks only for what is new since the last answer
     async load(cams) {
       const today = localDayStart(todayDateText());
@@ -3236,7 +3282,7 @@ function createDayLanes() {
         const from = Math.max(today, Math.max(0, ...[...known.segments.values()].map((segment) => segment.ended_at)) - JUST_NOW_S);
         const data = await api("GET", `/guards/${encodeURIComponent(guard)}/timeline?from=${from}&to=${today + DAY_SECONDS}`);
         for (const segment of data.segments) known.segments.set(segment.id, segment);
-        for (const incident of data.incidents) known.incidents.set(incident.id, incident);
+        for (const incident of withFootage(data.incidents)) known.incidents.set(incident.id, incident);
         days.set(guard, known);
       }));
     },
@@ -3392,7 +3438,11 @@ function renderDashboard() {
     dayLoadedAt = performance.now();
   };
 
-  const load = async () => {
+  const load = async (isDeleted = false) => {
+    if (isDeleted) {
+      dayKey = "";
+      lanes.forget();
+    }
     drawCameras();
     if (activeCameras().length === 0) return;
     const day = localDayStart(todayDateText());
@@ -4784,7 +4834,7 @@ function promptCleanup(storage) {
       { label: "Not now", className: "secondary", action: (dialog) => dialog.close() },
       { label: "Review footage", className: "primary", action: (dialog) => {
         dialog.close();
-        cleanupDialog(storage.used_bytes, storage.quota_bytes, (text) => { say(text); dashboardRefresh?.(); });
+        cleanupDialog(storage.used_bytes, storage.quota_bytes, (text) => { say(text); dashboardRefresh?.(true); });
       } },
     ],
   });
@@ -5609,6 +5659,7 @@ function loginDialog(device, reload) {
       settingsFact("Last used", device.current ? "Now" : timeText(device.last_used_at)),
       settingsFact("First login", timeText(device.first_used_at)),
       device.logged_in ? null : settingsFact("State", "Logged out"),
+      device.fingerprint ? settingsFact("Fingerprint login", "On") : null,
       helpText(device.current ? "This is the device you are using." : "If you do not know it, or lost it while it was unlocked, remove it and change your password."),
     ],
     more: [{
@@ -5618,7 +5669,7 @@ function loginDialog(device, reload) {
         title: `Remove "${name}"?`,
         message: device.current
           ? "You will be logged out here, and the next login counts as a new device."
-          : "It is signed out at once, and its next login counts as a new device.",
+          : `It is signed out at once${device.fingerprint ? ", its fingerprint login ends" : ""}, and its next login counts as a new device.`,
         confirmLabel: "Remove",
         onConfirm: async () => {
           const reply = await apiWithCheck("DELETE", `/me/devices/${device.id}`);
@@ -6567,6 +6618,11 @@ function renderSettings(section) {
     };
 
     const login = settingsBox("Login");
+    const finger = fingerprintState() === "off" ? null : settingsSwitch("Fingerprint on this phone", async (isOn) => {
+      if (await switchFingerprint(isOn)) await reload(isOn ? "You can now log in with your fingerprint." : "The fingerprint login is off on this phone.");
+    });
+    // From outside, this phone is another entry of the list
+    finger?.show(fingerprintState() === "ready" && (isOutside || devices.some((device) => device.current && device.fingerprint)));
     login.add(
       settingsItem("Password", {
         worksOutside: true,
@@ -6592,6 +6648,7 @@ function renderSettings(section) {
           }],
         }),
       }) : null,
+      finger?.node,
     );
 
     const own = settingsBox("Paired devices");
@@ -6809,12 +6866,29 @@ function renderSettings(section) {
       }],
     });
     const openLog = async () => {
-      try {
+      const text = el("pre", "log");
+      const look = async () => {
         const { log } = await api("GET", "/admin/update?logs=true");
-        settingsDialog({ title: "Log", isWide: true, body: el("pre", "log", log || "No log yet.") });
+        const next = log || "No log yet.";
+        if (text.textContent === next) return;
+        // Whoever reads further up stays there
+        const isAtEnd = text.scrollHeight - text.scrollTop - text.clientHeight < 24;
+        text.textContent = next;
+        if (isAtEnd) text.scrollTop = text.scrollHeight;
+      };
+      try {
+        await look();
       } catch (error) {
         fail(error);
+        return;
       }
+      if (isGone()) return;
+      const timer = setInterval(() => {
+        // The server does not answer while it restarts, and the next look tries again
+        if (!document.hidden) look().catch(() => {});
+      }, 2000);
+      settingsDialog({ title: "Log", isWide: true, body: text, onClose: () => clearInterval(timer) });
+      text.scrollTop = text.scrollHeight;
     };
 
     // An update of the server goes on with the introducer when that has changed too
@@ -7121,7 +7195,65 @@ function showSetup() {
   code.input.focus();
 }
 
-function showLogin(message) {
+// The Viewer app can log in with a fingerprint, see server/app/fingerprint.py. It says "off" when the phone cannot do it,
+// "none" before it was turned on, and "ready" after that. Earlier versions of the app say nothing
+const fingerprintsAsked = new Map();
+let lastFingerprint = 0;
+
+function fingerprintState() {
+  return window.OnlyGuarderApp?.fingerprint?.() || "off";
+}
+
+// Returns what to send to the server, or null when the person did not want to
+async function askForFingerprint(name, challenge) {
+  const answer = await new Promise((resolve) => {
+    fingerprintsAsked.set(++lastFingerprint, resolve);
+    OnlyGuarderApp.askForFingerprint(lastFingerprint, name, challenge);
+  });
+  if (answer.problem) throw new Error(answer.problem);
+  return answer.key ? { key: answer.key, challenge, signature: answer.signature } : null;
+}
+
+window.onlyGuarderFingerprint = (id, answer) => {
+  fingerprintsAsked.get(id)?.(answer);
+  fingerprintsAsked.delete(id);
+};
+
+async function logInWithFingerprint() {
+  try {
+    const proof = await askForFingerprint("login", (await api("GET", "/login/fingerprint")).challenge);
+    if (!proof) return;
+    const reply = await api("POST", "/login/fingerprint", proof).catch((failure) => {
+      if (failure.status === 404) OnlyGuarderApp.forgetFingerprint();
+      throw failure;
+    });
+    await enterViewer(reply);
+  } catch (failure) {
+    showLogin(failure instanceof TypeError ? "The server does not answer. Try again." : failure.message);
+  }
+}
+
+// The password and a code come before the finger, so that nobody else can add theirs to an open page
+async function switchFingerprint(isOn) {
+  if (!isOn) {
+    await api("DELETE", "/me/fingerprint");
+    OnlyGuarderApp.forgetFingerprint();
+    return true;
+  }
+  const proof = await askForFingerprint("add", (await apiWithCheck("POST", "/me/fingerprint/challenge")).challenge);
+  if (!proof) return false;
+  try {
+    await apiWithCheck("PUT", "/me/fingerprint", proof);
+  } catch (failure) {
+    OnlyGuarderApp.forgetFingerprint();
+    throw failure;
+  }
+  return true;
+}
+
+// asks: whether the app asks for the finger at once, which it does not after somebody logged out
+function showLogin(message, asks = false) {
+  const hasFinger = fingerprintState() === "ready";
   const name = doorField("text", "login-name", "Username", "username", { value: "admin", maxLength: 40 });
   const pass = doorField("password", "login-password", "Password", "current-password");
   const form = doorForm([name, pass], "Log in", async () => {
@@ -7136,9 +7268,15 @@ function showLogin(message) {
       isOutside ? el("p", "box-note", "This login is separate from the one at home.") : null,
       form,
     ],
-    rows: [settingsItem("I can't log in", { onOpen: () => showRecovery(name.input.value.trim()), worksOutside: true }), appSettingsItem()],
+    rows: [
+      hasFinger ? settingsItem("Use your fingerprint", { mark: "finger", onOpen: logInWithFingerprint, worksOutside: true, hasArrow: false }) : null,
+      settingsItem("I can't log in", { onOpen: () => showRecovery(name.input.value.trim()), worksOutside: true }),
+      appSettingsItem(),
+    ],
   });
-  setTimeout(() => pass.input.focus(), 0);
+  if (hasFinger && asks) logInWithFingerprint();
+  // The keyboard would cover the row with the fingerprint
+  else if (!hasFinger) setTimeout(() => pass.input.focus(), 0);
 }
 
 function showCodeStep(loginToken, usesRecovery = false) {
@@ -7204,7 +7342,7 @@ function updateSessionText() {
   if (!me) return;
   const left = sessionEndsAt - Date.now();
   if (left <= 0) {
-    showLogin("Your session ended. Log in again.");
+    showLogin("Your session ended. Log in again.", true);
     return;
   }
   const minutes = Math.floor(left / 60000);
@@ -7268,7 +7406,7 @@ async function loadLayout(force = false) {
   } catch (error) {
     if (error.status === 401) {
       // A late answer must not clear a login that somebody types in already
-      if (me) showLogin("Your session ended. Log in again.");
+      if (me) showLogin("Your session ended. Log in again.", true);
     } else {
       setStatus(error.message, true);
     }
@@ -7285,7 +7423,7 @@ async function extendSession() {
     updateSessionText();
     say("Session extended.");
   } catch (error) {
-    if (error.status === 401) showLogin("Your session ended. Log in again.");
+    if (error.status === 401) showLogin("Your session ended. Log in again.", true);
     else say(error.message, true);
   }
 }
@@ -7347,11 +7485,11 @@ async function start() {
       if (!location.hash) history.replaceState(null, "", "#/dashboard");
       await loadLayout(true);
     } else {
-      if (status.configured) showLogin("");
+      if (status.configured) showLogin("", true);
       else showSetup();
     }
   } catch (error) {
-    if (error.status === 401) { showLogin(""); return; }
+    if (error.status === 401) { showLogin("", true); return; }
     const again = el("div", "stack");
     again.append(helpText("The server does not answer. Check that it runs, and check your connection."), button("Try again", "tall", start));
     showDoor("No connection", { nodes: [again], rows: [appSettingsItem()] });

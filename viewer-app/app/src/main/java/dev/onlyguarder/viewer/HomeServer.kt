@@ -256,7 +256,7 @@ class HomeServer(
         val readMs = if (withLogin) 180_000 else maxOf(2 * connectMs, LEAST_READ_MS)
         val answer = if (way.address == null) {
             // Without this, the line service at home could try passwords in the name of this phone
-            if (withLogin && method == "POST" && path == "/login") headers += outside!!.loginProof()
+            if (withLogin && method == "POST" && path in LOGINS) headers += outside!!.loginProof()
             outside!!.exchange(method, path, headers, body?.toByteArray(), readMs.toLong())
         } else {
             exchangeAtHome(way.address, method, path, headers, body, connectMs, readMs)
@@ -290,6 +290,7 @@ class HomeServer(
     private companion object {
         const val USUAL_WAIT_MS = 5_000
         const val LEAST_READ_MS = 3_000
+        val LOGINS = setOf("/login", "/login/fingerprint")
         // Each try from outside uses the introducer, whose free allowance the alerts need too
         val AGAIN_AFTER_S = longArrayOf(15, 30, 60, 300)
     }

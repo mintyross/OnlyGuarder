@@ -138,3 +138,15 @@ def pytest_terminal_summary(terminalreporter):
         for char, code in (("%", "%25"), ("\r", "%0D"), ("\n", "%0A")):
             reason = reason.replace(char, code)
         terminalreporter.write_line(f"::error title={report.nodeid.replace(':', '%3A').replace(',', '%2C')}::{reason}")
+
+
+def drawn_lines(page):
+    """How many subtitles Chromium draws over the videos. The page cannot see them, and textTracks does not tell either."""
+    def count(node):
+        is_line = "-webkit-media-text-track-display" in node.get("attributes", [])[1::2]
+        return is_line + sum(count(child) for child in node.get("children", []) + node.get("shadowRoots", []))
+
+    session = page.context.new_cdp_session(page)
+    lines = count(session.send("DOM.getDocument", {"depth": -1, "pierce": True})["root"])
+    session.detach()
+    return lines

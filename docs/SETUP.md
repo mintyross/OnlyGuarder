@@ -66,11 +66,11 @@ The first address printed is the **server address** (for example `192.168.1.50`)
 Download the package of the server and unpack it:
 
 ```bash
-wget https://github.com/mintyross/OnlyGuarder/releases/download/server-v1.0.0/OnlyGuarder-Server.tar.gz
+wget https://github.com/mintyross/OnlyGuarder/releases/download/server-v1.1.0/OnlyGuarder-Server.tar.gz
 tar -xzf OnlyGuarder-Server.tar.gz
 ```
 
-A newer version may exist. The [releases](https://github.com/mintyross/OnlyGuarder/releases) show it: the server has names such as *OnlyGuarder Server 1.0.0*. You can also install 1.0.0 now and update later with one button.
+A newer version may exist. The [releases](https://github.com/mintyross/OnlyGuarder/releases) show it: the server has names such as *OnlyGuarder Server 1.1.0*. You can also install 1.1.0 now and update later with one button.
 
 Go into the new folder:
 
@@ -147,10 +147,23 @@ From here on, **Settings**, **Setup** shows what is done and what comes next, up
 
 A password manager such as Bitwarden can fill in and save the login, on Windows and on Android. On a computer, save the login when the browser extension offers it.
 
-The Viewer app does not use the address of your server, so a password manager may not recognise it the first time. Search for the entry of OnlyGuarder there once, and let the manager remember it for the app. If it asks for an address, add `https://viewer.onlyguarder.invalid` to the entry as a second one. On Android the manager must be chosen in the settings of the phone, under **Passwords, passkeys and accounts** or **Autofill service**.
+The Viewer app does not use the address of your server, so a password manager may not recognise it the first time. Search for the entry of OnlyGuarder there once, and let the manager remember it for the app. If it asks for an address, add `https://viewer.onlyguarder.home.arpa` to the entry as a second one. Before version 1.1.0 of the app, this address ended with `.invalid`. Such an entry fits nothing in Bitwarden, so change it once. On Android the manager must be chosen in the settings of the phone, under **Passwords, passkeys and accounts** or **Autofill service**.
 
 > [!TIP]
 > The recovery codes can be kept in the password manager too. Then a lost phone does not lock you out.
+
+### Log in with your fingerprint
+
+The Viewer app can log you in with your finger, at home and from outside. It needs Android 9 or newer, and a finger that your phone already knows.
+
+1. At home, log in with your password in the Viewer app.
+2. Open **Settings**, then **Security**, and switch **Fingerprint on this phone** on. If your last check is older than ten minutes, the app asks for your password and a code first.
+3. Touch the sensor.
+
+From then on the app asks for your finger when it needs a login. **Your password keeps working**, and sensitive changes still ask for it. The fingerprint login ends when you remove the phone under **Signed in**, when you change your password on another device, and when somebody adds a finger to the phone. Then log in with the password and switch it on again.
+
+> [!IMPORTANT]
+> Every finger that your phone knows can log in. Do not switch it on when somebody else's finger is stored on your phone.
 
 ### 1.7 Another way from outside: Tailscale (optional)
 
@@ -281,7 +294,7 @@ Where the phone sits decides what it sees, so choose the spot before you pair it
 ### 2.4 Pair the phone
 
 1. Open **OnlyGuarder** on the phone.
-2. Choose a **password** for the app and tap **Set password**. The app asks for it each time it is opened, so nobody who holds the phone can stop the recording.
+2. Choose a **password** for the app and tap **Set password**. The app asks for it each time it is opened, so nobody who holds the phone can stop the recording. Later you can also unlock it with your finger: open **Device**, and switch **Fingerprint** on under **Lock**.
 3. In the viewer, open **Settings**, then **Cameras**, and tap **Pair a phone**. Type a name for this phone in **Guard id**, for example `guard-1`. Tap **Create code**.
 4. The window shows a six-digit **pairing code**. It is valid for 10 minutes. If a camera with this name exists already, the viewer asks first, because the new phone takes its place. The name, the room and the footage stay.
 5. On the phone, fill in the three boxes:
@@ -444,7 +457,7 @@ You need a paired phone (part 5.2), a second factor for its account, and version
 
 1. At home, open **Settings**, **Remote access** in the viewer. Switch **Video from outside** on, tap **Turn on**, and type your password and a code.
 2. Turn off the Wi-Fi of your phone and open the Viewer app. After a few seconds, it shows the login.
-3. Log in with your password and a code. This login is separate from the one at home. The code is asked for again every 30 days.
+3. Log in with your password and a code. This login is separate from the one at home. The code is asked for again every 30 days. If you switched the fingerprint on at home, your finger is enough.
 
 **From outside you can watch, but not delete or switch off anything.** The settings are only for looking. You can still change your password, keep footage, switch between *Home* and *Away*, and remove a lost phone.
 

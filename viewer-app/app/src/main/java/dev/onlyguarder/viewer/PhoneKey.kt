@@ -21,11 +21,12 @@ class PhoneKey private constructor(val name: String) : DeviceKey {
 
     companion object {
         private const val STORE = "AndroidKeyStore"
+        private const val PAIRING = "pairing-"
 
         private fun store() = KeyStore.getInstance(STORE).apply { load(null) }
 
         fun create(): PhoneKey {
-            val name = "pairing-${System.currentTimeMillis()}"
+            val name = "$PAIRING${System.currentTimeMillis()}"
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, STORE).run {
                 initialize(
                     KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_SIGN)
@@ -39,10 +40,10 @@ class PhoneKey private constructor(val name: String) : DeviceKey {
 
         fun load(name: String): PhoneKey? = runCatching { PhoneKey(name) }.getOrNull()
 
-        /** Deletes all keys except this one, also those of a pairing that was interrupted. */
+        /** Deletes all keys of pairings except this one, also those of a pairing that was interrupted. */
         fun keepOnly(name: String?) {
             val store = store()
-            store.aliases().toList().filter { it != name }.forEach(store::deleteEntry)
+            store.aliases().toList().filter { it.startsWith(PAIRING) && it != name }.forEach(store::deleteEntry)
         }
     }
 }

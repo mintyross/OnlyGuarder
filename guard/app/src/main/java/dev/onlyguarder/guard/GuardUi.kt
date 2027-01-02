@@ -148,6 +148,8 @@ data class GuardUiState(
     val lockConfirmValue: String = "",
     val lockError: String = "",
     val lockBusy: Boolean = false,
+    /** Whether a fingerprint opens the lock too, or null when this phone cannot do it */
+    val fingerprint: Boolean? = null,
     val window: GuardUiWindow? = null,
     val message: String = "",
     val messageIsAlert: Boolean = false,
@@ -178,6 +180,9 @@ data class GuardUiCallbacks(
     val onLockConfirmChanged: (String) -> Unit = {},
     val onLockSubmit: () -> Unit = {},
     val onForgotPassword: () -> Unit = {},
+    /** Opens the lock with a fingerprint */
+    val onFingerprint: () -> Unit = {},
+    val onFingerprintChanged: (Boolean) -> Unit = {},
     /** The main button of the open window */
     val onWindowConfirmed: () -> Unit = {},
     val onWindowClosed: () -> Unit = {},
@@ -525,6 +530,9 @@ private fun ColumnScope.DeviceScreen(state: GuardUiState, callbacks: GuardUiCall
         Line()
         Fact("Android", state.androidVersion)
     }
+    state.fingerprint?.let { on ->
+        Panel("Lock") { Toggle("Fingerprint", on, true, callbacks.onFingerprintChanged) }
+    }
     Panel("Theme") { ThemeChoice(state.theme, callbacks.onThemeChanged) }
     Panel("Recording", if (state.serviceRunning) "Runs" else "Stopped", if (state.serviceRunning) Tone.GOOD else Tone.QUIET) {
         if (state.serviceRunning) Item("Stop the Guard", callbacks.onStopService, Tone.ALERT)
@@ -625,6 +633,10 @@ private fun Lock(state: GuardUiState, callbacks: GuardUiCallbacks) {
                     if (state.lockError.isNotEmpty()) Note(state.lockError, Tone.ALERT)
                     Foot(top = if (state.lockError.isEmpty()) 14.dp else 0.dp) { Action(if (isNew) "Set password" else "Unlock", callbacks.onLockSubmit, busy = state.lockBusy) }
                     if (!isNew) {
+                        if (state.fingerprint == true) {
+                            Line()
+                            Item("Use your fingerprint", callbacks.onFingerprint, sign = Sign.FINGER, arrow = false)
+                        }
                         Line()
                         Item("I forgot the password", callbacks.onForgotPassword)
                     }

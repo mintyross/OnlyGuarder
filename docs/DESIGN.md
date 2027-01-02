@@ -56,7 +56,7 @@ The back gesture asks the page first, through `onlyGuarderBack`. It closes the n
 
 ## Password managers
 
-Every field for a password has the `autocomplete` that its purpose needs, and a hidden field with the name of the account beside it, so a password manager knows what to fill and what to save. Such a field stands in a real form. The secret fields of the Guard tell Android the same.
+Every field for a password has the `autocomplete` that its purpose needs, and a hidden field with the name of the account beside it, so a password manager knows what to fill and what to save. Such a field stands in a real form. The secret fields of the Guard tell Android the same. The Viewer app shows the page under `viewer.onlyguarder.home.arpa`, because a password manager finds an entry only when the address ends with a known public suffix.
 
 ## The page of a camera
 

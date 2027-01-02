@@ -25,7 +25,7 @@ TOKENS = {"guard-1": "token-1", "guard-2": "token-2"}
 # These need no login. Those with a code or a proof of their own have tests that try wrong ones
 OPEN = {
     ("GET", "/admin"), ("GET", "/admin/status"), ("POST", "/admin/setup"), ("POST", "/login"), ("POST", "/login/code"),
-    ("POST", "/login/recover"), ("POST", "/logout"), ("POST", "/admin/login"), ("POST", "/admin/logout"), ("GET", "/remote/challenge"),
+    ("POST", "/login/recover"), ("GET", "/login/fingerprint"), ("POST", "/login/fingerprint"), ("POST", "/logout"), ("POST", "/admin/login"), ("POST", "/admin/logout"), ("GET", "/remote/challenge"),
     ("POST", "/pairing/complete"), ("GET", "/app/proof"),
     # Only for the setup of the introducer, which runs on this computer and brings a secret
     ("POST", "/outside/begin"), ("POST", "/outside/progress"), ("POST", "/outside/finish"),

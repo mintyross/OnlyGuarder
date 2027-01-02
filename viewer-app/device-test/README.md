@@ -17,3 +17,7 @@ Then start `viewer_home.py` as its first lines describe, and run `node run.mjs <
 `alerts.py` tries the alerts with the real app, the real server and introducer code on this computer, and **the real push service of Google** in between. The phone needs the Google Play services and a free USB connection. Build `app-debug.apk`, then run `../../server/.venv/Scripts/python alerts.py <serial> <app-debug.apk>`. It takes about three minutes and deletes the data of the test build, which stays installed.
 
 With `offline` at the end, it tries the **offline alarm** instead: it cuts the test server off from the introducer and waits for the alarm on the phone, also with the app closed, in deep sleep, without Google, and during a pause. `introducer/test/quick.js` makes the three minutes of waiting 15 seconds long. This takes about five minutes. With `asleep`, the phone stays in deep sleep without Google until the app finds the silent home by itself, which takes up to 50 minutes.
+
+## The fingerprint
+
+`finger.py` turns the fingerprint on in **both apps** and uses it, with the real question of Android. It needs an emulator, because a real sensor cannot be touched from a computer. It also tries a strange finger, a short and a long absence, and a finger that is added to the phone later. Build both apps, start the emulator with `-read-only`, and run `../../server/.venv/Scripts/python finger.py <serial> <viewer.apk> <guard.apk>`. It takes about five minutes and deletes the data of both test builds.

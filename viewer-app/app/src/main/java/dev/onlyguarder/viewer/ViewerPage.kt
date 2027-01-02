@@ -38,6 +38,9 @@ interface PageHost {
     fun pair(link: String)
     fun copy(text: String)
     fun print()
+
+    /** Android asks for the finger. [answer] gets what the page hears, see Fingerprint. */
+    fun askForFingerprint(name: String, challenge: String, answer: (JSONObject) -> Unit)
 }
 
 /** Shows the viewer page of the home server. The page has no network of its own: this class answers all its requests. */
@@ -229,6 +232,17 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
 
         @JavascriptInterface
         fun print() { post { host.print() } }
+
+        @JavascriptInterface
+        fun fingerprint(): String = Fingerprint.state(context)
+
+        @JavascriptInterface
+        fun askForFingerprint(id: Int, name: String, challenge: String) {
+            post { host.askForFingerprint(name, challenge) { answer -> evaluateJavascript("onlyGuarderFingerprint($id, $answer)", null) } }
+        }
+
+        @JavascriptInterface
+        fun forgetFingerprint() = Fingerprint.forget()
     }
 
     private inner class Windows : WebChromeClient() {
@@ -249,8 +263,9 @@ class ViewerPage(context: Context, private val server: HomeServer, private val w
     }
 
     private companion object {
-        // Never looked up on the network, because the app answers every request to it
-        const val HOST = "viewer.onlyguarder.invalid"
+        // Never looked up on the network, because the app answers every request to it. Its ending is reserved for homes, so it
+        // belongs to nobody, and it is a public suffix: password managers such as Bitwarden find no entry without one
+        const val HOST = "viewer.onlyguarder.home.arpa"
         const val SITE = "https://$HOST"
         const val BACK_MS = 1_000L
         val THROUGH_THE_APP = """

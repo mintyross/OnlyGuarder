@@ -40,7 +40,7 @@ object GuardStates {
         "name without answer" to setup.copy(pairingStep = 2, formError = "The server does not answer, so the saved name stays."),
         "room" to setup.copy(pairingStep = 3, rooms = rooms, pairingRoom = 2),
         "room without answer" to setup.copy(pairingStep = 3),
-        "device" to device.copy(updateStatus = GuardUiUpdateStatus.CURRENT, theme = GuardTheme.DARK),
+        "device" to device.copy(updateStatus = GuardUiUpdateStatus.CURRENT, theme = GuardTheme.DARK, fingerprint = true),
         "device needs you" to device.copy(
             missingForRestart = RestartSetting.values().toList(), updateStatus = GuardUiUpdateStatus.AVAILABLE, updateVersion = "v0.1.13",
             updateNotes = "\u2022 The Guard has a new look", serviceRunning = false, cameraAllowed = false, microphoneAllowed = false,
@@ -48,6 +48,7 @@ object GuardStates {
         "update failed" to device.copy(updateStatus = GuardUiUpdateStatus.FAILED, missingForRestart = null, battery = ""),
         "checking" to device.copy(updateStatus = GuardUiUpdateStatus.CHECKING),
         "locked" to camera.copy(lockMode = GuardUiLockMode.LOCKED),
+        "locked with a fingerprint" to camera.copy(lockMode = GuardUiLockMode.LOCKED, fingerprint = true, lockError = "The fingerprints of this phone have changed. Use the password, and turn this on again under Device."),
         "locked and stopped" to camera.copy(lockMode = GuardUiLockMode.LOCKED, status = GuardUiStatus.STOPPED),
         "wrong password" to camera.copy(lockMode = GuardUiLockMode.LOCKED, lockError = "Wrong password."),
         "forgot" to camera.copy(lockMode = GuardUiLockMode.LOCKED, window = GuardUiWindow.ForgotPassword),

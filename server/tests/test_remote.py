@@ -32,6 +32,9 @@ ONLY_AT_HOME = {
     ("POST", "/login/recover"),
     # The own account
     ("DELETE", "/me/devices/{device_id}"),
+    ("POST", "/me/fingerprint/challenge"),
+    ("PUT", "/me/fingerprint"),
+    ("DELETE", "/me/fingerprint"),
     ("PUT", "/me/paired-devices/{device_id}"),
     ("POST", "/me/paired-devices/{device_id}/test-alert"),
     ("POST", "/me/second-factor/setup"),

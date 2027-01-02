@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pytest
 from playwright.sync_api import expect
 
-from conftest import PHONE, until
+from conftest import PHONE, drawn_lines, until
 from home import ADMIN, ADMIN_PASSWORD
 
 DAY_S = 86_400
@@ -564,3 +564,12 @@ def test_new_motion_appears_without_stopping_the_video(admin):
     expect(page.locator(".moment-row")).to_have_count(3)
     assert page.evaluate(f"!{SHOWN}.paused")
     assert moment(page)[0] == admin.home.segments[0]
+
+
+def test_the_lines_of_earlier_recordings_do_not_stay(admin):
+    page = open_at(admin, 5)
+    for turn in range(5):
+        page.locator(".moment-row .moment").nth(turn % 2).click()
+        until(page, f"{SHOWN}.currentTime > 10.3 && {SHOWN}.textTracks[0].activeCues?.length === 1")
+        page.wait_for_timeout(200)
+        assert drawn_lines(page) == 1

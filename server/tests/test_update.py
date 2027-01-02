@@ -561,3 +561,16 @@ def test_a_package_holds_what_a_home_needs_and_no_login(repo, released, tmp_path
     assert {"LICENSE", "release.json", "server/app/main.py", "server/tests/test_version.py", "viewer/index.html", "introducer/src/index.js"} <= names
     assert not {name for name in names if name.startswith(("viewer/tests", "introducer/test")) or name == "server/note.txt"}
     assert about["version"] == "1.0.0" and about["repository"] == "https://github.com/someone/OnlyGuarder.git"
+
+
+def test_the_source_is_chosen_where_an_old_updater_kept_its_code(tmp_path, admin):
+    old = tmp_path / "update" / "source"
+    (old / "server").mkdir(parents=True)
+    (old / "server" / "update.sh").write_text("old")
+    assert admin.get("/admin/update").json()["source"] == "releases"
+    for source in ("main", "releases"):
+        assert admin.put("/admin/update/source", json={"source": source}).json() == {"source": source}
+        assert old.read_text() == source
+    # Nothing was deleted
+    (moved,) = (tmp_path / "update").glob("old-source-*")
+    assert (moved / "server" / "update.sh").read_text() == "old"

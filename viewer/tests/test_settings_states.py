@@ -373,3 +373,21 @@ def test_from_outside_a_window_offers_only_what_works_there(away):
     row(page, "Password").click()
     expect(dialog(page).get_by_role("button", name="Change password")).to_be_visible()
     assert drawn.sent == [("DELETE", "/me/paired-devices/1", None)]
+
+
+def test_the_open_log_goes_on(admin):
+    drawn = draw(admin, "/admin/update", update={"state": "running", "message": "Running the tests…", "log": "first line"})
+    page = admin.open("#/settings/server")
+    row(page, "Log").click()
+    log = dialog(page).locator("pre.log")
+    expect(log).to_have_text("first line")
+    lines = "\n".join(f"line {number}" for number in range(200))
+    drawn.change("/admin/update", log=lines)
+    expect(log).to_contain_text("line 199")
+    at_end = "(node) => node.scrollHeight - node.scrollTop - node.clientHeight < 2"
+    assert log.evaluate(at_end)
+    # Whoever reads further up is not moved
+    log.evaluate("(node) => { node.scrollTop = 100; }")
+    drawn.change("/admin/update", log=lines + "\nthe end")
+    expect(log).to_contain_text("the end")
+    assert log.evaluate("(node) => node.scrollTop") == 100

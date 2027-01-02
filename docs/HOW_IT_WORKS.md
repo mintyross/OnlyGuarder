@@ -106,6 +106,10 @@ sequenceDiagram
 
 **Sensitive changes ask again.** A new password, a removed device or a switched-off protection needs the password and the code, unless they were typed in the last ten minutes. The other admins are told.
 
+**A fingerprint can replace the typing.** In the Viewer app, your finger unlocks a key inside the phone, and the phone signs a random question of the server with it. The fingerprint itself never leaves the phone, and the server only knows the public half of the key. It is switched on at home, after the password and the code, and the other admins are told. Three limits keep it safe. Sensitive changes still ask for the password and the code. The key ends when the device is removed, when the password is changed on another device, or when somebody adds a finger to the phone. From outside, only a paired phone can use it. **The risk that stays:** every finger that the phone knew before can log in.
+
+**The Guard can be unlocked with a finger too.** This opens only the screen of that one phone. The password stays, and an added finger ends it there as well.
+
 **People see only their rooms.** An account that is not an admin sees the cameras of its groups and nothing else.
 
 **A lost phone** is removed under *Security*, and loses its access at once. Ten recovery codes, printed on paper, replace the authenticator. If they are gone too, one command at the server itself lets an admin choose a new password.

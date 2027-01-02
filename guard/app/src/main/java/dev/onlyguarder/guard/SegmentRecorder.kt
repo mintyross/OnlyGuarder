@@ -7,6 +7,9 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.media.Image
 import android.media.ImageReader
 import android.media.MediaRecorder
@@ -64,6 +67,16 @@ class SegmentRecorder(
     private var scoringPaused = false
     private var settleUntilMs = 0L
     private val scorer = MotionScorer()
+    private val focusPause = FocusPause()
+
+    private val cameraReports = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            val focus = result.get(CaptureResult.CONTROL_AF_STATE)
+            val looksForFocus = focus == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN || focus == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN ||
+                result.get(CaptureResult.LENS_STATE) == CaptureResult.LENS_STATE_MOVING
+            focusPause.onCamera(SystemClock.elapsedRealtime(), looksForFocus)
+        }
+    }
     private val tracker = MotionEventTracker { event ->
         onMotion(event)
         endSegmentSoon()
@@ -307,7 +320,7 @@ class SegmentRecorder(
             lastScore = score
             // The scorer still runs during the settling time, so its reference frame is up to date
             if (now >= settleUntilMs) {
-                tracker.onFrame(now, score, sensitivity.changedFraction)
+                tracker.onFrame(now, score, sensitivity.changedFraction, mayBeginEvent = !focusPause.isOn(SystemClock.elapsedRealtime()))
                 val startedAtMs = tracker.activeEventStartMs
                 if (startedAtMs != null && score > 0.0 && eventPictures.shouldKeep(startedAtMs, score)) {
                     snapshots?.offerEventFrame(packFrame(image), image.width, image.height, pictureRotation(), startedAtMs)
@@ -422,7 +435,7 @@ class SegmentRecorder(
                             if (preview != null) addTarget(preview)
                             addTarget(reader.surface)
                         }.build()
-                        session.setRepeatingRequest(request, null, handler)
+                        session.setRepeatingRequest(request, cameraReports, handler)
                         if (rec != null && !recorderStarted) {
                             rec.start()
                             recorderStarted = true

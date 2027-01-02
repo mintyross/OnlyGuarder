@@ -108,6 +108,7 @@ def test_events_within_gap_group_into_one_incident_with_strongest_picture(admin)
         "picture_event_id": e3,
         "clip_seconds": 6.0,
         "footage_ready": False,
+        "footage_missing": False,
         "segment": None,
     }
     assert incidents[1] == {
@@ -120,6 +121,7 @@ def test_events_within_gap_group_into_one_incident_with_strongest_picture(admin)
         "picture_event_id": e2,
         "clip_seconds": 47.0,
         "footage_ready": False,
+        "footage_missing": False,
         "segment": None,
     }
 
@@ -326,3 +328,42 @@ def test_old_default_gap_is_dropped_once_and_a_chosen_gap_is_kept(tmp_path):
     assert gap_after_start() == 2
     save_gap(marked=True)
     assert gap_after_start() == 60
+
+
+def test_incidents_whose_footage_is_gone_can_be_left_out(admin):
+    place(admin, "guard-1", make_room(admin, "Kitchen"))
+    for start in (1000, 1060, 1120):
+        upload_segment(admin, started_at=float(start), ended_at=float(start + 60))
+    for start in (1010.0, 1070.0, 1130.0):
+        post_event(admin, "guard-1", start, start + 5)
+    first, second, _ = admin.get("/guards/guard-1/segments").json()
+    for gone in (first, second):
+        assert admin.delete(f"/admin/guards/guard-1/segments/{gone['id']}").status_code == 200
+    assert [(i["started_at"], i["footage_missing"]) for i in admin.get("/incidents").json()] == [(1130.0, False), (1070.0, True), (1010.0, True)]
+    assert [i["started_at"] for i in admin.get("/incidents?with_footage=true").json()] == [1130.0]
+    # A limit counts only what is shown
+    post_event(admin, "guard-1", 1100.0, 1101.0)
+    assert [i["started_at"] for i in admin.get("/incidents?with_footage=true&limit=1&before=1150").json()] == [1130.0]
+    day = admin.get("/guards/guard-1/timeline?from=900&to=1300").json()["incidents"]
+    assert [i["footage_missing"] for i in day] == [True, True, True, False]
+    assert admin.get("/stats?day_start=900").json()["incidents_today"] == 1
+
+
+def test_motion_whose_footage_never_arrived_stays(admin):
+    """The phone may have been destroyed right after it, so this is the motion that matters most."""
+    place(admin, "guard-1", make_room(admin, "Kitchen"))
+    upload_segment(admin, started_at=1000.0, ended_at=1060.0)
+    post_event(admin, "guard-1", 1070.0, 1075.0)
+    (shown,) = admin.get("/incidents?with_footage=true").json()
+    assert (shown["footage_ready"], shown["footage_missing"], shown["segment"]) == (False, False, None)
+
+
+def test_an_event_does_not_wait_for_deleted_footage(admin):
+    place(admin, "guard-1", make_room(admin, "Kitchen"))
+    upload_segment(admin, started_at=1000.0, ended_at=1060.0)
+    post_event(admin, "guard-1", 1010.0, 1015.0)
+    (only,) = admin.get("/guards/guard-1/segments").json()
+    assert admin.delete(f"/admin/guards/guard-1/segments/{only['id']}").status_code == 200
+    (shown,) = admin.get("/incidents").json()
+    assert (shown["footage_ready"], shown["footage_missing"]) == (True, True)
+    assert admin.get("/incidents?with_footage=true").json() == []

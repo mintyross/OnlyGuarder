@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import AfterValidator, BaseModel, Field
 
-from app import alerts, cloud_limits, guide, introducer_build, introducer_setup, keys, live, offline_alarm, outside, pairing, remote, telegram
+from app import alerts, cloud_limits, fingerprint, guide, introducer_build, introducer_setup, keys, live, offline_alarm, outside, pairing, remote, telegram
 from app.telegram import send_telegram
 
 log = logging.getLogger("onlyguarder")
@@ -76,6 +76,7 @@ TOTP_SECRET_BYTES = 20
 TOTP_DRIFT_STEPS = 1
 # How long a device needs only the password after a code was entered on it
 CODE_REMEMBERED_S = 30 * 24 * 3600
+WRONG_ACCOUNT_OUTSIDE = "From outside, this phone works only with the account it is paired with."
 # How long a right password waits for its code
 LOGIN_SECOND_STEP_S = 5 * 60
 SECOND_FACTOR_SETUP_S = 15 * 60
@@ -235,6 +236,15 @@ CREATE TABLE IF NOT EXISTS segments (
     protected INTEGER NOT NULL DEFAULT 0,
     UNIQUE (guard_id, started_at)
 );
+-- How far the footage of a camera once reached. Without it, an event whose newest footage was deleted would wait for it
+CREATE TABLE IF NOT EXISTS footage_reached (
+    guard_id TEXT PRIMARY KEY,
+    ended_at REAL NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS keep_how_far_footage_reached AFTER DELETE ON segments BEGIN
+    INSERT OR IGNORE INTO footage_reached (guard_id, ended_at) VALUES (OLD.guard_id, OLD.ended_at);
+    UPDATE footage_reached SET ended_at = OLD.ended_at WHERE guard_id = OLD.guard_id AND ended_at < OLD.ended_at;
+END;
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guard_id TEXT NOT NULL,
@@ -450,6 +460,14 @@ class LoginCodeRequest(BaseModel):
     login_token: str = Field(min_length=1, max_length=100)
     # Six digits from the authenticator app, or a recovery code
     code: str = Field(min_length=1, max_length=64)
+
+
+class FingerprintProof(BaseModel):
+    """See fingerprint.py. The lengths are those of a P-256 key, a challenge and a signature in base64url."""
+
+    key: str = Field(min_length=87, max_length=87)
+    challenge: str = Field(min_length=43, max_length=43)
+    signature: str = Field(min_length=86, max_length=86)
 
 
 class IdentityProof(BaseModel):
@@ -1036,7 +1054,7 @@ def create_app(
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "onlyguarder.sqlite3"
     setup = sqlite3.connect(db_path)
-    setup.executescript(SCHEMA + pairing.SCHEMA + offline_alarm.SCHEMA)
+    setup.executescript(SCHEMA + pairing.SCHEMA + offline_alarm.SCHEMA + fingerprint.SCHEMA)
     # Databases created before a column existed get it added
     migrations = {
         "heartbeats": {
@@ -1471,6 +1489,7 @@ def create_app(
         )
         db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
         db.execute("UPDATE trusted_devices SET code_valid_until = NULL WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM fingerprint_keys WHERE user_id = ?", (user_id,))
 
     def set_password(db: sqlite3.Connection, request: Request, user_id: int, password_hash: str) -> None:
         """
@@ -1595,6 +1614,7 @@ def create_app(
     waiting_logins: dict = {}
     waiting_setups: dict = {}
     recovery_logins: dict = {}
+    fingerprint_challenges = fingerprint.Challenges()
     wrong_codes: dict = {}
     last_code_alert: dict = {}
     unknown_device_checks = threading.BoundedSemaphore(UNKNOWN_DEVICE_CHECKS)
@@ -2011,17 +2031,17 @@ def create_app(
             raise HTTPException(status_code=404, detail="not found")
         return {"challenge": line.new_challenge()}
 
-    def check_line_login(line: remote.Line, request: Request, username: str) -> None:
+    def check_line_login(line: remote.Line, request: Request, username: Optional[str] = None) -> None:
         """
         Before any password is looked at, the phone itself must have asked. So the line service, which passes the bytes on,
-        cannot try passwords.
+        cannot try passwords. A login with a fingerprint has no name, and compares the account itself.
         """
         headers = (request.headers.get(name, "") for name in ("x-onlyguarder-challenge", "x-onlyguarder-signature"))
         if not line.is_signed(*headers) or not remote_access.still_belongs(line.device):
             raise HTTPException(status_code=401, detail="This phone did not prove that it is paired. Try again.")
         # The same answer for names with and without an account
-        if username.lower() != line.device.username.lower():
-            raise HTTPException(status_code=403, detail="From outside, this phone works only with the account it is paired with.")
+        if username is not None and username.lower() != line.device.username.lower():
+            raise HTTPException(status_code=403, detail=WRONG_ACCOUNT_OUTSIDE)
 
     @app.post("/login")
     @app.post("/admin/login")
@@ -2123,6 +2143,59 @@ def create_app(
             "used_recovery_code": kind == "recovery",
             "recovery_codes_left": codes_left,
         }
+
+    @app.get("/login/fingerprint")
+    def get_fingerprint_challenge():
+        return {"challenge": fingerprint_challenges.new()}
+
+    def check_fingerprint(name: str, body: FingerprintProof) -> None:
+        if not fingerprint_challenges.take(body.challenge):
+            raise HTTPException(status_code=410, detail="This took too long. Try again.")
+        if not fingerprint.is_signed(name, own_public_key(), body.key, body.challenge, body.signature):
+            raise HTTPException(status_code=401, detail="This fingerprint login is not valid. Log in with your password.")
+
+    @app.post("/login/fingerprint")
+    def login_with_fingerprint(body: FingerprintProof, request: Request, response: Response):
+        """
+        Needs no limit for wrong tries, because a signature cannot be guessed. Unlike a password and a code, it allows no
+        sensitive changes, and it does not clear the count of wrong passwords.
+        """
+        line = remote.line_of(request)
+        if line is not None:
+            check_line_login(line, request)
+        check_fingerprint("login", body)
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT f.id, f.trusted_device_id, u.id, u.username, u.is_admin, u.totp_confirmed_at "
+                "FROM fingerprint_keys f JOIN users u ON u.id = f.user_id WHERE f.public_key = ?",
+                (body.key,),
+            ).fetchone()
+            # Only this answer makes the app forget its key
+            if row is None:
+                raise HTTPException(
+                    status_code=404, detail="The fingerprint login of this phone has ended. Log in with your password, and turn it on again."
+                )
+            if line is not None and line.device.user_id != row[2]:
+                raise HTTPException(status_code=403, detail=WRONG_ACCOUNT_OUTSIDE)
+            key_id, home_device_id, user_id, username, is_admin, second_factor_since = row
+            is_new = find_trusted_device(db, request, user_id) is None
+            device_id = trust_device(request, response, db, user_id)
+            if line is None and device_id != home_device_id:
+                # The app lost its mark. The key goes on with the new one
+                db.execute("DELETE FROM fingerprint_keys WHERE trusted_device_id = ?", (device_id,))
+                db.execute("UPDATE fingerprint_keys SET trusted_device_id = ? WHERE id = ?", (device_id, key_id))
+            # Somebody who is always away would otherwise lose the entry at home, and the key with it
+            db.execute("UPDATE trusted_devices SET last_used_at = ? WHERE id = ?", (time.time(), home_device_id))
+            _, expires_at = start_session(request, response, db, user_id, device_id, fully_checked=False)
+        if line is not None and is_new:
+            record_notification(
+                "security", "", None, "Login from outside",
+                f"{username} logged in from outside with \"{line.device.name}\" and a fingerprint. "
+                "If this was not expected, remove this phone in the settings and change the password.",
+                push=True,
+            )
+        return describe_login(username, bool(is_admin), expires_at, second_factor_since is not None)
 
     @app.post("/login/recover")
     def recover_admin(body: RecoveryRequest, request: Request, response: Response):
@@ -2244,7 +2317,8 @@ def create_app(
             here = current_device(db, request, user)
             rows = db.execute(
                 "SELECT d.id, d.name, d.created_at, d.last_used_at, EXISTS (SELECT 1 FROM sessions s "
-                "WHERE s.trusted_device_id = d.id AND s.expires_at > ?) FROM trusted_devices d "
+                "WHERE s.trusted_device_id = d.id AND s.expires_at > ?), "
+                "EXISTS (SELECT 1 FROM fingerprint_keys f WHERE f.trusted_device_id = d.id) FROM trusted_devices d "
                 "WHERE d.user_id = ? AND d.last_used_at > ? ORDER BY d.id IS ? DESC, d.last_used_at DESC",
                 (now, user["id"], now - TRUSTED_DEVICE_TTL_S, here),
             ).fetchall()
@@ -2256,6 +2330,7 @@ def create_app(
                 "last_used_at": row[3],
                 "logged_in": bool(row[4]) or row[0] == here,
                 "current": row[0] == here,
+                "fingerprint": bool(row[5]),
             }
             for row in rows
         ]
@@ -2283,6 +2358,38 @@ def create_app(
         if is_current:
             response.delete_cookie(SESSION_COOKIE, path="/")
         return {"removed": device_id, "logged_out": is_current}
+
+    # The login with a fingerprint on the device of this session, see fingerprint.py
+
+    @app.post("/me/fingerprint/challenge", dependencies=[Depends(require_recent_check)])
+    def begin_fingerprint():
+        """Asks for the password and a code before the phone asks for the finger."""
+        return {"challenge": fingerprint_challenges.new()}
+
+    @app.put("/me/fingerprint")
+    def add_fingerprint(body: FingerprintProof, request: Request, user: dict = Depends(require_recent_check)):
+        check_fingerprint("add", body)
+        with connect() as db:
+            device_id = current_device(db, request, user)
+            if device_id is None:
+                raise HTTPException(status_code=409, detail="Log out and log in again, and then turn this on.")
+            db.execute("DELETE FROM fingerprint_keys WHERE trusted_device_id = ?", (device_id,))
+            try:
+                db.execute(
+                    "INSERT INTO fingerprint_keys (user_id, trusted_device_id, public_key, created_at) VALUES (?, ?, ?, ?)",
+                    (user["id"], device_id, body.key, time.time()),
+                )
+            except sqlite3.IntegrityError:
+                raise HTTPException(status_code=409, detail="This key is already in use. Try again.")
+            name = db.execute("SELECT name FROM trusted_devices WHERE id = ?", (device_id,)).fetchone()[0]
+        record_change(user, "Fingerprint login", f"It was turned on for \"{name or 'an unknown device'}\".", push=True)
+        return {"ok": True}
+
+    @app.delete("/me/fingerprint")
+    def remove_fingerprint(request: Request, user: dict = Depends(require_session)):
+        with connect() as db:
+            db.execute("DELETE FROM fingerprint_keys WHERE trusted_device_id = ?", (current_device(db, request, user),))
+        return {"ok": True}
 
     # Paired devices. Only admins pair them, for any account. A code belongs to the session that made it, and
     # only that session can add the device
@@ -3259,7 +3366,11 @@ def create_app(
             start_dir.mkdir(parents=True, exist_ok=True)
             partial = start_dir / "source.part"
             partial.write_text(body.source, encoding="utf-8")
-            partial.replace(start_dir / "source")
+            chosen_file = start_dir / "source"
+            if chosen_file.is_dir():
+                # The updater of older versions kept its copy of the code here. It belongs to root, so it can only be moved
+                chosen_file.rename(start_dir / f"old-source-{time.time_ns()}")
+            partial.replace(chosen_file)
         if before != body.source:
             chosen = "the newest changes, which are not released yet" if body.source == "main" else "released versions"
             record_change(admin, "Source of updates changed", f"The server now updates to {chosen}.")
@@ -3688,20 +3799,38 @@ def create_app(
 
     def group_incidents(
         db: sqlite3.Connection, guard_ids: list[str], from_ts: float = 0, to_ts: float = float("inf"), most: Optional[int] = None,
-        is_wanted: Callable[[dict], bool] = lambda incident: True,
+        is_wanted: Callable[[dict], bool] = lambda incident: True, with_footage: bool = False,
     ) -> list[dict]:
-        """The incidents that touch this time, camera by camera and the oldest first, or only the newest ones of each camera."""
+        """
+        The incidents that touch this time, camera by camera and the oldest first, or only the newest ones of each camera.
+        footage_missing says that the footage was deleted or never recorded. Footage that has not arrived is not missing: a
+        phone that was destroyed after its last motion must not take that motion out of the lists.
+        """
+        present = {row[0] for row in db.execute("SELECT guard_id FROM devices")}
         gap_raw = get_setting(db, "incident_gap_seconds")
         gap_s = int(gap_raw) if gap_raw not in (None, "") else DEFAULT_INCIDENT_GAP_S
         found = []
         for guard_id in guard_ids:
             incidents = known_incidents(db, guard_id, gap_s)
             newest = db.execute("SELECT MAX(ended_at) FROM segments WHERE guard_id = ?", (guard_id,)).fetchone()[0] or 0.0
+            reached = db.execute("SELECT ended_at FROM footage_reached WHERE guard_id = ?", (guard_id,)).fetchone()
+            newest = max(newest, reached[0] if reached else 0.0)
+            oldest = db.execute("SELECT MIN(started_at) FROM segments WHERE guard_id = ?", (guard_id,)).fetchone()[0] or 0.0
+
+            def described(incident: dict) -> dict:
+                is_ready = newest >= incident["ended_at"]
+                # Nothing more comes from a camera that was removed
+                is_final = is_ready or guard_id not in present
+                is_missing = is_final and (incident["ended_at"] <= oldest or first_segment(db, incident) is None)
+                return {**incident, "footage_ready": is_ready, "footage_missing": is_missing}
+
             chosen = (
-                {**incident, "footage_ready": newest >= incident["ended_at"]}
+                described(incident)
                 for incident in reversed(incidents)
                 if incident["ended_at"] >= from_ts and incident["started_at"] <= to_ts and is_wanted(incident)
             )
+            if with_footage:
+                chosen = (incident for incident in chosen if not incident["footage_missing"])
             found += list(itertools.islice(chosen, most))[::-1]
         return found
 
@@ -3782,20 +3911,23 @@ def create_app(
             for segment_id, started_at, ended_at, size, watermarked in rows
         ]
 
+    def first_segment(db: sqlite3.Connection, incident: dict) -> Optional[tuple]:
+        return db.execute(
+            "SELECT id, started_at, ended_at, watermarked FROM segments "
+            "WHERE guard_id = ? AND started_at > ? AND started_at < ? AND ended_at > ? "
+            "ORDER BY started_at LIMIT 1",
+            (
+                incident["guard_id"],
+                incident["started_at"] - MAX_SEGMENT_S,
+                incident["ended_at"],
+                incident["started_at"],
+            ),
+        ).fetchone()
+
     def add_first_segment(db: sqlite3.Connection, incidents: list[dict]) -> None:
         """Adds the first recording of each incident, or None when no footage covers it."""
         for incident in incidents:
-            row = db.execute(
-                "SELECT id, started_at, ended_at, watermarked FROM segments "
-                "WHERE guard_id = ? AND started_at > ? AND started_at < ? AND ended_at > ? "
-                "ORDER BY started_at LIMIT 1",
-                (
-                    incident["guard_id"],
-                    incident["started_at"] - MAX_SEGMENT_S,
-                    incident["ended_at"],
-                    incident["started_at"],
-                ),
-            ).fetchone()
+            row = first_segment(db, incident)
             incident["segment"] = row and {
                 "id": row[0], "started_at": row[1], "ended_at": row[2], "watermarked": bool(row[3])
             }
@@ -3976,7 +4108,8 @@ def create_app(
             if rooms_filter is None:
                 guard_ids += removed_cameras(db, "events")
 
-            incidents = group_incidents(db, guard_ids, yesterday_start, day_end)
+            # Counted like the lists, which leave out what has no footage any more
+            incidents = group_incidents(db, guard_ids, yesterday_start, day_end, with_footage=True)
             event_rows = db.execute(
                 "SELECT guard_id, started_at FROM events "
                 "WHERE started_at >= ? AND started_at < ?",
@@ -4071,6 +4204,7 @@ def create_app(
         min_score: Optional[float] = Query(default=None, ge=0, le=1),
         limit: int = Query(default=200, ge=1, le=500),
         before: Optional[Moment] = None,
+        with_footage: bool = False,
         user: dict = Depends(require_session),
     ):
         rooms_filter = visible_room_ids(user)
@@ -4095,7 +4229,7 @@ def create_app(
             def is_wanted(incident: dict) -> bool:
                 return (min_score is None or incident["max_score"] >= min_score) and (before is None or incident["started_at"] < before)
 
-            incidents = group_incidents(db, guard_ids, from_ts or 0, float("inf") if to_ts is None else to_ts, limit, is_wanted)
+            incidents = group_incidents(db, guard_ids, from_ts or 0, float("inf") if to_ts is None else to_ts, limit, is_wanted, with_footage)
 
             incidents.sort(key=lambda inc: (inc["started_at"], inc["id"]), reverse=True)
             newest = incidents[:limit]

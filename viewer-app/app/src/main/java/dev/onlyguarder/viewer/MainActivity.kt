@@ -325,6 +325,12 @@ class MainActivity : Activity(), PageHost, OwnPageActions {
         getSystemService(PrintManager::class.java).print("OnlyGuarder", page.createPrintDocumentAdapter("OnlyGuarder"), PrintAttributes.Builder().build())
     }
 
+    override fun askForFingerprint(name: String, challenge: String, answer: (JSONObject) -> Unit) {
+        val heard = { said: JSONObject -> if (!isDestroyed) answer(said) }
+        val home = store.key
+        if (Build.VERSION.SDK_INT < 28 || home == null) heard(JSONObject()) else Fingerprint.ask(this, name, home, challenge, heard)
+    }
+
     override fun openFullScreen(view: View, close: WebChromeClient.CustomViewCallback) {
         fullScreen = view
         closeFullScreen = close
@@ -636,6 +642,7 @@ class MainActivity : Activity(), PageHost, OwnPageActions {
         if (isSure) workers.execute {
             pairedHome.forget()
             server.forgetHome()
+            Fingerprint.forget()
             runOnUiThread {
                 WebStorage.getInstance().deleteAllData()
                 page.loadUrl("about:blank")

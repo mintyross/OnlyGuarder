@@ -48,7 +48,8 @@ class GuardUiTest {
             onPairingNameChanged = { heard += "name $it" }, onPairingRoomChanged = { heard += "room $it" }, onPair = { heard += "pair" },
             onSetupBack = { heard += "back" }, onChangeNameAndRoom = { heard += "change" }, onCheckUpdates = { heard += "check" },
             onInstallUpdate = { heard += "install" }, onLockValueChanged = { heard += "password $it" }, onLockConfirmChanged = { heard += "again $it" },
-            onLockSubmit = { heard += "submit" }, onForgotPassword = { heard += "forgot" }, onWindowConfirmed = { heard += "confirmed" },
+            onLockSubmit = { heard += "submit" }, onForgotPassword = { heard += "forgot" },
+            onFingerprint = { heard += "finger" }, onFingerprintChanged = { heard += "finger $it" }, onWindowConfirmed = { heard += "confirmed" },
             onWindowClosed = { heard += "closed" }, onMessageClosed = { heard += "message" },
         )
         rule.setContent { GuardUi(state, callbacks) }
@@ -157,6 +158,20 @@ class GuardUiTest {
         rule.onNodeWithContentDescription("Password").performImeAction(); hears("submit")
         press("Unlock"); hears("submit")
         press("I forgot the password"); hears("forgot")
+        // The fingerprint is offered only where it was turned on
+        for (known in listOf(null, false)) {
+            state = state.copy(fingerprint = known)
+            rule.waitForIdle()
+            assertEquals(0, rule.onAllNodesWithText("Use your fingerprint").fetchSemanticsNodes().size)
+        }
+        show("locked with a fingerprint")
+        press("Use your fingerprint"); hears("finger")
+        show("device")
+        press("Fingerprint"); hears("finger false")
+        state = state.copy(fingerprint = null)
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithText("Fingerprint").fetchSemanticsNodes().size)
+        show("locked")
         // Questions that were open before do not stand over the lock
         for (window in listOf(GuardUiWindow.StopService, GuardUiWindow.Update("v9.9.9", ""), GuardUiWindow.UpdateProblem("Broken"))) {
             state = state.copy(window = window)

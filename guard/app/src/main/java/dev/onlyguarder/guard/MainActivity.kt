@@ -2,6 +2,7 @@ package dev.onlyguarder.guard
 
 import android.Manifest
 import android.app.DownloadManager
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -21,6 +22,7 @@ import android.graphics.drawable.ColorDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -90,6 +92,10 @@ class MainActivity : ComponentActivity() {
     private var lockConfirmInput = ""
     private var lockError = ""
     private var lockBusy = false
+    // Whether a fingerprint opens the lock too, or null when this phone cannot do it
+    private var fingerprint: Boolean? = null
+    private var fingerprintQuestion: CancellationSignal? = null
+    private var asksForFinger = false
 
     // The three steps of the setup
     private var serverUrl = ""
@@ -204,6 +210,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         lifecyclePaused = false
+        fingerprint = GuardFingerprint.state(this)
+        renderCompose()
+        // Once each time the app comes to the front. The lock screen of the phone uses the finger for itself
+        if (asksForFinger && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) unlockWithFinger()
+        asksForFinger = false
         resumeGuard()
         if (Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls()) {
             updatePrefs.getString("pending_url", null)?.let { url ->
@@ -356,6 +367,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        if (uiLockMode == GuardUiLockMode.LOCKED) asksForFinger = true
         (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(displayListener, handler)
         // The display can turn while the app is in the background
         refreshPreviewShape()
@@ -372,6 +384,8 @@ class MainActivity : ComponentActivity() {
         if (composeReady && GuardPasswordStore.hasPassword(this) && uiLockMode == GuardUiLockMode.NONE) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             uiLockMode = GuardUiLockMode.LOCKED
+            // Whoever comes back at once finds the app locked, but Android never stopped it
+            asksForFinger = true
             lockInput = ""
             lockConfirmInput = ""
             lockError = ""
@@ -391,6 +405,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         visible = false
+        fingerprintQuestion?.cancel()
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(false)
             setTurnScreenOn(false)
@@ -805,6 +820,7 @@ class MainActivity : ComponentActivity() {
             lockConfirmValue = lockConfirmInput,
             lockError = lockError,
             lockBusy = lockBusy,
+            fingerprint = fingerprint,
             window = openWindow,
             message = message,
             messageIsAlert = messageIsAlert,
@@ -851,6 +867,8 @@ class MainActivity : ComponentActivity() {
             if (!lockBusy) if (uiLockMode == GuardUiLockMode.SET_PASSWORD) submitLockPassword() else verifyLockPassword()
         },
         onForgotPassword = { openWindow = GuardUiWindow.ForgotPassword; renderCompose() },
+        onFingerprint = { unlockWithFinger() },
+        onFingerprintChanged = { onFingerprintToggled(it) },
         onWindowConfirmed = { onWindowConfirmed() },
         onWindowClosed = { openWindow = null; renderCompose() },
         onMessageClosed = { say("") },
@@ -900,21 +918,54 @@ class MainActivity : ComponentActivity() {
             // Whatever is typed on the locked screen, it must never end the app, because recording would end with it
             val valid = runCatching { GuardPasswordStore.verifyPassword(this, password) }.getOrDefault(false)
             runOnUiThread {
-                if (valid) {
-                    if (!lifecyclePaused) {
-                        uiLockMode = GuardUiLockMode.NONE
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    }
-                    lockBusy = false
-                    renderCompose()
-                    if (visible && activeScreen == SCREEN_LIVE && previewSurface == null && previewView.isAvailable) {
-                        previewView.surfaceTexture?.let { attachPreview(it) }
-                    }
-                } else {
-                    showLockError("Wrong password.")
-                }
+                if (valid) openLock() else showLockError("Wrong password.")
             }
         }.start()
+    }
+
+    private fun openLock() {
+        if (!lifecyclePaused) {
+            uiLockMode = GuardUiLockMode.NONE
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        lockInput = ""
+        lockError = ""
+        lockBusy = false
+        renderCompose()
+        if (visible && activeScreen == SCREEN_LIVE && previewSurface == null && previewView.isAvailable) {
+            previewView.surfaceTexture?.let { attachPreview(it) }
+        }
+    }
+
+    private fun unlockWithFinger() {
+        if (fingerprint != true || uiLockMode != GuardUiLockMode.LOCKED) return
+        askForFinger(turnsOn = false) { problem ->
+            // The question may have been answered after the app was left and locked again
+            if (problem == null) { if (uiLockMode == GuardUiLockMode.LOCKED) openLock() }
+            else if (problem.isNotEmpty() && uiLockMode == GuardUiLockMode.LOCKED) showLockError(problem)
+        }
+    }
+
+    private fun onFingerprintToggled(on: Boolean) {
+        if (!on) {
+            GuardFingerprint.turnOff()
+            fingerprint = GuardFingerprint.state(this)
+            renderCompose()
+            return
+        }
+        askForFinger(turnsOn = true) { problem -> if (!problem.isNullOrEmpty()) say(problem, isAlert = true) }
+    }
+
+    private fun askForFinger(turnsOn: Boolean, onEnd: (String?) -> Unit) {
+        fingerprintQuestion?.cancel()
+        val question = CancellationSignal().also { fingerprintQuestion = it }
+        GuardFingerprint.ask(this, turnsOn, question) { problem ->
+            if (isDestroyed) return@ask
+            if (fingerprintQuestion === question) fingerprintQuestion = null
+            fingerprint = GuardFingerprint.state(this)
+            onEnd(problem)
+            renderCompose()
+        }
     }
 
     // ---- Service connection ----

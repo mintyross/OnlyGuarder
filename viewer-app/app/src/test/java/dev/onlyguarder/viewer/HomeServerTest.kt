@@ -147,6 +147,10 @@ class HomeServerTest {
         assertEquals(listOf(null, null, "session=far"), far.asked.map { it.headers["cookie"] })
         assertNull(near.asked[0].headers["x-onlyguarder-signature"])
         assertEquals(listOf(null, "s", null), far.asked.map { it.headers["x-onlyguarder-signature"] })
+        // A login with a fingerprint needs the proof of the phone too, and its challenge does not
+        server.request("GET", "/login/fingerprint").text()
+        server.request("POST", "/login/fingerprint", "{}").text()
+        assertEquals(listOf(null, "s"), far.asked.takeLast(2).map { it.headers["x-onlyguarder-signature"] })
         assertTrue("near" in memory.cookies && "far" !in memory.cookies)
         assertTrue("far" in memory.outsideCookies && "near" !in memory.outsideCookies)
         server.forgetHome()

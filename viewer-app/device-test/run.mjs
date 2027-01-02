@@ -8,7 +8,7 @@ import path from "node:path";
 
 const [serial, oldApk, newApk, ...chosen] = process.argv.slice(2);
 if (!newApk) { console.error("node run.mjs <serial> <old.apk> <new.apk> [viewer] [trust] [update]"); process.exit(2); }
-const app = "dev.onlyguarder.viewer.test", site = "https://viewer.onlyguarder.invalid";
+const app = "dev.onlyguarder.viewer.test", site = "https://viewer.onlyguarder.home.arpa";
 // PORTS=10 moves the ports on the computer, so that two phones can be tested at once
 const MOVED = Number(process.env.PORTS || 0), HOME = 8797, BETWEEN = 8795, GITHUB = 8796, DEBUG = 9335 + MOVED, PASSWORD = "only-for-this-test-server";
 const adbFile = path.join(process.env.ANDROID_HOME || path.join(process.env.LOCALAPPDATA || "", "Android/Sdk"), "platform-tools", "adb");

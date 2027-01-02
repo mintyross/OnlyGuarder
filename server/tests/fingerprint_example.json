@@ -1,0 +1,9 @@
+{
+  "server_key": "BGKS5ptZZ3M2DFUyUfIXFmy2SWQ3I5akm6zeI86NPddqgciFYVcdK3yhWfysYux9BOxM8w54RgZ7IaLN6truhmM",
+  "key": "BLupHhSkLR-CwdQh4Z0R2P_tOOXnlXOyCYIgRUAZKAeP5ZBup_Mo2Yv7qe5UWBZggmGdw2rOZLl1uQtD5-Fd1A4",
+  "challenge": "YSBjaGFsbGVuZ2Ugb2YgMzIgYnl0ZXMsIGZvciB0ZXM",
+  "add_text": "onlyguarder-fingerprint-v1\nadd\nBGKS5ptZZ3M2DFUyUfIXFmy2SWQ3I5akm6zeI86NPddqgciFYVcdK3yhWfysYux9BOxM8w54RgZ7IaLN6truhmM\nYSBjaGFsbGVuZ2Ugb2YgMzIgYnl0ZXMsIGZvciB0ZXM",
+  "add_signature": "i2EdLF8XrTicoAX_lNdrLUajKfTizCPEQrMwFOxeTCWxJKMQlwLsQsC0A6JG8ba7Te25NNWFrT35cUJMJtJEWw",
+  "login_text": "onlyguarder-fingerprint-v1\nlogin\nBGKS5ptZZ3M2DFUyUfIXFmy2SWQ3I5akm6zeI86NPddqgciFYVcdK3yhWfysYux9BOxM8w54RgZ7IaLN6truhmM\nYSBjaGFsbGVuZ2Ugb2YgMzIgYnl0ZXMsIGZvciB0ZXM",
+  "login_signature": "ZHNmdV30hBo71KYtxM334n2G_GL76v4uzpfzSmNVC-QHPtBwcbSqEEe4LGohCyGqbgNzkJsjKhtck_aZy4VFpw"
+}

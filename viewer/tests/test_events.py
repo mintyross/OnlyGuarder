@@ -3,8 +3,8 @@ import time
 
 from playwright.sync_api import expect
 
-from conftest import until
-from home import CLIP
+from conftest import drawn_lines, until
+from home import CLIP, picture
 
 
 def events_of(page):
@@ -248,3 +248,53 @@ def test_a_click_beside_the_notifications_closes_them(admin):
     expect(page.locator("#notif-panel")).to_be_visible()
     page.locator("#topbar-title").click()
     expect(page.locator("#notif-panel")).to_be_hidden()
+
+
+def test_the_lines_of_earlier_clips_do_not_stay(admin):
+    page = admin.open("#/events")
+    expect(events_of(page)).to_have_count(3)
+    for turn in range(3):
+        # The next clip opens before the browser has drawn that the last one is closed
+        page.evaluate("""(turn) => {
+          document.querySelector(".modal [aria-label=Close]")?.click();
+          [...document.querySelectorAll(".event-days .moment")].filter((row) => row.textContent.includes("Kitchen camera"))[turn % 2].click();
+          document.querySelector(".modal video").play();
+        }""", turn)
+        until(page, "document.querySelector('.modal video').currentTime > 0.5 && document.querySelector('.modal video').textTracks[0].activeCues?.length === 1")
+        page.wait_for_timeout(200)
+        assert drawn_lines(page) == 1
+
+
+def test_events_without_footage_are_shown_only_when_asked(admin):
+    admin.home.ask("DELETE", f"/admin/guards/cam-kitchen/segments/{admin.home.segments[1]}")
+    # The storage limit leaves the pictures, and only a deletion by hand takes them too
+    admin.page.route(f"**/events/{admin.home.incident}/picture", lambda route: route.fulfill(body=picture((90, 90, 90)), content_type="image/jpeg"))
+    page = admin.open("#/events")
+    switch = page.get_by_role("button", name="Events without footage")
+    expect(events_of(page)).to_have_count(2)
+    expect(switch).to_have_attribute("aria-pressed", "false")
+    switch.click()
+    expect(page).to_have_url(f"{admin.home.url}/#/events?missing=1")
+    expect(events_of(page)).to_have_count(3)
+    expect(page.locator(".moment.missing")).to_have_count(1)
+    expect(page.locator(".moment.missing")).to_contain_text("No footage")
+    assert "grayscale" in page.locator(".moment.missing img").evaluate("(img) => getComputedStyle(img).filter")
+    expect(switch).to_have_attribute("aria-pressed", "true")
+    expect(switch).to_be_focused()
+    switch.click()
+    expect(events_of(page)).to_have_count(2)
+    for address, rows in (("#/dashboard", 2), ("#/camera/cam-kitchen", 1)):
+        admin.open(address)
+        expect(page.locator(".moment")).to_have_count(rows)
+    expect(page.locator(".tl-inc")).to_have_count(1)
+
+
+def test_an_event_leaves_the_dashboard_with_its_footage(admin):
+    page = admin.open("#/dashboard")
+    expect(page.locator(".moment")).to_have_count(3)
+    page.locator(".moment", has_text="Kitchen camera").first.click()
+    in_player(page, "Delete this footage").click()
+    page.get_by_role("dialog", name="Delete this footage?").get_by_role("button", name="Delete").click()
+    expect(page.locator(".modal-note")).to_have_text("The footage was deleted.")
+    page.keyboard.press("Escape")
+    expect(page.locator(".moment")).to_have_count(2)

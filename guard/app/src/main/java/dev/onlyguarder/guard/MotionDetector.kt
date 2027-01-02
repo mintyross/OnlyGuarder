@@ -100,10 +100,11 @@ class MotionEventTracker(
     /** Highest score of the event currently running. */
     val activePeakScore: Double get() = peakScore
 
-    fun onFrame(nowMs: Long, score: Double, threshold: Double) {
+    /** Without [mayBeginEvent], a frame can only prolong an open event. */
+    fun onFrame(nowMs: Long, score: Double, threshold: Double, mayBeginEvent: Boolean = true) {
         val moving = score >= threshold
         if (eventStartMs == null) {
-            if (!moving) {
+            if (!moving || !mayBeginEvent) {
                 streakFrames = 0
                 streakPeak = 0.0
                 return

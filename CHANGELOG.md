@@ -2,6 +2,51 @@
 
 What is new for people who use OnlyGuarder. The server, the Guard and the Viewer app each have their own numbers. The text of a version is also shown with its [release](https://github.com/mintyross/OnlyGuarder/releases).
 
+## Server 1.1.0, 2027-01-02
+
+### New
+
+- **Log in with your fingerprint** in the Viewer app, at home and from outside. Turn it on under *Settings*, *Security* with *Fingerprint on this phone*. It needs version 1.1.0 of the app and Android 9 or newer. Your password still works, and sensitive changes still ask for it.
+- **Events without footage are hidden.** When footage was deleted, its events leave all lists and the count of the day. On *Events*, the button with the eye shows them again, with a dark picture. Motion whose footage has not arrived always stays.
+
+### Repaired
+
+- **The choice between released versions and the newest changes** can be saved again on servers that were updated before 0.9.0.
+- **The line with the camera and the time** no longer stacks up when several events are opened one after the other.
+- **The log of an update** goes on while its window is open.
+
+### What you need to do
+
+Press *Update server*, before you update the apps.
+
+## Guard 1.1.0, 2027-01-02
+
+### New
+
+- **Unlock the app with your fingerprint.** Turn it on under **Device**, **Lock**. Your password still works. It needs Android 9 or newer and a finger that the phone already knows.
+
+### Repaired
+
+- **A camera that looks for its focus** no longer counts as motion. The Guard waits until the picture is sharp again, for two seconds at most. Recording goes on all the time.
+
+### What you need to do
+
+Install the update. The pairing stays.
+
+## Viewer app 1.1.0, 2027-01-02
+
+### New
+
+- **Log in with your fingerprint**, once the server has version 1.1.0. Turn it on at home under **Settings**, **Security**. When somebody adds a finger to the phone, the app asks for the password again.
+
+### Repaired
+
+- **Password managers find the login again.** The app showed its pages under an address that Bitwarden could save but never find.
+
+### What you need to do
+
+Install the update. Log in once more by hand and let the password manager save or update the entry. The theme may have to be chosen again.
+
 ## Server 1.0.0, 2027-01-01
 
 **The first full version.** It holds everything of the trial version 0.9.0 below, and what the trial at home found.
